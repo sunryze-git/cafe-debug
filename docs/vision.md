@@ -1,7 +1,7 @@
 # Vision
 
 What the toolkit is meant to become, as the user described it on 2026-11-08. It guides the design;
-`research.md` says what is known to be possible.
+`research.md` says what is known to be possible, `tools.md` lists the tools it could offer.
 
 ## The ultimate Wii U development toolkit
 
