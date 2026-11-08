@@ -510,7 +510,7 @@ static void draw_stack (const Layout *layout, Box box, const CrashReport *report
 	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
 	int32_t y = draw_panel (layout, box, "Stack trace");
 	if (!report->frame_total) {
-		draw_text (layout->canvas, body, x, y, right, "No stack trace was printed", MUTED);
+		draw_text (layout->canvas, body, x, y, right, "No stack trace", MUTED);
 		return;
 	}
 	uint32_t rows = rows_below (layout, box, y), stored = report->frame_count;
@@ -530,7 +530,7 @@ static void draw_raw (const Layout *layout, Box box, const CrashReport *report)
 {
 	const Style *body = &layout->body;
 	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
-	int32_t y = draw_panel (layout, box, "Last log lines");
+	int32_t y = draw_panel (layout, box, "Log");
 	uint32_t rows = rows_below (layout, box, y), hidden = 0;
 	if (report->raw_count > (int) rows && rows) {
 		hidden = report->raw_count - (rows - 1);
@@ -549,11 +549,11 @@ static const char *title_text (ReportKind kind)
 	case REPORT_ILLEGAL:
 		return "Illegal instruction";
 	case REPORT_ABORT:
-		return "The program aborted";
+		return "Abort";
 	case REPORT_CRASHED:
-		return "The PowerPC crashed";
+		return "Exception";
 	default:
-		return "The PowerPC stopped";
+		return "Fatal error";
 	}
 }
 
@@ -572,17 +572,17 @@ static int looks_like_text (uint32_t value)
 
 static void describe_memory_access (Line *line, uint32_t address)
 {
-	line_add (line, "Access to ");
+	line_add (line, "Address ");
 	line_add_address (line, address);
 	if (address < NULL_POINTER_RANGE) {
-		line_add (line, " (a null pointer");
+		line_add (line, " (null");
 		if (address) {
 			line_add (line, " + 0x");
 			line_add_hex (line, address, 1);
 		}
 		line_add (line, ")");
 	} else if (looks_like_text (address)) {
-		line_add (line, " (looks like text: \"");
+		line_add (line, " (\"");
 		for (int shift = 24; shift >= 0; shift -= 8)
 			line_add_char (line, (address >> shift) & 0xff);
 		line_add (line, "\")");
@@ -597,11 +597,8 @@ static void describe_detail (Line *line, const CrashReport *report)
 		describe_memory_access (line, report->address);
 		break;
 	case REPORT_ILLEGAL:
-		line_add (line, "At ");
+		line_add (line, "Address ");
 		line_add_address (line, report->address);
-		break;
-	case REPORT_STOPPED:
-		line_add (line, "No crash report was found");
 		break;
 	default:
 		line_add (line, report->message);
@@ -615,7 +612,7 @@ static void line_add_fact (Line *line, const char *text)
 	line_add (line, text);
 }
 
-/* Program, core and process, uptime */
+/* Program, core and pid, uptime */
 static void describe_facts (Line *line, const CrashReport *report)
 {
 	line_clear (line);
@@ -624,7 +621,7 @@ static void describe_facts (Line *line, const CrashReport *report)
 	if (report->kind != REPORT_STOPPED) {
 		line_add_fact (line, "core ");
 		line_add_decimal (line, report->core);
-		line_add (line, ", process ");
+		line_add (line, ", pid ");
 		line_add_decimal (line, report->process);
 	}
 	if (report->uptime[0]) {
@@ -680,28 +677,13 @@ static int32_t draw_header (const Layout *layout, const CrashReport *report)
 	return top + height;
 }
 
-static const char reboot_hint[] =
-	"The console is still on the network: hold POWER to turn it off, or send \"iosu reboot\" from the PC.";
-
-/* One line when it fits, else the log sentence and the hint on two */
-static int footer_lines (Line *first, Line *second, const CrashReport *report, uint32_t columns)
+static void describe_footer (Line *line, const CrashReport *report)
 {
-	line_clear (first);
-	line_clear (second);
-	if (!report->log[0]) {
-		line_add (first, reboot_hint);
-		return 1;
+	line_clear (line);
+	if (report->crash_count[0]) {
+		line_add (line, "Crash #");
+		line_add (line, report->crash_count);
 	}
-	line_add (first, "Log ");
-	line_add (first, report->log);
-	line_add (first, ".log stored by MCP.");
-	if (first->length + 2 + string_length (reboot_hint) <= columns) {
-		line_add (first, "  ");
-		line_add (first, reboot_hint);
-		return 1;
-	}
-	line_add (second, reboot_hint);
-	return 2;
 }
 
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
@@ -718,11 +700,10 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashRep
 	int32_t left = layout.margin, right = canvas->width - layout.margin;
 	int32_t panels_top = draw_header (&layout, report) + S (28);
 
-	Line footer[2];
-	int lines = footer_lines (&footer[0], &footer[1], report, columns_between (body, left, right));
-	int32_t footer_top = canvas->height - S (36) - lines * line_height (body);
-	for (int i = 0; i < lines; i++)
-		draw_text (canvas, body, left, footer_top + i * line_height (body), right, footer[i].data, MUTED);
+	Line footer;
+	describe_footer (&footer, report);
+	int32_t footer_top = canvas->height - S (36) - line_height (body);
+	draw_text (canvas, body, left, footer_top, right, footer.data, MUTED);
 
 	int32_t panels_bottom = footer_top - S (22);
 	if (report->kind == REPORT_STOPPED) {
@@ -1111,18 +1092,18 @@ static void parse_uptime (const char *line, CrashReport *report)
 			report->uptime[i] = ':';
 }
 
-/* MCP prints "MCP: storing current logs as '/vol/system/logs/87.log'" a few seconds after the marker */
-static void parse_log (const char *text, uint32_t length, uint32_t from, CrashReport *report)
+/* MCP prints "MCP: life time number of fatal errors - 286" a few seconds after the marker */
+static void parse_crash_count (const char *text, uint32_t length, uint32_t from, CrashReport *report)
 {
-	static const char prefix[] = "MCP: storing current logs as '/vol/system/logs/";
+	static const char prefix[] = "MCP: life time number of fatal errors - ";
 	for (uint32_t i = from; i < length; i++) {
 		if (!starts_with (text + i, length - i, prefix))
 			continue;
 		uint32_t digits = i + sizeof prefix - 1, end = digits;
 		while (end < length && is_digit (text[end]))
 			end++;
-		if (end > digits && starts_with (text + end, length - end, ".log'"))
-			copy (report->log, sizeof report->log, text + digits, end - digits);
+		if (end > digits)
+			copy (report->crash_count, sizeof report->crash_count, text + digits, end - digits);
 	}
 }
 
@@ -1137,7 +1118,7 @@ static void name_program (CrashReport *report)
 			if (!report->frames[i].system)
 				module = report->frames[i].module;
 	if (same_text (module, "safe"))
-		module = "homebrew (safe.rpx)";
+		module = "safe.rpx";
 	else if (same_text (module, "hbm"))
 		module = "Home Menu";
 	copy (report->program, sizeof report->program, module, string_length (module));
@@ -1153,7 +1134,7 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	uint32_t end = marker >= 0 ? (uint32_t) marker : length;
 	if (marker >= 0) {
 		parse_uptime (text + marker, report);
-		parse_log (text, length, end, report);
+		parse_crash_count (text, length, end, report);
 	}
 	int32_t context = find_last (text, length, "--Proc", end);
 	if (context >= 0) {

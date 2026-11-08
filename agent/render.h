@@ -48,8 +48,8 @@ typedef struct {
 	char program[LINE_LENGTH];
 	uint32_t core, process;
 	char uptime[9];
-	/* MCP's number for the stored log, empty until MCP printed it */
-	char log[12];
+	/* MCP's count of fatal errors, empty until MCP printed it */
+	char crash_count[12];
 	uint32_t registers[32];
 	int has_registers;
 	/* Where SRR0 points */

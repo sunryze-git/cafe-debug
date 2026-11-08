@@ -36,12 +36,12 @@ typedef struct {
 #define ACTIVE_SYSLOG ((SyslogRing *volatile *) 0x05095ecc)
 
 static const char crash_marker[] = "COS encountered unrecoverable";
-static const char log_stored[] = "MCP: storing current logs as '";
+static const char crash_count[] = "MCP: life time number of fatal errors - ";
 #define POLL_US 250000
 /* MCP stops the PowerPC as it prints the marker */
 #define SETTLE_US 1000000
-/* MCP prints the name of the stored log about 5 s after the marker */
-#define LOG_WAIT_US 15000000
+/* MCP prints its count of fatal errors a few seconds after the marker */
+#define COUNT_WAIT_US 15000000
 
 #define mcp_usleep ((void (*) (uint32_t)) 0x050564e4)
 #define kernel_command ((uint32_t (*) (uint32_t, uint32_t, uint32_t, uint32_t)) 0x05056bf4)
@@ -127,15 +127,15 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	return end;
 }
 
-/* Draws the screen again when MCP prints the name of the stored log, which it does after the crash screen */
-static void wait_for_log (const volatile SyslogRing *ring, uint32_t seen)
+/* Draws the screen again when MCP prints its count of fatal errors, which it does after the crash screen */
+static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 {
-	for (uint32_t waited = 0; waited < LOG_WAIT_US; waited += POLL_US) {
+	for (uint32_t waited = 0; waited < COUNT_WAIT_US; waited += POLL_US) {
 		mcp_usleep (POLL_US);
 		uint32_t now = ring->write_offset;
 		if (now == seen)
 			continue;
-		if (text_written (ring, seen, now, log_stored, sizeof log_stored - 1)) {
+		if (text_written (ring, seen, now, crash_count, sizeof crash_count - 1)) {
 			show_report (ring);
 			return;
 		}
@@ -164,7 +164,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		if (!crashed)
 			continue;
 		mcp_usleep (SETTLE_US);
-		wait_for_log (ring, show_report (ring));
+		wait_for_count (ring, show_report (ring));
 		seen = ring->write_offset;
 	}
 	return 0;
