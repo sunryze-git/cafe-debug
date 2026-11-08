@@ -20,4 +20,12 @@ beyond the research in `docs/research.md`; `docs/vision.md` describes what it is
 4. An IOSU agent on the ARM processor (Starbuck), which outlives the PowerPC: post-mortem reads of
    PowerPC memory, a watchdog for hard locks, possibly a PowerPC restart and output on screen.
 
+## Layout
+
+- `docs/`: the vision, the tools the toolkit could offer, the research, and recovery.
+- `experiments/`: one console experiment each, as `research.md` describes them.
+- `mochapayload/`: MochaPayload, the IOSU payload Aroma loads, imported unchanged to be altered for
+  the toolkit. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
+  `nix develop ~/flake#wiiu`.
+
 Shared Wii U facts are in `~/workspace/wiiu-dev/platform.md`.
