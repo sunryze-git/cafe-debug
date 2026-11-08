@@ -1,8 +1,12 @@
-/* Renders the crash screen on the PC: preview <fonts.bin> <syslog text> <width> <height> <out.ppm> */
+/* Renders the crash screen on the PC: preview <fonts.bin> <syslog text> <width> <height> <out.ppm>.
+ * Like the agent, it parses only the last REPORT_TEXT bytes of the text. */
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "render.h"
+#include "block.h"
+
+/* The display controller's pitch is a multiple of 32 pixels */
+#define PITCH_ALIGNMENT 32
 
 static void *read_file (const char *path, long *size)
 {
@@ -13,7 +17,8 @@ static void *read_file (const char *path, long *size)
 	*size = ftell (file);
 	fseek (file, 0, SEEK_SET);
 	void *data = malloc (*size);
-	fread (data, 1, *size, file);
+	if (fread (data, 1, *size, file) != (size_t) *size)
+		return NULL;
 	fclose (file);
 	return data;
 }
@@ -29,7 +34,12 @@ int main (int argc, char **argv)
 	char *text = read_file (argv[2], &text_size);
 	if (!fonts || !text)
 		return 1;
-	Canvas canvas = { 0, atoi (argv[3]), atoi (argv[3]), atoi (argv[4]) };
+	if (text_size > REPORT_TEXT) {
+		text += text_size - REPORT_TEXT;
+		text_size = REPORT_TEXT;
+	}
+	Canvas canvas = { 0, 0, atoi (argv[3]), atoi (argv[4]) };
+	canvas.pitch = (canvas.width + PITCH_ALIGNMENT - 1) / PITCH_ALIGNMENT * PITCH_ALIGNMENT;
 	canvas.pixels = calloc (canvas.pitch * canvas.height, 4);
 
 	static CrashReport report;
@@ -38,12 +48,13 @@ int main (int argc, char **argv)
 
 	FILE *out = fopen (argv[5], "wb");
 	fprintf (out, "P6\n%u %u\n255\n", canvas.width, canvas.height);
-	for (uint32_t i = 0; i < canvas.pitch * canvas.height; i++) {
-		uint32_t p = canvas.pixels[i];
-		fputc (p >> 24, out);
-		fputc (p >> 16, out);
-		fputc (p >> 8, out);
-	}
+	for (uint32_t y = 0; y < canvas.height; y++)
+		for (uint32_t x = 0; x < canvas.width; x++) {
+			uint32_t p = canvas.pixels[y * canvas.pitch + x];
+			fputc (p >> 24, out);
+			fputc (p >> 16, out);
+			fputc (p >> 8, out);
+		}
 	fclose (out);
 	return 0;
 }

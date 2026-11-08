@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Renders the crash screen for saved syslog text: <name>-1080.png and <name>-480.png next to each input
+# Renders the crash screen for saved syslog text into build/preview/: <name>-1080.png, <name>-720.png and
+# <name>-480.png for each input, after running the demangler test
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -9,11 +10,13 @@ work=$root/build/preview
 
 [ -f "$fonts" ] || { echo "$fonts is missing: run scripts/build-mochapayload.sh first" >&2; exit 1; }
 mkdir -p "$work"
-gcc -O2 -std=gnu11 -o "$work/preview" "$agent/preview.c" "$agent/render.c"
+gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/demangle-test" "$agent/demangle-test.c" "$agent/demangle.c"
+"$work/demangle-test"
+gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/preview" "$agent/preview.c" "$agent/render.c" "$agent/demangle.c"
 
 for text in "$@"; do
-    name=${text%.*}
-    for size in "1920 1080" "854 480"; do
+    name=$work/$(basename "${text%.*}")
+    for size in "1920 1080" "1280 720" "854 480"; do
         set -- $size
         "$work/preview" "$fonts" "$text" "$1" "$2" "$work/out.ppm"
         python3 -I "$agent/png.py" "$work/out.ppm" "$name-$2.png"

@@ -16,25 +16,56 @@ typedef struct {
 } Fonts;
 #define FONTS_MAGIC 0x464e5431
 
-#define STACK_LINES 8
+#define FRAME_COUNT 24
 #define RAW_LINES 12
 #define LINE_LENGTH 96
+#define NAME_LENGTH 128
+#define MODULE_LENGTH 32
+
+typedef enum {
+	REPORT_STOPPED,
+	REPORT_CRASHED,
+	REPORT_MEMORY,
+	REPORT_ILLEGAL,
+	REPORT_ABORT,
+} ReportKind;
 
 typedef struct {
-	char cause[LINE_LENGTH * 2];
-	char process[LINE_LENGTH];
-	char srr0[LINE_LENGTH];
-	char lr[LINE_LENGTH];
+	char function[NAME_LENGTH];
+	char module[MODULE_LENGTH];
+	uint32_t address, offset;
+	int has_offset;
+	/* A system library, or a place no module owns */
+	int system;
+} Frame;
+
+typedef struct {
+	ReportKind kind;
+	/* The address the program touched (memory) or executed (illegal) */
+	uint32_t address;
+	/* The abort's message, or the kernel's own wording for a crash of no known kind */
+	char message[LINE_LENGTH];
+	char program[LINE_LENGTH];
+	uint32_t core, process;
+	char uptime[9];
+	/* MCP's number for the stored log, empty until MCP printed it */
+	char log[12];
 	uint32_t registers[32];
 	int has_registers;
-	char stack[STACK_LINES][LINE_LENGTH];
-	int stack_count;
+	/* Where SRR0 points */
+	Frame crash;
+	int has_crash;
+	/* The crash site first, then the stack trace; frames of address 0 are left out */
+	Frame frames[FRAME_COUNT];
+	int frame_count;
+	uint32_t frame_total;
 	/* For reports without a thread context: the last lines before the fatal error */
 	char raw[RAW_LINES][LINE_LENGTH];
 	int raw_count;
 } CrashReport;
 
-/* Parses the kernel's report from syslog text that ends at "COS encountered unrecoverable error" */
+/* Parses the kernel's report from syslog text that holds MCP's "COS encountered unrecoverable error"
+ * and may go on after it */
 void parse_report (const char *text, uint32_t length, CrashReport *report);
 
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report);

@@ -36,9 +36,12 @@ typedef struct {
 #define ACTIVE_SYSLOG ((SyslogRing *volatile *) 0x05095ecc)
 
 static const char crash_marker[] = "COS encountered unrecoverable";
+static const char log_stored[] = "MCP: storing current logs as '";
 #define POLL_US 250000
 /* MCP stops the PowerPC as it prints the marker */
 #define SETTLE_US 1000000
+/* MCP prints the name of the stored log about 5 s after the marker */
+#define LOG_WAIT_US 15000000
 
 #define mcp_usleep ((void (*) (uint32_t)) 0x050564e4)
 #define kernel_command ((uint32_t (*) (uint32_t, uint32_t, uint32_t, uint32_t)) 0x05056bf4)
@@ -80,19 +83,28 @@ static char ring_at (const volatile SyslogRing *ring, uint32_t position)
 	return ring->data[position >= ring->capacity ? position - ring->capacity : position];
 }
 
-/* Whether the marker ends between from and to, ring positions with to possibly wrapped below from */
-static int marker_between (const volatile SyslogRing *ring, uint32_t from, uint32_t to)
+/* Whether text starts between from and to, ring positions with to possibly wrapped below from */
+static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_t to, const char *text,
+	uint32_t length)
 {
 	if (to < from)
 		to += ring->capacity;
-	for (uint32_t p = from; p + sizeof crash_marker - 1 <= to; p++) {
+	for (uint32_t p = from; p + length <= to; p++) {
 		uint32_t i = 0;
-		while (crash_marker[i] && ring_at (ring, p + i) == crash_marker[i])
+		while (i < length && ring_at (ring, p + i) == text[i])
 			i++;
-		if (!crash_marker[i])
+		if (i == length)
 			return 1;
 	}
 	return 0;
+}
+
+/* Whether text appears in what was written between seen and now, which may cut it in two */
+static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_t now, const char *text,
+	uint32_t length)
+{
+	uint32_t from = seen >= length ? seen - length : seen;
+	return text_between (ring, from, now, text, length);
 }
 
 static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *out)
@@ -102,6 +114,33 @@ static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *
 	for (uint32_t i = 0; i < length; i++)
 		out[i] = ring_at (ring, start + i);
 	return length;
+}
+
+/* Draws the report parsed from the ring's text up to its end, and returns that end */
+static uint32_t show_report (const volatile SyslogRing *ring)
+{
+	uint32_t end = ring->write_offset;
+	uint32_t length = copy_text (ring, end, block.text);
+	parse_report (block.text, length, &block.report);
+	show (0);
+	show (D2_OFFSET);
+	return end;
+}
+
+/* Draws the screen again when MCP prints the name of the stored log, which it does after the crash screen */
+static void wait_for_log (const volatile SyslogRing *ring, uint32_t seen)
+{
+	for (uint32_t waited = 0; waited < LOG_WAIT_US; waited += POLL_US) {
+		mcp_usleep (POLL_US);
+		uint32_t now = ring->write_offset;
+		if (now == seen)
+			continue;
+		if (text_written (ring, seen, now, log_stored, sizeof log_stored - 1)) {
+			show_report (ring);
+			return;
+		}
+		seen = now;
+	}
 }
 
 extern uint32_t __bss_start[], __bss_end[];
@@ -120,16 +159,13 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		uint32_t now = ring->write_offset;
 		if (now == seen)
 			continue;
-		uint32_t from = seen >= sizeof crash_marker ? seen - sizeof crash_marker : seen;
-		int crashed = marker_between (ring, from, now);
+		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
 		seen = now;
 		if (!crashed)
 			continue;
 		mcp_usleep (SETTLE_US);
-		uint32_t length = copy_text (ring, ring->write_offset, block.text);
-		parse_report (block.text, length, &block.report);
-		show (0);
-		show (D2_OFFSET);
+		wait_for_log (ring, show_report (ring));
+		seen = ring->write_offset;
 	}
 	return 0;
 }

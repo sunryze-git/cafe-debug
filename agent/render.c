@@ -1,9 +1,10 @@
-/* The crash screen: a sad cat, what happened, the registers and the stack trace. Integer only and
+/* The crash screen: a sad cat, what happened, the stack trace and the registers. Integer only and
  * without library calls, since the IOS-MCP build links nothing: divisions are by constants, or go
  * through divide(). At -Os, GCC still calls __aeabi_idiv for some constant divisors (/7, /40 in a
  * loop), so the IOS-MCP link fails when one appears. Shapes are smoothed by testing 4x4 points per
  * pixel, in 1/8 pixel units. */
 #include "render.h"
+#include "demangle.h"
 
 #define RGB(r, g, b) (((uint32_t) (r) << 24) | ((uint32_t) (g) << 16) | ((uint32_t) (b) << 8) | 0xff)
 
@@ -267,70 +268,8 @@ static uint32_t string_length (const char *text)
 	return n;
 }
 
-/* Draws text wrapped at spaces within max_x, returns the y below it; draw 0 only measures */
-static int32_t draw_text (const Canvas *canvas, const Style *style, int32_t x, int32_t y, int32_t max_x,
-	const char *text, uint32_t color, int draw)
+static int same_text (const char *a, const char *b)
 {
-	uint32_t columns = divide (max_x - x, glyph_width (style));
-	uint32_t total = string_length (text), start = 0;
-	while (start < total) {
-		uint32_t end = start + columns;
-		if (end >= total) {
-			end = total;
-		} else {
-			uint32_t space = end;
-			while (space > start && text[space] != ' ')
-				space--;
-			if (space > start)
-				end = space;
-		}
-		for (uint32_t i = start; draw && i < end; i++)
-			draw_glyph (canvas, style, x + (i - start) * glyph_width (style), y, text[i], color);
-		y += line_height (style);
-		start = end;
-		while (start < total && text[start] == ' ')
-			start++;
-	}
-	return y;
-}
-
-static void hex (char *out, uint32_t value)
-{
-	for (int i = 0; i < 8; i++)
-		out[i] = "0123456789abcdef"[(value >> (28 - 4 * i)) & 0xf];
-	out[8] = 0;
-}
-
-typedef struct {
-	const Canvas *canvas;
-	Style title, body;
-	int32_t x, right, bottom, padding, gap;
-	int32_t y;
-} Layout;
-
-/* A panel with a heading; the content draws itself twice, measuring first */
-typedef int32_t (*Content) (Layout *layout, int32_t y, int draw, const void *data);
-
-static void panel (Layout *layout, const char *heading, Content content, const void *data)
-{
-	const Canvas *canvas = layout->canvas;
-	int32_t top = layout->y, inner = layout->x + layout->padding;
-	int32_t first = top + layout->padding + line_height (&layout->body) + layout->gap / 2;
-	int32_t end = content (layout, first, 0, data) + layout->padding;
-	if (end > layout->bottom)
-		return;
-	fill_rounded (canvas, layout->x, top, layout->right, end, layout->padding, PANEL);
-	draw_text (canvas, &layout->body, inner, top + layout->padding, layout->right, heading, HEADING, 1);
-	content (layout, first, 1, data);
-	layout->y = end + layout->gap;
-}
-
-/* "at   0x0C000758 ..." and "from 0x0C000758 ..." name the same place when LR equals SRR0 */
-static int same_place (const char *srr0, const char *lr)
-{
-	const char *a = srr0 + 5, *b = lr + 5;
-	if (!*srr0 || !*lr)
-		return 0;
 	while (*a && *a == *b) {
 		a++;
 		b++;
@@ -338,91 +277,467 @@ static int same_place (const char *srr0, const char *lr)
 	return *a == *b;
 }
 
-static int32_t what_happened (Layout *layout, int32_t y, int draw, const void *data)
+static void copy_bytes (void *to, const void *from, uint32_t length)
 {
-	const CrashReport *report = data;
-	const Canvas *canvas = layout->canvas;
-	int32_t x = layout->x + layout->padding, right = layout->right - layout->padding;
-	if (!report->raw_count) {
-		y = draw_text (canvas, &layout->body, x, y, right, report->cause, TEXT, draw);
-		y = draw_text (canvas, &layout->body, x, y, right, report->process, MUTED, draw);
-		y = draw_text (canvas, &layout->body, x, y, right, report->srr0, VALUE, draw);
-		if (!same_place (report->srr0, report->lr))
-			y = draw_text (canvas, &layout->body, x, y, right, report->lr, VALUE, draw);
-		return y;
-	}
-	for (int i = 0; i < report->raw_count; i++)
-		y = draw_text (canvas, &layout->body, x, y, right, report->raw[i], TEXT, draw);
-	return y;
+	for (uint32_t i = 0; i < length; i++)
+		((uint8_t *) to)[i] = ((const uint8_t *) from)[i];
 }
 
-/* "r31 0c000758" and a space */
-#define REGISTER_COLUMN 13
+/* A line of text being put together */
+#define LINE_CAPACITY 256
 
-static int32_t registers (Layout *layout, int32_t y, int draw, const void *data)
+typedef struct {
+	char data[LINE_CAPACITY];
+	uint32_t length;
+} Line;
+
+static void line_clear (Line *line)
 {
-	const CrashReport *report = data;
+	line->length = 0;
+	line->data[0] = 0;
+}
+
+static void line_add_char (Line *line, char c)
+{
+	if (line->length + 1 < LINE_CAPACITY) {
+		line->data[line->length++] = c;
+		line->data[line->length] = 0;
+	}
+}
+
+static void line_add (Line *line, const char *text)
+{
+	for (; *text; text++)
+		line_add_char (line, *text);
+}
+
+/* Adds text, or its start and "..." when it is longer than max_chars */
+static void line_add_fitted (Line *line, const char *text, uint32_t max_chars)
+{
+	uint32_t length = string_length (text);
+	uint32_t kept = length <= max_chars ? length : max_chars > 3 ? max_chars - 3 : 0;
+	for (uint32_t i = 0; i < kept; i++)
+		line_add_char (line, text[i]);
+	if (length > max_chars)
+		for (uint32_t i = 0; i < max_chars && i < 3; i++)
+			line_add_char (line, '.');
+}
+
+/* Lowercase, with at least min_digits digits */
+static void line_add_hex (Line *line, uint32_t value, uint32_t min_digits)
+{
+	int started = 0;
+	for (int digit = 7; digit >= 0; digit--) {
+		uint32_t nibble = (value >> (4 * digit)) & 0xf;
+		if (nibble || (uint32_t) digit < min_digits)
+			started = 1;
+		if (started)
+			line_add_char (line, "0123456789abcdef"[nibble]);
+	}
+}
+
+static void line_add_address (Line *line, uint32_t value)
+{
+	line_add (line, "0x");
+	line_add_hex (line, value, 8);
+}
+
+static void line_add_decimal (Line *line, uint32_t value)
+{
+	char digits[10];
+	int count = 0;
+	do {
+		uint32_t next = divide (value, 10);
+		digits[count++] = '0' + (value - next * 10);
+		value = next;
+	} while (value);
+	while (count)
+		line_add_char (line, digits[--count]);
+}
+
+static void draw_string (const Canvas *canvas, const Style *style, int32_t x, int32_t y, const char *text,
+	uint32_t color)
+{
+	for (uint32_t i = 0; text[i]; i++)
+		draw_glyph (canvas, style, x + i * glyph_width (style), y, text[i], color);
+}
+
+static uint32_t columns_between (const Style *style, int32_t x, int32_t right)
+{
+	return right > x ? divide (right - x, glyph_width (style)) : 0;
+}
+
+/* One line, shortened with "..." when it does not fit */
+static void draw_text (const Canvas *canvas, const Style *style, int32_t x, int32_t y, int32_t right,
+	const char *text, uint32_t color)
+{
+	Line fitted;
+	line_clear (&fitted);
+	line_add_fitted (&fitted, text, columns_between (style, x, right));
+	draw_string (canvas, style, x, y, fitted.data, color);
+}
+
+typedef struct {
+	const Canvas *canvas;
+	Style title, body;
+	int32_t margin, padding, gap;
+} Layout;
+
+typedef struct {
+	int32_t x0, y0, x1, y1;
+} Box;
+
+/* Draws the panel and its heading, returns the y of the first line below the heading */
+static int32_t draw_panel (const Layout *layout, Box box, const char *heading)
+{
 	const Canvas *canvas = layout->canvas;
-	uint32_t column_width = glyph_width (&layout->body) * REGISTER_COLUMN;
-	uint32_t columns = divide (layout->right - layout->x - 2 * layout->padding, column_width);
-	if (columns > 4)
-		columns = 4;
-	uint32_t rows = columns == 4 ? 8 : columns == 3 ? 11 : 16;
-	for (uint32_t row = 0; row < rows; row++) {
-		for (uint32_t column = 0; column < columns; column++) {
-			uint32_t n = column * rows + row;
-			if (n >= 32)
-				continue;
-			char name[4] = { 'r', n < 10 ? '0' + n : '0' + n / 10, n < 10 ? 0 : '0' + n % 10, 0 };
-			char value[9];
-			hex (value, report->registers[n]);
-			int32_t x = layout->x + layout->padding + column * column_width;
-			draw_text (canvas, &layout->body, x, y, layout->right, name, MUTED, draw);
-			draw_text (canvas, &layout->body, x + glyph_width (&layout->body) * 4, y, layout->right, value, TEXT,
-				draw);
+	fill_rounded (canvas, box.x0, box.y0, box.x1, box.y1, layout->padding, PANEL);
+	draw_text (canvas, &layout->body, box.x0 + layout->padding, box.y0 + layout->padding,
+		box.x1 - layout->padding, heading, HEADING);
+	return box.y0 + layout->padding + line_height (&layout->body) + layout->gap / 2;
+}
+
+static uint32_t rows_below (const Layout *layout, Box box, int32_t first)
+{
+	int32_t room = box.y1 - layout->padding - first;
+	return room > 0 ? divide (room, line_height (&layout->body)) : 0;
+}
+
+/* "<function> +0x84" within columns, the function shortened first */
+static void frame_label (Line *label, const Frame *frame, uint32_t columns)
+{
+	Line offset;
+	line_clear (&offset);
+	if (frame->has_offset) {
+		line_add (&offset, " +0x");
+		line_add_hex (&offset, frame->offset, 1);
+	}
+	line_add_fitted (label, frame->function, columns > offset.length ? columns - offset.length : 0);
+	line_add (label, offset.data);
+}
+
+/* Width of "r0  0c000284   r16 00000000" */
+#define REGISTER_CHARS 27
+#define REGISTER_ROWS 16
+#define REGISTER_SECOND_COLUMN 15
+/* Room left of a stack frame for the marker of the first program frame */
+#define FRAME_GUTTER 2
+
+static void draw_registers (const Layout *layout, Box box, const CrashReport *report)
+{
+	const Canvas *canvas = layout->canvas;
+	const Style *body = &layout->body;
+	int32_t y = draw_panel (layout, box, "Registers");
+	for (uint32_t row = 0; row < REGISTER_ROWS; row++)
+		for (uint32_t column = 0; column < 2; column++) {
+			uint32_t n = column * REGISTER_ROWS + row;
+			Line name, value;
+			line_clear (&name);
+			line_clear (&value);
+			line_add (&name, "r");
+			line_add_decimal (&name, n);
+			line_add_hex (&value, report->registers[n], 8);
+			int32_t x = box.x0 + layout->padding + column * REGISTER_SECOND_COLUMN * glyph_width (body);
+			draw_string (canvas, body, x, y + row * line_height (body), name.data, MUTED);
+			draw_string (canvas, body, x + 4 * glyph_width (body), y + row * line_height (body), value.data, TEXT);
 		}
-		y += line_height (&layout->body);
-	}
-	return y;
 }
 
-static int32_t stack_trace (Layout *layout, int32_t y, int draw, const void *data)
+/* The module column starts after the longest function, so that the eye does not travel across the panel */
+typedef struct {
+	uint32_t label, module;
+} FrameColumns;
+
+static FrameColumns measure_frames (const CrashReport *report, uint32_t shown, uint32_t columns)
 {
-	const CrashReport *report = data;
-	for (int i = 0; i < report->stack_count; i++)
-		y = draw_text (layout->canvas, &layout->body, layout->x + layout->padding, y,
-			layout->right - layout->padding, report->stack[i], i ? TEXT : VALUE, draw);
-	return y;
+	FrameColumns widths = { 0, 0 };
+	uint32_t module_limit = (columns * 3) >> 3;
+	for (uint32_t i = 0; i < shown; i++) {
+		Line label;
+		line_clear (&label);
+		frame_label (&label, &report->frames[i], LINE_CAPACITY);
+		uint32_t module = string_length (report->frames[i].module);
+		if (label.length > widths.label)
+			widths.label = label.length;
+		if (module > widths.module)
+			widths.module = module < module_limit ? module : module_limit;
+	}
+	uint32_t reserved = FRAME_GUTTER + widths.module + 2;
+	uint32_t room = columns > reserved ? columns - reserved : 0;
+	if (widths.label > room)
+		widths.label = room;
+	return widths;
+}
+
+static void draw_frame_row (const Layout *layout, int32_t x, int32_t y, const Frame *frame, int highlighted,
+	FrameColumns widths)
+{
+	const Canvas *canvas = layout->canvas;
+	const Style *body = &layout->body;
+	Line label, module;
+	line_clear (&label);
+	line_clear (&module);
+	frame_label (&label, frame, widths.label);
+	line_add_fitted (&module, frame->module, widths.module);
+	if (highlighted)
+		draw_string (canvas, body, x, y, ">", VALUE);
+	draw_string (canvas, body, x + FRAME_GUTTER * glyph_width (body), y, label.data,
+		highlighted ? VALUE : frame->system ? MUTED : TEXT);
+	draw_string (canvas, body, x + (FRAME_GUTTER + widths.label + 2) * glyph_width (body), y, module.data, MUTED);
+}
+
+static void draw_more (const Layout *layout, int32_t x, int32_t y, uint32_t count, const char *noun)
+{
+	Line line;
+	line_clear (&line);
+	line_add (&line, "+ ");
+	line_add_decimal (&line, count);
+	line_add (&line, noun);
+	draw_string (layout->canvas, &layout->body, x, y, line.data, MUTED);
+}
+
+static int first_program_frame (const CrashReport *report)
+{
+	for (int i = 0; i < report->frame_count; i++)
+		if (!report->frames[i].system)
+			return i;
+	return -1;
+}
+
+static void draw_stack (const Layout *layout, Box box, const CrashReport *report)
+{
+	const Style *body = &layout->body;
+	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
+	int32_t y = draw_panel (layout, box, "Stack trace");
+	if (!report->frame_total) {
+		draw_text (layout->canvas, body, x, y, right, "No stack trace was printed", MUTED);
+		return;
+	}
+	uint32_t rows = rows_below (layout, box, y), stored = report->frame_count;
+	uint32_t shown = stored < rows ? stored : rows;
+	if (shown < report->frame_total && shown >= rows && rows)
+		shown = rows - 1;
+	int highlighted = first_program_frame (report);
+	FrameColumns widths = measure_frames (report, shown, columns_between (body, x, right));
+	for (uint32_t i = 0; i < shown; i++)
+		draw_frame_row (layout, x, y + i * line_height (body), &report->frames[i], (int) i == highlighted, widths);
+	if (shown < report->frame_total && rows)
+		draw_more (layout, x + FRAME_GUTTER * glyph_width (body), y + shown * line_height (body),
+			report->frame_total - shown, " more");
+}
+
+static void draw_raw (const Layout *layout, Box box, const CrashReport *report)
+{
+	const Style *body = &layout->body;
+	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
+	int32_t y = draw_panel (layout, box, "Last log lines");
+	uint32_t rows = rows_below (layout, box, y), hidden = 0;
+	if (report->raw_count > (int) rows && rows) {
+		hidden = report->raw_count - (rows - 1);
+		draw_more (layout, x, y, hidden, " earlier");
+		y += line_height (body);
+	}
+	for (int i = hidden; i < report->raw_count; i++, y += line_height (body))
+		draw_text (layout->canvas, body, x, y, right, report->raw[i], TEXT);
+}
+
+static const char *title_text (ReportKind kind)
+{
+	switch (kind) {
+	case REPORT_MEMORY:
+		return "Invalid memory access";
+	case REPORT_ILLEGAL:
+		return "Illegal instruction";
+	case REPORT_ABORT:
+		return "The program aborted";
+	case REPORT_CRASHED:
+		return "The PowerPC crashed";
+	default:
+		return "The PowerPC stopped";
+	}
+}
+
+/* Four bytes of letters, digits or punctuation: a string used as a pointer */
+static int looks_like_text (uint32_t value)
+{
+	for (int shift = 0; shift < 32; shift += 8) {
+		uint32_t c = (value >> shift) & 0xff;
+		if (c < 0x21 || c > 0x7e)
+			return 0;
+	}
+	return 1;
+}
+
+#define NULL_POINTER_RANGE 0x10000
+
+static void describe_memory_access (Line *line, uint32_t address)
+{
+	line_add (line, "Access to ");
+	line_add_address (line, address);
+	if (address < NULL_POINTER_RANGE) {
+		line_add (line, " (a null pointer");
+		if (address) {
+			line_add (line, " + 0x");
+			line_add_hex (line, address, 1);
+		}
+		line_add (line, ")");
+	} else if (looks_like_text (address)) {
+		line_add (line, " (looks like text: \"");
+		for (int shift = 24; shift >= 0; shift -= 8)
+			line_add_char (line, (address >> shift) & 0xff);
+		line_add (line, "\")");
+	}
+}
+
+static void describe_detail (Line *line, const CrashReport *report)
+{
+	line_clear (line);
+	switch (report->kind) {
+	case REPORT_MEMORY:
+		describe_memory_access (line, report->address);
+		break;
+	case REPORT_ILLEGAL:
+		line_add (line, "At ");
+		line_add_address (line, report->address);
+		break;
+	case REPORT_STOPPED:
+		line_add (line, "No crash report was found");
+		break;
+	default:
+		line_add (line, report->message);
+	}
+}
+
+static void line_add_fact (Line *line, const char *text)
+{
+	if (line->length)
+		line_add (line, ", ");
+	line_add (line, text);
+}
+
+/* Program, core and process, uptime */
+static void describe_facts (Line *line, const CrashReport *report)
+{
+	line_clear (line);
+	if (report->program[0])
+		line_add_fact (line, report->program);
+	if (report->kind != REPORT_STOPPED) {
+		line_add_fact (line, "core ");
+		line_add_decimal (line, report->core);
+		line_add (line, ", process ");
+		line_add_decimal (line, report->process);
+	}
+	if (report->uptime[0]) {
+		line_add_fact (line, "uptime ");
+		line_add (line, report->uptime);
+	}
+}
+
+#define CAT_WIDTH_PERCENT 230
+
+/* Cat on the left, the title and what is known about the crash to its right. Returns the y below. */
+static int32_t draw_header (const Layout *layout, const CrashReport *report)
+{
+	const Canvas *canvas = layout->canvas;
+	const Style *title = &layout->title, *body = &layout->body;
+	Line detail, facts;
+	describe_detail (&detail, report);
+	describe_facts (&facts, report);
+	int has_place = report->has_crash && report->kind != REPORT_STOPPED;
+	int program_frame = report->kind == REPORT_ABORT ? first_program_frame (report) : -1;
+	const Frame *place = program_frame >= 0 ? &report->frames[program_frame] : &report->crash;
+	uint32_t body_lines = (detail.length ? 1 : 0) + (has_place ? 1 : 0) + (facts.length ? 1 : 0);
+
+	int32_t cat_r = S (100), cat_h = cat_r * 2, top = S (40), line_gap = S (6), title_gap = S (10);
+	int32_t text_h = line_height (title) + (body_lines ? title_gap + body_lines * line_height (body) + (body_lines - 1) * line_gap : 0);
+	int32_t height = text_h > cat_h ? text_h : cat_h;
+
+	draw_sad_cat (canvas, layout->margin + cat_r * CAT_WIDTH_PERCENT / 200, top + (height - cat_h) / 2 + cat_r * 23 / 20, cat_r);
+
+	int32_t x = layout->margin + cat_r * CAT_WIDTH_PERCENT / 100 + S (36), right = canvas->width - layout->margin;
+	int32_t y = top + (height - text_h) / 2;
+	draw_text (canvas, title, x, y, right, title_text (report->kind), TITLE);
+	y += line_height (title) + title_gap;
+	if (detail.length) {
+		draw_text (canvas, body, x, y, right, detail.data, VALUE);
+		y += line_height (body) + line_gap;
+	}
+	if (has_place) {
+		Line module, label;
+		line_clear (&module);
+		line_clear (&label);
+		uint32_t columns = columns_between (body, x, right);
+		line_add_fitted (&module, place->module, columns >> 2);
+		line_add (&label, "in ");
+		uint32_t reserved = 3 + module.length + 2;
+		frame_label (&label, place, columns > reserved ? columns - reserved : 0);
+		draw_string (canvas, body, x, y, label.data, TEXT);
+		draw_string (canvas, body, x + (label.length + 2) * glyph_width (body), y, module.data, MUTED);
+		y += line_height (body) + line_gap;
+	}
+	if (facts.length)
+		draw_text (canvas, body, x, y, right, facts.data, MUTED);
+	return top + height;
+}
+
+static const char reboot_hint[] =
+	"The console is still on the network: hold POWER to turn it off, or send \"iosu reboot\" from the PC.";
+
+/* One line when it fits, else the log sentence and the hint on two */
+static int footer_lines (Line *first, Line *second, const CrashReport *report, uint32_t columns)
+{
+	line_clear (first);
+	line_clear (second);
+	if (!report->log[0]) {
+		line_add (first, reboot_hint);
+		return 1;
+	}
+	line_add (first, "Log ");
+	line_add (first, report->log);
+	line_add (first, ".log stored by MCP.");
+	if (first->length + 2 + string_length (reboot_hint) <= columns) {
+		line_add (first, "  ");
+		line_add (first, reboot_hint);
+		return 1;
+	}
+	line_add (second, reboot_hint);
+	return 2;
 }
 
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
 {
-	fill_gradient (canvas, BACKGROUND_TOP, BACKGROUND_BOTTOM);
-
-	int32_t cat_x = S (330), cat_y = S (320), cat_r = S (160);
-	draw_sad_cat (canvas, cat_x, cat_y, cat_r);
-
 	Style large = { fonts->large, 16, 32, 2, 1 }, small = { fonts->small, 8, 16, 1, 1 };
-	Layout layout = { canvas, large, small, S (640), canvas->width - S (80), canvas->height - S (60), S (28),
-		S (24), S (110) };
+	Layout layout = { canvas, large, small, S (60), S (24), S (24) };
 	if (canvas->height >= 1000) {
 		layout.title.scale = 2;
 		layout.body = large;
 	}
+	const Style *body = &layout.body;
+	fill_gradient (canvas, BACKGROUND_TOP, BACKGROUND_BOTTOM);
 
-	if (report->has_registers) {
-		Layout left = { canvas, large, small, S (90), S (580), canvas->height - S (60), S (20), S (16),
-			cat_y + cat_r + S (70) };
-		panel (&left, "Registers", registers, report);
+	int32_t left = layout.margin, right = canvas->width - layout.margin;
+	int32_t panels_top = draw_header (&layout, report) + S (28);
+
+	Line footer[2];
+	int lines = footer_lines (&footer[0], &footer[1], report, columns_between (body, left, right));
+	int32_t footer_top = canvas->height - S (36) - lines * line_height (body);
+	for (int i = 0; i < lines; i++)
+		draw_text (canvas, body, left, footer_top + i * line_height (body), right, footer[i].data, MUTED);
+
+	int32_t panels_bottom = footer_top - S (22);
+	if (report->kind == REPORT_STOPPED) {
+		Box box = { left, panels_top, right, panels_bottom };
+		draw_raw (&layout, box, report);
+		return;
 	}
-
-	layout.y = draw_text (canvas, &layout.title, layout.x, layout.y, layout.right, "Oh no, the PowerPC crashed!",
-		TITLE, 1);
-	layout.y += layout.gap * 2;
-
-	panel (&layout, "What happened", what_happened, report);
-	if (report->stack_count)
-		panel (&layout, "Stack trace", stack_trace, report);
+	int32_t registers_width = REGISTER_CHARS * glyph_width (body) + 2 * layout.padding;
+	Box stack = { left, panels_top, right, panels_bottom };
+	if (report->has_registers) {
+		Box registers = { right - registers_width, panels_top, right, panels_bottom };
+		stack.x1 = registers.x0 - layout.gap;
+		draw_registers (&layout, registers, report);
+	}
+	draw_stack (&layout, stack, report);
 }
 
 /* Parsing the kernel's report */
@@ -438,13 +753,20 @@ static int starts_with (const char *text, uint32_t length, const char *prefix)
 
 static int32_t find_last (const char *text, uint32_t length, const char *needle, uint32_t before)
 {
-	uint32_t n = 0;
-	while (needle[n])
-		n++;
-	for (int32_t i = (int32_t) before - (int32_t) n; i >= 0; i--)
+	int32_t n = string_length (needle);
+	for (int32_t i = (int32_t) before - n; i >= 0; i--)
 		if (starts_with (text + i, length - i, needle))
 			return i;
-	(void) length;
+	return -1;
+}
+
+/* The index just after the first occurrence of needle, or -1 */
+static int32_t find_after (const char *text, uint32_t length, const char *needle)
+{
+	uint32_t n = string_length (needle);
+	for (uint32_t i = 0; i + n <= length; i++)
+		if (starts_with (text + i, length - i, needle))
+			return i + n;
 	return -1;
 }
 
@@ -453,34 +775,38 @@ static int is_digit (char c)
 	return c >= '0' && c <= '9';
 }
 
+static int has_uptime (const char *l, uint32_t length)
+{
+	return length >= 13 && is_digit (l[0]) && is_digit (l[1]) && is_digit (l[3]) && is_digit (l[6]) && is_digit (l[9])
+		&& l[12] == ':';
+}
+
 /* Skips the "00;00;55;914: " uptime that starts most syslog lines */
 static void strip_uptime (const char **line, uint32_t *length)
 {
-	const char *l = *line;
-	if (*length >= 13 && is_digit (l[0]) && is_digit (l[1]) && is_digit (l[3]) && is_digit (l[6]) && is_digit (l[9])
-	    && l[12] == ':') {
-		uint32_t skip = *length > 13 && l[13] == ' ' ? 14 : 13;
+	if (has_uptime (*line, *length)) {
+		uint32_t skip = *length > 13 && (*line)[13] == ' ' ? 14 : 13;
 		*line += skip;
 		*length -= skip;
 	}
 }
 
+/* Printable characters only, without ANSI escape sequences; text that does not fit ends in "..." */
 static void copy (char *out, uint32_t capacity, const char *text, uint32_t length)
 {
-	uint32_t i = 0;
-	for (; i < length && i + 1 < capacity; i++)
-		out[i] = text[i] >= 0x20 && text[i] <= 0x7e ? text[i] : '?';
-	out[i] = 0;
-}
-
-static void append (char *out, uint32_t capacity, const char *prefix, const char *text, uint32_t length)
-{
-	uint32_t n = 0;
-	while (prefix[n] && n + 1 < capacity) {
-		out[n] = prefix[n];
-		n++;
+	uint32_t i = 0, j = 0;
+	for (; j < length && i + 1 < capacity; j++) {
+		if (text[j] == 0x1b && j + 1 < length && text[j + 1] == '[') {
+			for (j += 2; j < length && (text[j] < 0x40 || text[j] > 0x7e); j++)
+				;
+			continue;
+		}
+		out[i++] = text[j] >= 0x20 && text[j] <= 0x7e ? text[j] : '?';
 	}
-	copy (out + n, capacity - n, text, length);
+	out[i] = 0;
+	if (j < length && capacity > 4)
+		for (uint32_t dot = 1; dot <= 3; dot++)
+			out[i - dot] = '.';
 }
 
 static uint32_t hex_digit (char c)
@@ -506,14 +832,97 @@ static uint32_t parse_hex (const char *text, uint32_t length, uint32_t *i)
 	return value;
 }
 
+static uint32_t parse_decimal (const char *text, uint32_t length, uint32_t *i)
+{
+	uint32_t value = 0;
+	for (; *i < length && is_digit (text[*i]); (*i)++)
+		value = value * 10 + text[*i] - '0';
+	return value;
+}
+
+static int ends_with (const char *text, const char *suffix)
+{
+	uint32_t n = string_length (text), s = string_length (suffix);
+	return n >= s && same_text (text + n - s, suffix);
+}
+
+/* "safe|main+0x198", "coreinit.rpl|$TEXT+0x170" or "<unknown>+0x0" */
+static void parse_frame (const char *location, uint32_t length, uint32_t address, Frame *frame)
+{
+	int32_t bar = -1, plus = -1;
+	for (uint32_t i = 0; i < length; i++) {
+		if (location[i] == '|' && bar < 0)
+			bar = i;
+		if (location[i] == '+' && starts_with (location + i + 1, length - i - 1, "0x"))
+			plus = i;
+	}
+	uint32_t module_end = bar >= 0 ? (uint32_t) bar : plus >= 0 ? (uint32_t) plus : length;
+	uint32_t function_end = plus >= 0 ? (uint32_t) plus : length;
+	frame->address = address;
+	frame->has_offset = 0;
+	frame->offset = 0;
+	copy (frame->module, sizeof frame->module, location, module_end);
+
+	char name[NAME_LENGTH];
+	name[0] = 0;
+	if (bar >= 0)
+		copy (name, sizeof name, location + bar + 1, function_end - bar - 1);
+	if (name[0]) {
+		demangle (name, frame->function, sizeof frame->function);
+		if (plus >= 0) {
+			uint32_t i = plus + 3;
+			frame->offset = parse_hex (location, length, &i);
+			frame->has_offset = 1;
+		}
+	} else {
+		Line unnamed;
+		line_clear (&unnamed);
+		line_add_address (&unnamed, address);
+		copy (frame->function, sizeof frame->function, unnamed.data, unnamed.length);
+	}
+	frame->system = !frame->module[0] || same_text (frame->module, "<unknown>") || ends_with (frame->module, ".rpl");
+}
+
+static void add_frame (CrashReport *report, const Frame *frame)
+{
+	if (report->frame_count < FRAME_COUNT)
+		copy_bytes (&report->frames[report->frame_count++], frame, sizeof *frame);
+	report->frame_total++;
+}
+
+/* "0x1052ccb0:   0x1052ccd8    0x0c000284 safe|main+0x198": the third field on */
+static void parse_stack_line (const char *line, uint32_t length, CrashReport *report, int first)
+{
+	uint32_t i = 0;
+	for (int field = 0; field < 2; field++) {
+		while (i < length && line[i] != ' ')
+			i++;
+		while (i < length && line[i] == ' ')
+			i++;
+	}
+	if (!starts_with (line + i, length - i, "0x"))
+		return;
+	i += 2;
+	uint32_t address = parse_hex (line, length, &i);
+	while (i < length && line[i] == ' ')
+		i++;
+	if (!address)
+		return;
+	Frame frame;
+	parse_frame (line + i, length - i, address, &frame);
+	if (first && report->has_crash && same_text (frame.module, report->crash.module)
+	    && same_text (frame.function, report->crash.function))
+		return;
+	add_frame (report, &frame);
+}
+
 static void parse_registers (const char *line, uint32_t length, CrashReport *report)
 {
 	for (uint32_t i = 0; i + 1 < length; i++) {
 		if (line[i] != 'r' || !is_digit (line[i + 1]) || (i && line[i - 1] != ' '))
 			continue;
-		uint32_t n = 0;
-		for (i++; i < length && is_digit (line[i]); i++)
-			n = n * 10 + line[i] - '0';
+		i++;
+		uint32_t n = parse_decimal (line, length, &i);
 		while (i < length && (line[i] == ' ' || line[i] == '='))
 			i++;
 		if (i + 2 < length && line[i] == '0' && line[i + 1] == 'x' && n < 32) {
@@ -524,18 +933,32 @@ static void parse_registers (const char *line, uint32_t length, CrashReport *rep
 	}
 }
 
-/* "0x1052ea88:   0x1052ead8    0x0c000758 safe|main+0x66c": the third field on */
-static void parse_stack_line (const char *line, uint32_t length, CrashReport *report)
+/* "SRR0  = 0x0C000C18 safe|run_core2+0x6C" */
+static void parse_crash_site (const char *line, uint32_t length, CrashReport *report)
 {
-	uint32_t i = 0;
-	for (int field = 0; field < 2; field++) {
-		while (i < length && line[i] != ' ')
-			i++;
-		while (i < length && line[i] == ' ')
-			i++;
+	uint32_t i = 4;
+	while (i < length && (line[i] == ' ' || line[i] == '='))
+		i++;
+	if (!starts_with (line + i, length - i, "0x"))
+		return;
+	i += 2;
+	uint32_t address = parse_hex (line, length, &i);
+	while (i < length && line[i] == ' ')
+		i++;
+	parse_frame (line + i, length - i, address, &report->crash);
+	report->has_crash = 1;
+	add_frame (report, &report->crash);
+}
+
+/* "--Proc15-Core2--------- OSContext 0x10507DA0 ----" */
+static void parse_thread (const char *line, uint32_t length, CrashReport *report)
+{
+	uint32_t i = 6;
+	report->process = parse_decimal (line, length, &i);
+	if (starts_with (line + i, length - i, "-Core")) {
+		i += 5;
+		report->core = parse_decimal (line, length, &i);
 	}
-	if (i < length && report->stack_count < STACK_LINES)
-		copy (report->stack[report->stack_count++], LINE_LENGTH, line + i, length - i);
 }
 
 typedef struct {
@@ -585,51 +1008,61 @@ static int line_before (const char *text, uint32_t position, const char **line, 
 	return 0;
 }
 
-static void parse_context (const char *text, uint32_t length, uint32_t context, uint32_t end, CrashReport *report)
+/* The kernel's line above the context: what kind of crash it is */
+static void parse_cause (const char *text, const char *line, uint32_t length, CrashReport *report)
+{
+	report->kind = REPORT_CRASHED;
+	copy (report->message, sizeof report->message, line, length);
+	int32_t at = find_after (line, length, "invalid access of 0x");
+	if (at >= 0) {
+		uint32_t i = at;
+		report->kind = REPORT_MEMORY;
+		report->address = parse_hex (line, length, &i);
+		return;
+	}
+	at = find_after (line, length, "Illegal instruction/operation at or around 0x");
+	if (at >= 0) {
+		uint32_t i = at;
+		report->kind = REPORT_ILLEGAL;
+		report->address = parse_hex (line, length, &i);
+		return;
+	}
+	if (starts_with (line, length, "OSPanic")) {
+		const char *previous;
+		uint32_t previous_length;
+		report->kind = REPORT_ABORT;
+		report->message[0] = 0;
+		if (line_before (text, line - text, &previous, &previous_length))
+			copy (report->message, sizeof report->message, previous, previous_length);
+	}
+}
+
+static void parse_context (const char *text, uint32_t context, uint32_t end, CrashReport *report)
 {
 	const char *line;
 	uint32_t n;
 	if (line_before (text, context, &line, &n))
-		copy (report->cause, sizeof report->cause, line, n);
+		parse_cause (text, line, n, report);
+	else
+		report->kind = REPORT_CRASHED;
 
 	Lines lines = { text, end, context };
-	int in_stack = 0;
+	int in_stack = 0, stack_frames = 0;
 	while (next_line (&lines, &line, &n)) {
 		if (starts_with (line, n, "--Proc")) {
-			uint32_t i = 6, process_start = i;
-			while (i < n && is_digit (line[i]))
-				i++;
-			char process[LINE_LENGTH];
-			append (process, sizeof process, "Process ", line + process_start, i - process_start);
-			uint32_t core = i + 5;
-			if (starts_with (line + i, n - i, "-Core") && core < n) {
-				uint32_t p = 0;
-				while (process[p])
-					p++;
-				append (process + p, sizeof process - p, ", core ", line + core, 1);
-			}
-			copy (report->process, sizeof report->process, process, string_length (process));
+			parse_thread (line, n, report);
 		} else if (starts_with (line, n, "SRR0")) {
-			uint32_t i = 4;
-			while (i < n && (line[i] == ' ' || line[i] == '='))
-				i++;
-			append (report->srr0, sizeof report->srr0, "at   ", line + i, n - i);
-		} else if (starts_with (line, n, "LR ")) {
-			uint32_t i = 2;
-			while (i < n && (line[i] == ' ' || line[i] == '='))
-				i++;
-			append (report->lr, sizeof report->lr, "from ", line + i, n - i);
+			parse_crash_site (line, n, report);
 		} else if (line[0] == 'r' && n > 1 && is_digit (line[1])) {
 			parse_registers (line, n, report);
 		} else if (starts_with (line, n, "Address:")) {
 			in_stack = 1;
 		} else if (in_stack && starts_with (line, n, "0x")) {
-			parse_stack_line (line, n, report);
-		} else if (in_stack) {
+			parse_stack_line (line, n, report, !stack_frames++);
+		} else if (in_stack && !starts_with (line, n, "INFO")) {
 			break;
 		}
 	}
-	(void) length;
 }
 
 static void parse_raw (const char *text, uint32_t end, CrashReport *report)
@@ -650,18 +1083,83 @@ static void parse_raw (const char *text, uint32_t end, CrashReport *report)
 	report->raw_count = count;
 }
 
+static const char crash_marker[] = "COS encountered unrecoverable";
+
+/* The start of the last line that is MCP's marker with an uptime in front, or -1 */
+static int32_t find_marker_line (const char *text, uint32_t length)
+{
+	uint32_t before = length;
+	for (;;) {
+		int32_t at = find_last (text, length, crash_marker, before);
+		if (at < 0)
+			return -1;
+		int32_t start = at;
+		while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r')
+			start--;
+		if (has_uptime (text + start, length - start))
+			return start;
+		before = at + sizeof crash_marker - 2;
+	}
+}
+
+/* "00:01:03:314: ..." gives "00:01:03" */
+static void parse_uptime (const char *line, CrashReport *report)
+{
+	copy (report->uptime, sizeof report->uptime, line, 8);
+	for (int i = 0; i < 8; i++)
+		if (report->uptime[i] == ';')
+			report->uptime[i] = ':';
+}
+
+/* MCP prints "MCP: storing current logs as '/vol/system/logs/87.log'" a few seconds after the marker */
+static void parse_log (const char *text, uint32_t length, uint32_t from, CrashReport *report)
+{
+	static const char prefix[] = "MCP: storing current logs as '/vol/system/logs/";
+	for (uint32_t i = from; i < length; i++) {
+		if (!starts_with (text + i, length - i, prefix))
+			continue;
+		uint32_t digits = i + sizeof prefix - 1, end = digits;
+		while (end < length && is_digit (text[end]))
+			end++;
+		if (end > digits && starts_with (text + end, length - end, ".log'"))
+			copy (report->log, sizeof report->log, text + digits, end - digits);
+	}
+}
+
+/* The program that crashed: SRR0's module, or the first module of the stack that is not a system library */
+static void name_program (CrashReport *report)
+{
+	const char *module = "";
+	if (report->has_crash && !report->crash.system)
+		module = report->crash.module;
+	else
+		for (int i = 0; i < report->frame_count && !module[0]; i++)
+			if (!report->frames[i].system)
+				module = report->frames[i].module;
+	if (same_text (module, "safe"))
+		module = "homebrew (safe.rpx)";
+	else if (same_text (module, "hbm"))
+		module = "Home Menu";
+	copy (report->program, sizeof report->program, module, string_length (module));
+}
+
 void parse_report (const char *text, uint32_t length, CrashReport *report)
 {
 	uint8_t *bytes = (uint8_t *) report;
 	for (uint32_t i = 0; i < sizeof *report; i++)
 		bytes[i] = 0;
 
-	int32_t end = find_last (text, length, "COS encountered unrecoverable", length);
-	if (end < 0)
-		end = length;
+	int32_t marker = find_marker_line (text, length);
+	uint32_t end = marker >= 0 ? (uint32_t) marker : length;
+	if (marker >= 0) {
+		parse_uptime (text + marker, report);
+		parse_log (text, length, end, report);
+	}
 	int32_t context = find_last (text, length, "--Proc", end);
-	if (context >= 0 && end - context < 8192)
-		parse_context (text, length, context, end, report);
-	else
+	if (context >= 0) {
+		parse_context (text, context, end, report);
+		name_program (report);
+	} else {
 		parse_raw (text, end, report);
+	}
 }
