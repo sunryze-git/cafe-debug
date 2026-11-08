@@ -28,9 +28,11 @@ enum {
 /* 32 bits per pixel, linear aligned */
 #define GRPH_CONTROL_LINEAR 0x00100002
 
-/* Active low; held in reset, the TV's output stops replaying its last 6 ms of sound */
-#define LT_RSTCTRL 0x0d8005e0
-#define RSTB_AI_I2S5 0x8
+/* The 6 ms of 16-bit stereo the TV's output and the GamePad's link keep replaying after a crash
+ * (docs/research.md, "Sound after a crash") */
+#define TV_SOUND_OUTPUT ((uint32_t *) 0x16dbc600)
+#define GAMEPAD_SOUND_OUTPUT ((uint32_t *) 0x16dbcd00)
+#define SOUND_OUTPUT_BYTES 1152
 
 /* MochaPayload's syslogserver.h */
 typedef struct {
@@ -63,10 +65,17 @@ static void gpu_write (uint32_t offset, uint32_t value)
 	kernel_command (KERNEL_WRITE32, LT_GPUINDDATA, value, 0);
 }
 
-static void silence_tv (void)
+static void zero (uint32_t *output)
 {
-	uint32_t reset = kernel_command (KERNEL_READ32, LT_RSTCTRL, 0, 0);
-	kernel_command (KERNEL_WRITE32, LT_RSTCTRL, reset & ~RSTB_AI_I2S5, 0);
+	for (uint32_t i = 0; i < SOUND_OUTPUT_BYTES / 4; i++)
+		output[i] = 0;
+	flush_dcache (output, SOUND_OUTPUT_BYTES);
+}
+
+static void silence (void)
+{
+	zero (TV_SOUND_OUTPUT);
+	zero (GAMEPAD_SOUND_OUTPUT);
 }
 
 static Block block;
@@ -173,7 +182,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		seen = now;
 		if (!crashed)
 			continue;
-		silence_tv ();
+		silence ();
 		mcp_usleep (SETTLE_US);
 		wait_for_count (ring, show_report (ring));
 		seen = ring->write_offset;
