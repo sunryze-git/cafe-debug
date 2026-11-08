@@ -50,6 +50,7 @@ Each tool names where it runs and how far it is:
 | Recording | Keep every session's logs on the PC, searchable afterwards | Host | plausible |
 | Lost lines | Read the syslog buffer that survives a reset (`gActiveSyslogBuffer`) | IOSU | plausible |
 | Stored fatal logs | Browse MCP's `/vol/system/logs` (`.log`, `.dsc`, `meta.bin`), read only | IOSU | research (mount is system level) |
+| Lifetime crash archive | Copy every fatal error log the console still holds to the PC, read only, and show the console's whole crash history with dates, including crashes from before it was modded. MCP counts them (`MCP: life time number of fatal errors - 286` on 2026-11-08), but names the files with a separate number (`87.log` for that crash; 46 to 87 seen in the logs received so far), so which of the 286 still exist, and where, is open | IOSU, Host | research |
 
 ## Crashes and hangs
 
@@ -63,7 +64,7 @@ Each tool names where it runs and how far it is:
 | Crash dump file | Save a whole crash (memory regions, threads, logs, modules) to the PC, to open later like a core file | Host, IOSU | plausible |
 | Hang detector | Notice a PowerPC that stops (MCP's heartbeat) and an IOSU that stops (an outside watchdog), and say which | IOSU | research for IOSU hangs |
 | Park instead of crash | Stop only the crashed thread and keep the rest of the system inspectable | PPC | plausible |
-| Crash screen | Draw the report on the TV and GamePad after a crash | PPC kernel, IOSU | proven for PowerPC crashes (`experiments/crash-screen`) |
+| Crash screen | Draw the report on the TV and GamePad after a crash | PPC kernel, IOSU | proven for PowerPC crashes, installed at boot (`agent/`) |
 | Crash history | Every crash with its kind, program, build and report, to see repeats | Host | plausible |
 
 ## Debugger
