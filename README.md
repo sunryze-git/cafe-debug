@@ -1,0 +1,23 @@
+# Wii U debug toolkit
+
+Debugging and remote control of a Wii U at the lowest level, built on Aroma. Nothing here exists yet
+beyond the research in `docs/research.md`; `docs/vision.md` describes what it is meant to become.
+
+## Goal
+
+- **Crash information** for every kind of failure: CPU exceptions in a program, aborts (`OSFatal`,
+  `KeAppPanic`), system fatal errors, and hard locks, with the network still up afterwards so the
+  state can be read and the console restarted remotely.
+- **Live information**: memory, threads, CPU utilization, console information.
+- **Remote control** at a low level, everywhere: memory, threads, breakpoints.
+- **Recovery** without a power cycle, ideally by restarting the PowerPC side from IOSU.
+
+## Layers
+
+1. A crash handler that captures the PowerPC state and keeps the console usable.
+2. A live inspector on the idle core 0, over the network.
+3. Debugging through GDB; Aroma's `gdbstub_plugin` already covers much of it.
+4. An IOSU agent on the ARM processor (Starbuck), which outlives the PowerPC: post-mortem reads of
+   PowerPC memory, a watchdog for hard locks, possibly a PowerPC restart and output on screen.
+
+Shared Wii U facts are in `~/workspace/wiiu-dev/platform.md`.
