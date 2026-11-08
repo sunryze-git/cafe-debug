@@ -65,6 +65,7 @@ Each tool names where it runs and how far it is:
 | Hang detector | Notice a PowerPC that stops (MCP's heartbeat) and an IOSU that stops (an outside watchdog), and say which | IOSU | research for IOSU hangs |
 | Park instead of crash | Stop only the crashed thread and keep the rest of the system inspectable | PPC | plausible |
 | Crash screen | Draw the report on the TV and GamePad after a crash | PPC kernel, IOSU | proven for PowerPC crashes, installed at boot (`agent/`) |
+| Restart countdown | On the crash screen, restart the console after 30 s unless a GamePad button is pressed ("Press any button to cancel the restart"), and restart on a button press too. The restart from IOSU is proven (`iosu reboot`); whether IOSU can see the GamePad's buttons after a PowerPC crash (through IOS-PAD, or MCP's power button handling for POWER) is open | IOSU | research |
 | Crash history | Every crash with its kind, program, build and report, to see repeats | Host | plausible |
 
 ## Debugger
