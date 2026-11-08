@@ -277,5 +277,13 @@ void instant_patches_setup(u32 stroopwafel) {
         map_info.type   = 3; // 0 = undefined, 1 = kernel only, 2 = read only, 3 = read write
         map_info.cached = 0xFFFFFFFF;
         _iosMapSharedUserExecution(&map_info);
+
+        map_info.paddr  = mcp_custom_text_phys(TOOLKIT_TEXT_START);
+        map_info.vaddr  = TOOLKIT_TEXT_START;
+        map_info.size   = TOOLKIT_TEXT_LENGTH;
+        map_info.domain = 1; // MCP
+        map_info.type   = 3; // 0 = undefined, 1 = kernel only, 2 = read only, 3 = read write
+        map_info.cached = 0xFFFFFFFF;
+        _iosMapSharedUserExecution(&map_info);
     }
 }
