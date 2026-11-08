@@ -63,7 +63,7 @@ Each tool names where it runs and how far it is:
 | Crash dump file | Save a whole crash (memory regions, threads, logs, modules) to the PC, to open later like a core file | Host, IOSU | plausible |
 | Hang detector | Notice a PowerPC that stops (MCP's heartbeat) and an IOSU that stops (an outside watchdog), and say which | IOSU | research for IOSU hangs |
 | Park instead of crash | Stop only the crashed thread and keep the rest of the system inspectable | PPC | plausible |
-| Crash screen | Draw the report on the TV and GamePad after a crash | PPC kernel, IOSU | proven for the TV (a test pattern from IOSU after a PowerPC crash) |
+| Crash screen | Draw the report on the TV and GamePad after a crash | PPC kernel, IOSU | proven for PowerPC crashes (`experiments/crash-screen`) |
 | Crash history | Every crash with its kind, program, build and report, to see repeats | Host | plausible |
 
 ## Debugger
