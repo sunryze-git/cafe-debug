@@ -24,6 +24,8 @@ beyond the research in `docs/research.md`; `docs/vision.md` describes what it is
 
 - `docs/`: the vision, the tools the toolkit could offer, the research, and recovery.
 - `experiments/`: one console experiment each, as `research.md` describes them.
+- `agent/`: the toolkit's IOSU code, built into MochaPayload by the same script; `scripts/preview-crash-screen.sh`
+  renders its crash screen on the PC.
 - `mochapayload/`: MochaPayload, the IOSU payload Aroma loads, imported unchanged to be altered for
   the toolkit. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
   `nix develop ~/flake#wiiu`.

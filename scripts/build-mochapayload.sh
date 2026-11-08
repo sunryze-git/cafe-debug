@@ -7,12 +7,16 @@ export PATH=$DEVKITARM/bin:$PATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 deps=$root/build/deps
 prefix=$deps/prefix/wut/usr
+agent=$root/agent
+agent_work=$root/build/agent
 work=$root/build/mochapayload
 
 LIBMOCHA_URL=https://github.com/wiiu-env/libmocha.git
 LIBMOCHA_REV=50fefdf8307a875c63bdbdcf6c973779d4ddac92
 LIBSTROOPWAFEL_URL=https://github.com/StroopwafelCFW/libstroopwafel.git
 LIBSTROOPWAFEL_REV=a516bef932edf91415f94b106df3002891530082
+SPLEEN_URL=https://github.com/fcambus/spleen.git
+SPLEEN_REV=2db6bed91a82b7dd193a513df21717161f5c0afc
 
 fetch() {
     local url=$1 rev=$2 dir=$deps/$3
@@ -30,14 +34,51 @@ build_library() {
     cp -r "$dir/lib" "$dir/include" "$prefix"
 }
 
+bin2h() {
+    cmake -DINPUT="$1" -DOUTPUT="$2" -DNAME="$3" -P "$agent/bin2h.cmake"
+}
+
+symbol_address() {
+    arm-none-eabi-nm "$agent_work/agent.elf" | awk -v name="$1" '$3 == name { print "0x" $1 }'
+}
+
+write_agent_layout() {
+    local stack_start stack_end
+    stack_start=$(symbol_address __stack_start)
+    stack_end=$(symbol_address __stack_end)
+    cat > "$agent_work/agent_layout.h" <<LAYOUT
+#define AGENT_ENTRY $(symbol_address run)
+#define AGENT_READY $(symbol_address agent_ready)
+#define AGENT_STACK_TOP $stack_end
+#define AGENT_STACK_SIZE $((stack_end - stack_start))
+LAYOUT
+}
+
+# The agent runs in IOS-MCP: big-endian ARM926
+build_agent() {
+    mkdir -p "$agent_work"
+    python3 -I "$agent/fonts.py" "$deps/spleen/spleen-8x16.bdf" "$deps/spleen/spleen-16x32.bdf" "$agent_work/fonts.bin"
+    bin2h "$agent_work/fonts.bin" "$agent_work/fonts_blob.h" fonts_blob
+    arm-none-eabi-gcc -mbig-endian -mcpu=arm926ej-s -marm -msoft-float -mfloat-abi=soft -Os -std=gnu11 \
+        -Wall -Wextra -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -nostartfiles \
+        -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" -o "$agent_work/agent.elf" "$agent/screen.c" "$agent/render.c"
+    arm-none-eabi-objcopy -O binary "$agent_work/agent.elf" "$agent_work/agent.bin"
+    bin2h "$agent_work/agent.bin" "$agent_work/agent_blob.h" agent_blob
+    write_agent_layout
+    arm-none-eabi-size "$agent_work/agent.elf"
+}
+
 mkdir -p "$deps"
 fetch "$LIBMOCHA_URL" "$LIBMOCHA_REV" libmocha
 fetch "$LIBSTROOPWAFEL_URL" "$LIBSTROOPWAFEL_REV" libstroopwafel
+fetch "$SPLEEN_URL" "$SPLEEN_REV" spleen
 build_library libmocha
 build_library libstroopwafel
+build_agent
 
 mkdir -p "$work"
 rsync -a --delete "$root/mochapayload/" "$work/"
+cp "$agent_work/agent_blob.h" "$agent_work/agent_layout.h" "$work/source/"
 
 # The official build runs in /project, whose path ends up in assert messages and shifts every address
 bwrap --tmpfs / --dev /dev --proc /proc --ro-bind /nix /nix --ro-bind /etc /etc --ro-bind /run /run \

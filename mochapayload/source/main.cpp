@@ -1,5 +1,6 @@
 #include "common/ipc_defs.h"
 #include "ios_exploit.h"
+#include "toolkit.h"
 #include <coreinit/cache.h>
 #include <coreinit/debug.h>
 #include <coreinit/ios.h>
@@ -51,6 +52,10 @@ int main(int argc, char **argv) {
         out = 0;
         IOS_Ioctl(mcpFd, 100, &in, sizeof(in), &out, sizeof(out));
         IOS_Close(mcpFd);
+
+        // give /dev/iosuhax a chance to start.
+        OSSleepTicks(OSMillisecondsToTicks(100));
+        InstallToolkit();
     }
 
     return 0;
