@@ -28,6 +28,10 @@ enum {
 /* 32 bits per pixel, linear aligned */
 #define GRPH_CONTROL_LINEAR 0x00100002
 
+/* Active low; held in reset, the TV's output stops replaying its last 6 ms of sound */
+#define LT_RSTCTRL 0x0d8005e0
+#define RSTB_AI_I2S5 0x8
+
 /* MochaPayload's syslogserver.h */
 typedef struct {
 	uint32_t write_offset, read_offset, capacity;
@@ -57,6 +61,12 @@ static void gpu_write (uint32_t offset, uint32_t value)
 {
 	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
 	kernel_command (KERNEL_WRITE32, LT_GPUINDDATA, value, 0);
+}
+
+static void silence_tv (void)
+{
+	uint32_t reset = kernel_command (KERNEL_READ32, LT_RSTCTRL, 0, 0);
+	kernel_command (KERNEL_WRITE32, LT_RSTCTRL, reset & ~RSTB_AI_I2S5, 0);
 }
 
 static Block block;
@@ -163,6 +173,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		seen = now;
 		if (!crashed)
 			continue;
+		silence_tv ();
 		mcp_usleep (SETTLE_US);
 		wait_for_count (ring, show_report (ring));
 		seen = ring->write_offset;
