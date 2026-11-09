@@ -1,7 +1,7 @@
 # Wii U debug toolkit
 
-Debugging and remote control of a Wii U at the lowest level, built on Aroma. Nothing here exists yet
-beyond the research in `docs/research.md`; `docs/vision.md` describes what it is meant to become.
+Debugging and remote control of a Wii U at the lowest level, built on Aroma. `docs/vision.md` describes
+what it is meant to become, `docs/roadmap.md` the order it is built in and how far it is.
 
 ## Goal
 
@@ -22,7 +22,8 @@ beyond the research in `docs/research.md`; `docs/vision.md` describes what it is
 
 ## Layout
 
-- `docs/`: the vision, the tools the toolkit could offer, the research, and recovery.
+- `docs/`: the vision, the tools the toolkit could offer, the roadmap, the application, the research,
+  and recovery.
 - `experiments/`: one console experiment each, as `research.md` describes them.
 - `agent/`: the toolkit's IOSU code, built into MochaPayload by the same script; `scripts/preview-crash-screen.sh`
   renders its crash screen on the PC.
