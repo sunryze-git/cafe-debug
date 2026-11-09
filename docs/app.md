@@ -9,8 +9,9 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 |---|---|---|
 | Agent | `agent/`, IOS-MCP | The crash screen, and a TCP server that keeps answering after a PowerPC crash |
 | `protocol` | `app/protocol` | Frames, messages and a blocking client, shared by everything on the PC |
+| `report` | `app/report` | The crash text parsed into a `Report` (same rules and wording as the crash screen), the demangler, and source lines from a program's ELF (`report::symbols`) |
 | `wiiu-debug` | `app/cli` | Command line: `info`, `read`, `crash`, `restart`, `watch` |
-| `toolkit` | `app/toolkit` | The GPUI desktop application |
+| `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
 Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
 
@@ -77,9 +78,13 @@ The agent is built into MochaPayload by `scripts/build-mochapayload.sh` and inst
 (`agent/README.md`). The PC side:
 
     cd app
-    cargo build --release                  # target/release/wiiu-debug
+    cargo build --release                  # target/release/wiiu-debug and wiiu-debug-toolkit
     cargo test
     cargo run -p cli -- info
+    cargo run -p toolkit                   # the desktop application
+
+`Cargo.lock` pins `libc` to 0.2.186: GPUI 0.2.2 (crates.io) depends on `xattr` 0.2.3, which does not build with
+`libc` 0.2.191. Do not run `cargo update` for `libc` until that is fixed upstream.
 
 `wiiu-debug [--console ADDR] <command>` connects to `ADDR`, a host or `host:port` (port 7970), which defaults
 to `$WIIU_CONSOLE` and then `192.168.1.20`. Numbers are decimal or `0x` hexadecimal. A failure prints one line
@@ -89,8 +94,48 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 |---|---|
 | `info` | Prints the agent's name, protocol version and the crash count |
 | `read <address> <length> [--out FILE]` | Prints a hex dump, or writes the raw bytes to `FILE`; reads over 0x10000 bytes take several requests |
-| `crash` | Prints the last crash number and its syslog text |
+| `crash [--raw] [--elf FILE] [--file FILE]` | Prints the last crash as the crash screen shows it: title, detail, where, facts, the stack trace, the registers and MCP's crash count. `--raw` prints the crash number and the syslog text instead, `--elf` adds source lines from the program's ELF, `--file` reads the syslog text from `FILE` and does not connect |
 | `restart` | Restarts the console |
-| `watch` | Stays connected and prints each crash with its report, until the connection is lost |
+| `watch` | Stays connected and prints each crash with its syslog text, until the connection is lost |
 
 The client's tests run against a mock agent in `app/protocol/tests/client.rs`; none needs a console.
+
+## Crash report
+
+`report::Report::parse` reads the syslog text before and around MCP's "COS encountered unrecoverable error", with
+lines ending at `\r`, `\n` or where the next uptime prefix (`00;00;57;992: `) begins. It follows `agent/render.c`:
+
+- Kind: invalid memory access (`invalid access of 0x...`), illegal instruction, abort (the `OSPanic` line; the
+  message is the line above it), exception (any other crash with a thread context) and fatal error (no thread
+  context; the last lines before it are kept as the log).
+- Detail: `Address 0x000003a4 (null + 0x3a4)` below 0x10000, `("itn=")` for four printable bytes, `Address
+  0x...` for an illegal instruction, the message for the rest.
+- Frames: SRR0 first, then the stack trace without frames of address 0 and without the first stack line when it
+  repeats SRR0. A frame is a system frame when its module is empty, `<unknown>` or ends in `.rpl`.
+- Program: the module of SRR0, or of the first program frame; `safe` is named `safe.rpx` and `hbm` `Home Menu`.
+- Facts: `safe.rpx, core 1, pid 15, uptime 00:00:47`; the crash count is MCP's `life time number of fatal errors`
+  after the marker, when MCP has printed it.
+- Names are demangled for the Itanium ABI and CodeWarrior as `agent/demangle.c` does, and the raw symbol is kept
+  for the lookup in the ELF.
+
+`report::symbols::Symbols` loads a program's ELF (`object` and `addr2line`). A frame of the program, which is
+`safe` for a homebrew RPX, is looked up as the address of its function symbol plus the offset; the crash site
+is looked up as it is, other frames at the call before their return address.
+
+## The toolkit application
+
+One window with a top bar and three tabs. A background thread owns the connection to the agent (it serves one
+client at a time), connects again every 2 s while it is down, asks for Hello and the last crash on every
+connection and passes the agent's pushed `Crash` events on. The top bar has the console address (`$WIIU_CONSOLE`,
+else `192.168.1.20`; Enter connects to another), the state (connecting, connected, the console crashed,
+disconnected), the agent's crash count, the program ELF path (Enter loads it) and Restart, which asks to confirm.
+
+- Log: the console's syslog (`aroma.log`) and the program's UDP log (`game.log`) from
+  `~/workspace/celeste-wiiu/build/console`, as the existing receiver writes them (paths in
+  `app/toolkit/src/log_tail.rs`). Each file is followed from its end and the lines are tagged `aroma` and `game`.
+  The filter matches the tag and the text. The view follows the end until the wheel scrolls up, and follows again
+  when the end is reached or the notice is clicked. It keeps the last 50000 lines.
+- Crash: the parsed report laid out like the crash screen, with source lines when an ELF is loaded. A pushed
+  crash opens this tab. "Raw text" shows the syslog text.
+- Memory: address and length (decimal or `0x`, at most 0x10000) and a hex dump. A range the agent does not read
+  shows the agent's refusal.

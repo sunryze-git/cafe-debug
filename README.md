@@ -26,8 +26,8 @@ beyond the research in `docs/research.md`; `docs/vision.md` describes what it is
 - `experiments/`: one console experiment each, as `research.md` describes them.
 - `agent/`: the toolkit's IOSU code, built into MochaPayload by the same script; `scripts/preview-crash-screen.sh`
   renders its crash screen on the PC.
-- `app/`: the toolkit's PC side, a cargo workspace: the `protocol` crate and the `wiiu-debug` command line
-  (`docs/app.md`).
+- `app/`: the toolkit's PC side, a cargo workspace: the `protocol` and `report` crates, the `wiiu-debug` command
+  line and the GPUI desktop application (`docs/app.md`).
 - `mochapayload/`: MochaPayload, the IOSU payload Aroma loads, imported unchanged to be altered for
   the toolkit. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
   `nix develop ~/flake#wiiu`.

@@ -1,9 +1,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
-use protocol::DEFAULT_PORT;
-
-pub const DEFAULT_CONSOLE: &str = "192.168.1.20";
+use protocol::{DEFAULT_CONSOLE, DEFAULT_PORT};
 
 pub const USAGE: &str = "\
 usage: wiiu-debug [--console ADDR] <command>
@@ -12,8 +10,11 @@ commands:
   info                           the agent's name, protocol version and crash count
   read <address> <length> [--out FILE]
                                  hex dump of console memory, or the raw bytes into FILE
-  crash                          the last crash number and its syslog text
-  restart                        restart the console
+  crash [--raw] [--elf FILE] [--file FILE]
+                                 the last crash: title, where, stack and registers; --raw prints the
+                                 syslog text, --elf adds source lines from the program's ELF, --file
+                                 reads the text from FILE instead of the console
+  restart                       restart the console
   watch                          stay connected and print each crash as it happens
 
 ADDR is a host or host:port, port 7970 by default. It defaults to $WIIU_CONSOLE, then 192.168.1.20.
@@ -27,10 +28,17 @@ pub enum Command {
         length: u32,
         out: Option<PathBuf>,
     },
-    Crash,
+    Crash(CrashOptions),
     Restart,
     Watch,
     Help,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CrashOptions {
+    pub raw: bool,
+    pub elf: Option<PathBuf>,
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,16 +107,41 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
     let rest: Vec<String> = words.collect();
     match (name.as_str(), rest.as_slice()) {
         ("info", []) => Ok(Command::Info),
-        ("crash", []) => Ok(Command::Crash),
         ("restart", []) => Ok(Command::Restart),
         ("watch", []) => Ok(Command::Watch),
         ("help", []) => Ok(Command::Help),
         ("read", rest) => parse_read(rest),
-        ("info" | "crash" | "restart" | "watch" | "help", extra) => {
+        ("crash", rest) => parse_crash(rest),
+        ("info" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
     }
+}
+
+fn parse_crash(arguments: &[String]) -> Result<Command, String> {
+    let mut options = CrashOptions::default();
+    let mut iterator = arguments.iter();
+    while let Some(argument) = iterator.next() {
+        match argument.as_str() {
+            "--raw" => options.raw = true,
+            "--elf" | "--file" => {
+                let path = iterator
+                    .next()
+                    .ok_or_else(|| format!("{argument} needs a file"))?;
+                let slot = if argument == "--elf" {
+                    &mut options.elf
+                } else {
+                    &mut options.file
+                };
+                if slot.replace(PathBuf::from(path)).is_some() {
+                    return Err(format!("{argument} is given twice"));
+                }
+            }
+            _ => return Err(format!("`crash` does not take `{argument}`")),
+        }
+    }
+    Ok(Command::Crash(options))
 }
 
 fn parse_read(arguments: &[String]) -> Result<Command, String> {
@@ -186,8 +219,31 @@ mod tests {
         let options = parse_words("crash --console a", None).unwrap();
         assert_eq!(
             (options.console.as_str(), options.command),
-            ("a", Command::Crash)
+            ("a", Command::Crash(CrashOptions::default()))
         );
+    }
+
+    #[test]
+    fn crash_options() {
+        assert_eq!(
+            parse_words("crash --raw --elf a.elf --file c.txt", None)
+                .unwrap()
+                .command,
+            Command::Crash(CrashOptions {
+                raw: true,
+                elf: Some("a.elf".into()),
+                file: Some("c.txt".into()),
+            })
+        );
+        for line in [
+            "crash extra",
+            "crash --elf",
+            "crash --file",
+            "crash --elf a --elf b",
+            "crash --file a --file b",
+        ] {
+            assert!(parse_words(line, None).is_err(), "{line:?}");
+        }
     }
 
     #[test]

@@ -1,0 +1,9 @@
+[package]
+name = "report"
+description = "Parser for the crash text of Cafe OS and symbolization against a program's ELF"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+addr2line = { version = "=0.27.1", default-features = false, features = ["loader"] }
+object = { version = "=0.40.0", default-features = false, features = ["read", "std", "elf"] }

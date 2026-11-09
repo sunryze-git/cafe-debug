@@ -8,6 +8,8 @@ use crate::frame::Frame;
 use crate::message::{MAX_READ, MemoryRead, Message, Request};
 
 pub const DEFAULT_PORT: u16 = 7970;
+/// The development console on the LAN
+pub const DEFAULT_CONSOLE: &str = "192.168.1.20";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,13 +134,40 @@ impl Client {
             return Ok(event);
         }
         self.stream.set_read_timeout(None)?;
-        let result = match self.read_message() {
-            Ok(Message::Crash { number }) => Ok(Event::Crash { number }),
-            Ok(other) => Err(unexpected(&other)),
-            Err(error) => Err(error),
-        };
+        let result = self.read_event();
         self.stream.set_read_timeout(self.read_timeout)?;
         result
+    }
+
+    /// Waits up to `timeout` for the next event, so that a caller can look at other things in between.
+    /// `None` when none came.
+    pub fn wait_event(&mut self, timeout: Duration) -> Result<Option<Event>, Error> {
+        if let Some(event) = self.events.pop_front() {
+            return Ok(Some(event));
+        }
+        self.stream.set_read_timeout(Some(timeout))?;
+        let arrived = self.stream.peek(&mut [0]);
+        self.stream.set_read_timeout(self.read_timeout)?;
+        match arrived {
+            Ok(0) => Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+            Ok(_) => self.read_event().map(Some),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn read_event(&mut self) -> Result<Event, Error> {
+        match self.read_message()? {
+            Message::Crash { number } => Ok(Event::Crash { number }),
+            other => Err(unexpected(&other)),
+        }
     }
 
     fn read_message(&mut self) -> Result<Message, Error> {

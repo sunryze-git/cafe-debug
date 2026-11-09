@@ -1,0 +1,15 @@
+[package]
+name = "toolkit"
+description = "The Wii U debug toolkit desktop application"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "wiiu-debug-toolkit"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.2.2"
+protocol = { path = "../protocol" }
+report = { path = "../report" }
+futures = "=0.3.34"

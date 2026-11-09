@@ -260,6 +260,41 @@ fn next_event_waits_for_the_agent() {
 }
 
 #[test]
+fn wait_event_gives_up_when_the_agent_is_quiet_and_keeps_the_connection() {
+    let mock = Mock::spawn(|mut stream| {
+        assert_eq!(receive(&mut stream), Request::Hello);
+        send(
+            &mut stream,
+            Message::Hello {
+                version: 1,
+                name: "agent".into(),
+            },
+        );
+        thread::sleep(Duration::from_millis(300));
+        send(&mut stream, Message::Crash { number: 4 });
+    });
+    let mut client = mock.client();
+    assert_eq!(client.wait_event(Duration::from_millis(50)).unwrap(), None);
+    assert_eq!(client.hello().unwrap().name, "agent");
+    assert_eq!(
+        client.wait_event(Duration::from_secs(5)).unwrap(),
+        Some(Event::Crash { number: 4 })
+    );
+    mock.finish();
+}
+
+#[test]
+fn wait_event_reports_a_closed_connection() {
+    let mock = Mock::spawn(drop);
+    let mut client = mock.client();
+    mock.thread.join().unwrap();
+    assert!(matches!(
+        client.wait_event(Duration::from_secs(5)),
+        Err(Error::Io(_))
+    ));
+}
+
+#[test]
 fn a_reply_where_an_event_is_expected_is_an_error() {
     let mock = Mock::spawn(|mut stream| send(&mut stream, Message::Restarting));
     assert!(matches!(

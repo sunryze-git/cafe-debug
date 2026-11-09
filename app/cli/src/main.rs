@@ -1,12 +1,16 @@
 mod args;
 mod dump;
+mod render;
 
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use args::{Command, USAGE};
+use args::{Command, CrashOptions, USAGE};
 use protocol::{Client, Event};
+use report::Report;
+use report::symbols::Symbols;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -33,6 +37,11 @@ fn main() -> ExitCode {
 }
 
 fn run(console: &str, command: Command) -> Result<(), String> {
+    if let Command::Crash(options) = &command
+        && let Some(path) = &options.file
+    {
+        return crash_from_file(path, options);
+    }
     let target = args::console_target(console);
     let mut client = Client::connect(target.as_str(), CONNECT_TIMEOUT)
         .map_err(|error| format!("cannot connect to {target}: {error}"))?;
@@ -43,7 +52,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
             length,
             out,
         } => read(&mut client, address, length, out),
-        Command::Crash => crash(&mut client),
+        Command::Crash(options) => crash(&mut client, &options),
         Command::Restart => restart(&mut client),
         Command::Watch => watch(&mut client),
         Command::Help => Ok(()),
@@ -85,15 +94,41 @@ fn print_report(number: u32, text: &str) {
     println!("{text}");
 }
 
-fn crash(client: &mut Client) -> Result<(), String> {
+fn crash(client: &mut Client, options: &CrashOptions) -> Result<(), String> {
     let report = client
         .crash_report()
         .map_err(|error| format!("crash report: {error}"))?;
     if report.number == 0 {
         println!("no crash since the agent started");
-    } else {
-        print_report(report.number, &report.text);
+        return Ok(());
     }
+    if options.raw {
+        print_report(report.number, &report.text);
+    } else {
+        println!("crash {}", report.number);
+        print_parsed(&report.text, options.elf.as_deref())?;
+    }
+    Ok(())
+}
+
+fn crash_from_file(path: &Path, options: &CrashOptions) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    if options.raw {
+        println!("{text}");
+        Ok(())
+    } else {
+        print_parsed(&text, options.elf.as_deref())
+    }
+}
+
+fn print_parsed(text: &str, elf: Option<&Path>) -> Result<(), String> {
+    let report = Report::parse(text);
+    let sources = match elf {
+        Some(path) => Symbols::load(path)?.locate_all(&report),
+        None => Vec::new(),
+    };
+    print!("{}", render::format_report(&report, &sources));
     Ok(())
 }
 
