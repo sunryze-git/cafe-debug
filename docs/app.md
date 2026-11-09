@@ -203,10 +203,10 @@ command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and
 - The program's log arrives on UDP 4405 and is cut at `\n`.
 - The command FIFO (`commands.fifo`) is created when it is missing. Each line written to it, and each command typed
   in the Log tab, goes to the console as the first 253 bytes and `\r\n`; a note says whether it was sent or dropped
-  because no console was connected.
+  because no console was connected. The files keep `console_logs.py`'s wording (`connected from ADDRESS`,
+  `command sent: LINE`); the view shows each note as a short phrase ("Connected from ADDRESS", "Command LINE sent").
 - When the syslog port or the program port is taken, which is the case while `console_logs.py` runs, nothing is
-  bound, the FIFO and the files are left alone, and the app follows the two files instead: the view says "Logs
-  come from the running receiver" and the command field is off.
+  bound, the FIFO and the files are left alone, and the app follows the two files instead.
 - Both modes first send the last 20 000 lines of each file, merged by time of day (a time much earlier than the one
   before it is the next day).
 
@@ -223,8 +223,9 @@ command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and
   search with the matches highlighted. "N of M lines" counts lines.
 - The list follows the end until the wheel scrolls up; "Jump to latest" follows again. "Jump to last crash" scrolls
   to the last crash report, clearing the filters when they hide it.
-- The command field sends a line to the console's shell through the app's receiver. It is off, with the reason
-  written in it, until the console has connected to that receiver. The reply arrives in the syslog.
+- The command field sends a line to the console's shell through the app's receiver, and is hidden while another
+  receiver holds the ports. The reply arrives in the syslog. A quiet word at the right of the filters says
+  "Receiving", "Waiting" or "Following files".
 
 ## Design
 
@@ -235,7 +236,5 @@ command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and
   (BSD 2-clause) for data, and Nunito Regular and Bold (SIL OFL 1.1), taken from the variable font in
   googlefonts/nunito at weights 400 and 700, for interface text. When the fonts cannot be loaded the system's
   fonts are used and stderr says so.
-- `cat.rs`: the cat, drawn with paths from the geometry of `draw_sad_cat` in `agent/render.c`, in the four moods
-  of `design.md`: content (connected), curious (connecting), asleep (disconnected) and sad (crashed). The top bar
-  shows it next to the state, and every empty view shows it with one sentence.
-- `widgets.rs`: buttons, chips, panels, the tooltip and the empty state.
+- `widgets.rs`: buttons, chips, panels, the tooltip and the empty state, one plain sentence.
+- The top bar shows the console's state as text, and "Crash #286" under it when the last report has MCP's count.

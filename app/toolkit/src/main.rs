@@ -1,5 +1,4 @@
 mod app;
-mod cat;
 mod connection;
 mod crash_view;
 mod log_view;

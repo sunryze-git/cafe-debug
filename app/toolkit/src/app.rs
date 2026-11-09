@@ -8,7 +8,6 @@ use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
 use logs::{Config, Event, Paths, Ports, Receiver};
 use protocol::DEFAULT_CONSOLE;
 
-use crate::cat::{Mood, cat};
 use crate::connection::{Connection, Request, State, Update};
 use crate::crash_view::CrashView;
 use crate::log_view::{LogView, LogViewEvent};
@@ -34,10 +33,6 @@ pub struct Toolkit {
     connection: Connection,
     receiver: Arc<Receiver>,
     state: State,
-    /// Why the connection is down
-    reason: Option<String>,
-    /// The agent's count of crashes since it started
-    crash_count: u32,
     /// The console's count of fatal errors over its life, from the last report
     lifetime_crashes: Option<u32>,
     tab: Tab,
@@ -54,15 +49,6 @@ fn console_address() -> String {
         .ok()
         .filter(|address| !address.is_empty())
         .unwrap_or_else(|| DEFAULT_CONSOLE.to_string())
-}
-
-fn mood(state: State) -> Mood {
-    match state {
-        State::Connecting => Mood::Curious,
-        State::Connected => Mood::Content,
-        State::Crashed => Mood::Sad,
-        State::Disconnected => Mood::Asleep,
-    }
 }
 
 /// The events of one wake-up, with neighbouring lines in one batch
@@ -99,12 +85,12 @@ impl Toolkit {
         let elf = cx.new(|cx| TextField::new("", "Program ELF path", 260., true, cx).sunken());
         let log = cx.new({
             let receiver = receiver.clone();
-            |cx| LogView::new(receiver, mood(state), cx)
+            |cx| LogView::new(receiver, cx)
         });
-        let crash = cx.new(|_| CrashView::new(mood(state)));
+        let crash = cx.new(|_| CrashView::default());
         let memory = cx.new({
             let connection = connection.clone();
-            |cx| MemoryView::new(connection, mood(state), cx)
+            |cx| MemoryView::new(connection, cx)
         });
 
         cx.subscribe(&address, |toolkit, field, event: &TextFieldEvent, cx| {
@@ -168,8 +154,6 @@ impl Toolkit {
             connection,
             receiver,
             state,
-            reason: None,
-            crash_count: 0,
             lifetime_crashes: None,
             tab: Tab::Log,
             confirming_restart: false,
@@ -183,10 +167,8 @@ impl Toolkit {
 
     fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
-            Update::State(state, reason) => {
+            Update::State(state, _) => {
                 self.state = state;
-                self.reason = reason;
-                self.show_mood(cx);
                 if state == State::Crashed {
                     self.tab = Tab::Crash;
                 }
@@ -196,7 +178,6 @@ impl Toolkit {
             }
             Update::Agent { .. } | Update::Restarting => {}
             Update::Crash { number, text } => {
-                self.crash_count = number;
                 self.lifetime_crashes = report::Report::parse(&text).crash_count;
                 self.crash
                     .update(cx, |crash, cx| crash.set_crash(number, &text, cx));
@@ -207,14 +188,6 @@ impl Toolkit {
             }
         }
         cx.notify();
-    }
-
-    fn show_mood(&self, cx: &mut Context<Self>) {
-        let mood = mood(self.state);
-        self.log.update(cx, |log, cx| log.set_mood(mood, cx));
-        self.crash.update(cx, |crash, cx| crash.set_mood(mood, cx));
-        self.memory
-            .update(cx, |memory, cx| memory.set_mood(mood, cx));
     }
 
     fn can_restart(&self) -> bool {
@@ -230,49 +203,26 @@ impl Toolkit {
         }
     }
 
-    fn state_detail(&self) -> String {
-        match (self.state, &self.reason) {
-            (State::Disconnected, Some(reason)) => reason.clone(),
-            (State::Connecting, _) => "Looking for the agent".to_string(),
-            _ => {
-                let since_start = match self.crash_count {
-                    0 => "No crash since the agent started".to_string(),
-                    1 => "1 crash since the agent started".to_string(),
-                    count => format!("{count} crashes since the agent started"),
-                };
-                match self.lifetime_crashes {
-                    Some(count) => format!("Crash #{count}, {since_start}"),
-                    None => since_start,
-                }
-            }
-        }
-    }
-
     fn state_indicator(&self) -> Div {
         let (title, color) = self.state_title();
         div()
             .flex()
-            .items_center()
-            .gap_4()
-            .child(cat(mood(self.state), 52.))
+            .flex_col()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(theme::TITLE_SIZE))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(color)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .text_color(theme::muted())
-                            .child(self.state_detail()),
-                    ),
+                    .text_size(px(theme::TITLE_SIZE))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color)
+                    .child(title),
             )
+            .when_some(self.lifetime_crashes, |indicator, count| {
+                indicator.child(
+                    div()
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(theme::muted())
+                        .child(format!("Crash #{count}")),
+                )
+            })
     }
 
     fn restart_control(&self, cx: &mut Context<Self>) -> Div {

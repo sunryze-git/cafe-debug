@@ -7,7 +7,6 @@ use gpui::{
 };
 use protocol::MAX_READ;
 
-use crate::cat::Mood;
 use crate::connection::{Connection, Request};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
@@ -31,8 +30,6 @@ pub struct MemoryView {
     message: Option<String>,
     waiting: bool,
     scroll: UniformListScrollHandle,
-    /// The cat's face in the empty view
-    mood: Mood,
 }
 
 /// Decimal or `0x` hexadecimal
@@ -83,7 +80,7 @@ fn hex_column(row: &[u8]) -> String {
 }
 
 impl MemoryView {
-    pub fn new(connection: Connection, mood: Mood, cx: &mut Context<Self>) -> MemoryView {
+    pub fn new(connection: Connection, cx: &mut Context<Self>) -> MemoryView {
         let address = cx.new(|cx| TextField::new(DEFAULT_ADDRESS, "Address", 140., true, cx));
         let length = cx.new(|cx| TextField::new(DEFAULT_LENGTH, "Length", 100., true, cx));
         for field in [&address, &length] {
@@ -102,13 +99,7 @@ impl MemoryView {
             message: None,
             waiting: false,
             scroll: UniformListScrollHandle::new(),
-            mood,
         }
-    }
-
-    pub fn set_mood(&mut self, mood: Mood, cx: &mut Context<Self>) {
-        self.mood = mood;
-        cx.notify();
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -210,7 +201,7 @@ impl Render for MemoryView {
         } else {
             div()
                 .flex_1()
-                .child(empty_state(self.mood, "Enter a range and read it"))
+                .child(empty_state("No bytes read yet"))
                 .into_any_element()
         };
         div()

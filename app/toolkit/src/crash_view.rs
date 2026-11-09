@@ -6,48 +6,29 @@ use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 use report::symbols::{SourceLine, Symbols};
 use report::{Frame, Kind, Report};
 
-use crate::cat::{Mood, cat};
 use crate::theme;
-use crate::widgets::{self, button};
+use crate::widgets::{self, button, tooltip};
 
 struct Shown {
-    /// The agent's count of crashes since it started
-    number: u32,
     text: String,
     report: Report,
     sources: Vec<Option<SourceLine>>,
 }
 
+#[derive(Default)]
 pub struct CrashView {
     shown: Option<Shown>,
     symbols: Option<Symbols>,
     symbols_error: Option<String>,
     raw: bool,
-    /// The cat's face in the empty view
-    mood: Mood,
 }
 
 impl CrashView {
-    pub fn new(mood: Mood) -> CrashView {
-        CrashView {
-            shown: None,
-            symbols: None,
-            symbols_error: None,
-            raw: false,
-            mood,
-        }
-    }
-
-    pub fn set_mood(&mut self, mood: Mood, cx: &mut Context<Self>) {
-        self.mood = mood;
-        cx.notify();
-    }
-
+    /// `number` is the agent's count of crashes, 0 when there was none
     pub fn set_crash(&mut self, number: u32, text: &str, cx: &mut Context<Self>) {
         self.shown = (number > 0).then(|| {
             let report = Report::parse(text);
             Shown {
-                number,
                 text: text.to_string(),
                 sources: locate(self.symbols.as_ref(), &report),
                 report,
@@ -94,8 +75,9 @@ fn source_text(sources: &[Option<SourceLine>], index: usize) -> Option<SharedStr
 
 fn header_text(shown: &Shown) -> Div {
     let report = &shown.report;
-    let mut block = div().flex().flex_col().gap_1().child(
+    let mut block = div().flex().flex_none().flex_col().gap_1().child(
         div()
+            .flex_none()
             .text_size(px(theme::TITLE_SIZE + 8.))
             .font_weight(FontWeight::BOLD)
             .text_color(theme::title())
@@ -126,15 +108,6 @@ fn header_text(shown: &Shown) -> Div {
         block = block.child(data().text_color(theme::muted()).child(facts));
     }
     block
-}
-
-fn header(shown: &Shown) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_6()
-        .child(cat(Mood::Sad, 110.))
-        .child(header_text(shown))
 }
 
 fn frame_row(shown: &Shown, index: usize, frame: &Frame, highlighted: bool) -> Div {
@@ -218,10 +191,6 @@ fn parsed(shown: &Shown) -> impl IntoElement {
     if let Some(registers) = &report.registers {
         panels = panels.child(registers_panel(registers));
     }
-    let mut footer = format!("Agent crash {}", shown.number);
-    if let Some(count) = report.crash_count {
-        footer = format!("Crash #{count}, {footer}");
-    }
     div()
         .id("crash-report")
         .flex()
@@ -230,15 +199,17 @@ fn parsed(shown: &Shown) -> impl IntoElement {
         .min_h_0()
         .overflow_y_scroll()
         .gap_4()
-        .child(header(shown))
+        .child(header_text(shown))
         .child(panels)
-        .child(
-            div()
-                .font_family(theme::data_font())
-                .text_size(theme::data_size())
-                .text_color(theme::muted())
-                .child(footer),
-        )
+        .when_some(report.crash_count, |view, count| {
+            view.child(
+                div()
+                    .font_family(theme::data_font())
+                    .text_size(theme::data_size())
+                    .text_color(theme::muted())
+                    .child(format!("Crash #{count}")),
+            )
+        })
 }
 
 fn raw_text(text: &str) -> impl IntoElement {
@@ -265,8 +236,10 @@ impl Render for CrashView {
         if let Some(error) = &self.symbols_error {
             notes = notes.child(
                 div()
+                    .id("elf-error")
                     .text_color(theme::nose())
-                    .child(format!("Program ELF: {error}")),
+                    .tooltip(tooltip(error.clone()))
+                    .child("The program's ELF could not be read"),
             );
         }
         let toggle = button("raw-toggle", "Raw text")
@@ -276,8 +249,7 @@ impl Render for CrashView {
                 cx.notify();
             }));
         let body = match &self.shown {
-            None => widgets::empty_state(self.mood, "No crash since the agent started")
-                .into_any_element(),
+            None => widgets::empty_state("No crash yet").into_any_element(),
             Some(shown) if self.raw => raw_text(&shown.text).into_any_element(),
             Some(shown) => parsed(shown).into_any_element(),
         };

@@ -15,7 +15,6 @@ use logs::{
 };
 use report::Report;
 
-use crate::cat::Mood;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
 use crate::widgets::{button, chip, dimmed, empty_state, tooltip};
@@ -73,7 +72,6 @@ struct CrashTitle {
 pub struct LogView {
     receiver: Arc<Receiver>,
     status: Status,
-    mood: Mood,
     log: Log,
     filter: Filter,
     visible: Vec<Visible>,
@@ -93,7 +91,7 @@ pub struct LogView {
 }
 
 impl LogView {
-    pub fn new(receiver: Arc<Receiver>, mood: Mood, cx: &mut Context<Self>) -> LogView {
+    pub fn new(receiver: Arc<Receiver>, cx: &mut Context<Self>) -> LogView {
         let search = cx.new(|cx| TextField::new("", "Search", 260., false, cx));
         cx.subscribe(&search, |view, search, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Changed) {
@@ -116,7 +114,6 @@ impl LogView {
         LogView {
             status: Status::Receiving { connected: false },
             receiver,
-            mood,
             log: Log::default(),
             filter: Filter::default(),
             visible: Vec::new(),
@@ -134,11 +131,6 @@ impl LogView {
         }
     }
 
-    pub fn set_mood(&mut self, mood: Mood, cx: &mut Context<Self>) {
-        self.mood = mood;
-        cx.notify();
-    }
-
     pub fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
@@ -151,19 +143,9 @@ impl LogView {
         cx.notify();
     }
 
+    /// Commands go through this app's receiver, which another receiver may hold the ports of
     fn can_send(&self) -> bool {
-        self.status == (Status::Receiving { connected: true })
-    }
-
-    /// Why the command field is off
-    fn command_reason(&self) -> &'static str {
-        match self.status {
-            Status::Receiving { connected: true } => "",
-            Status::Receiving { connected: false } => "Commands wait for the console to connect",
-            Status::Tailing { .. } => {
-                "Commands need this app's own receiver; another one holds the ports"
-            }
-        }
+        self.receiver.is_receiving()
     }
 
     fn send_command(&self, line: String) {
@@ -423,7 +405,7 @@ impl LogView {
             row = row.child(cell);
         }
         let hover = match (&line.subsystem, &line.function) {
-            (Some(file), Some(function)) => format!("{file}, {function}: {full_message}"),
+            (Some(file), Some(function)) => format!("{file}, {function}\n{full_message}"),
             _ => full_message.to_string(),
         };
         let mut text = div()
@@ -509,7 +491,7 @@ impl LogView {
         let wall = entry.first().wall.to_string();
         let (detail, facts) = (crash.detail.clone(), crash.facts.clone());
         let lines = entry.count();
-        let title = format!("Crash: {}", crash.title);
+        let title = crash.title.to_string();
         let used = WINDOW_MARGINS
             + TIME_WIDTH
             + 5. * ROW_GAP
@@ -684,46 +666,28 @@ impl LogView {
         bar
     }
 
-    fn status_text(&self) -> String {
-        match &self.status {
-            Status::Receiving { connected: true } => "Receiving from the console".to_string(),
-            Status::Receiving { connected: false } => {
-                "Receiving, waiting for the console".to_string()
-            }
-            Status::Tailing { reason } => {
-                let mut text = reason.clone();
-                text[..1].make_ascii_uppercase();
-                text
-            }
+    fn status_text(&self) -> &'static str {
+        match self.status {
+            Status::Receiving { connected: true } => "Receiving",
+            Status::Receiving { connected: false } => "Waiting",
+            Status::Tailing => "Following files",
         }
     }
 
     fn command_bar(&self, cx: &mut Context<Self>) -> Div {
-        let bar = div().flex().items_center().gap_3();
-        if self.can_send() {
-            let send = button("send-command", "Send").on_click(cx.listener(|view, _, _, cx| {
-                let line = view.command.read(cx).text().trim().to_string();
-                if !line.is_empty() {
-                    view.send_command(line);
-                    view.command.update(cx, |field, cx| field.clear(cx));
-                }
-            }));
-            bar.child(self.command.clone()).child(send)
-        } else {
-            bar.child(
-                div()
-                    .flex_1()
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .rounded(px(theme::CONTROL_RADIUS))
-                    .bg(theme::panel_sunken())
-                    .text_color(theme::muted())
-                    .child(self.command_reason()),
-            )
-            .child(dimmed(button("send-command", "Send")))
-        }
+        let send = button("send-command", "Send").on_click(cx.listener(|view, _, _, cx| {
+            let line = view.command.read(cx).text().trim().to_string();
+            if !line.is_empty() {
+                view.send_command(line);
+                view.command.update(cx, |field, cx| field.clear(cx));
+            }
+        }));
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(self.command.clone())
+            .child(send)
     }
 }
 
@@ -892,7 +856,7 @@ impl Render for LogView {
             };
             div()
                 .flex_1()
-                .child(empty_state(self.mood, sentence))
+                .child(empty_state(sentence))
                 .into_any_element()
         } else {
             let mut list = div()
@@ -957,7 +921,7 @@ impl Render for LogView {
                     ),
             )
             .child(body)
-            .child(self.command_bar(cx))
+            .when(self.can_send(), |view| view.child(self.command_bar(cx)))
     }
 }
 

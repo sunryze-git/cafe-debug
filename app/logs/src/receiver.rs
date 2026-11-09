@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::files::{LogFile, Splitter};
 use crate::line::Line;
-use crate::parse::{Parser, Source};
+use crate::parse::{Parser, Source, note_phrase};
 use crate::paths::{Paths, Ports};
 use crate::tail::{Tail, merge_by_time};
 use crate::time::Time;
@@ -33,14 +33,13 @@ const USER_TIMEOUT_MILLIS: c_uint = 30_000;
 const MAX_COMMAND: usize = 253;
 /// Lines of each file shown when the receiver starts
 pub const HISTORY_LINES: usize = 20_000;
-const FOLLOWING_REASON: &str = "logs come from the running receiver";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     /// This receiver holds the ports
     Receiving { connected: bool },
     /// The log files another receiver writes are followed
-    Tailing { reason: String },
+    Tailing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +94,7 @@ impl Stream {
     fn note(&mut self, text: &str) -> Line {
         let now = Time::now();
         self.file.write_note(now, text);
-        Line::note(now, text)
+        Line::note(now, &note_phrase(text))
     }
 }
 
@@ -360,8 +359,13 @@ pub fn start(config: Config, sink: Sink) -> Receiver {
     }
     match receive(&config, &sink) {
         Ok(receiver) => receiver,
-        Err(reason) => {
-            follow(vec![syslog_tail, program_tail], reason, sink);
+        Err(error) => {
+            if error.kind() != ErrorKind::AddrInUse {
+                eprintln!(
+                    "The log receiver could not start and the log files are followed instead ({error})"
+                );
+            }
+            follow(vec![syslog_tail, program_tail], sink);
             Receiver {
                 shared: None,
                 ports: config.ports,
@@ -370,19 +374,11 @@ pub fn start(config: Config, sink: Sink) -> Receiver {
     }
 }
 
-/// Why the ports could not be taken
-fn receive(config: &Config, sink: &Sink) -> Result<Receiver, String> {
-    let bound = bind(&config.ports).map_err(|error| match error.kind() {
-        ErrorKind::AddrInUse => FOLLOWING_REASON.to_string(),
-        _ => format!("cannot receive the logs: {error}"),
-    })?;
-    let streams = (
-        open_stream(Source::Syslog, Splitter::syslog(), &config.paths.syslog),
-        open_stream(Source::Program, Splitter::program(), &config.paths.program),
-    );
-    let (Ok(syslog), Ok(program)) = streams else {
-        return Err("cannot write the log files".to_string());
-    };
+/// Why the ports could not be taken or the files not be written
+fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
+    let bound = bind(&config.ports)?;
+    let syslog = open_stream(Source::Syslog, Splitter::syslog(), &config.paths.syslog)?;
+    let program = open_stream(Source::Program, Splitter::program(), &config.paths.program)?;
     make_fifo(&config.paths.commands);
     let ports = Ports {
         syslog: bound
@@ -420,11 +416,8 @@ fn receive(config: &Config, sink: &Sink) -> Result<Receiver, String> {
     })
 }
 
-fn follow(mut tails: Vec<Tail>, reason: String, sink: Sink) {
-    sink(Event::Status(Status::Tailing {
-        reason: reason.clone(),
-    }));
-    sink(Event::Lines(vec![Line::note(Time::now(), &reason)]));
+fn follow(mut tails: Vec<Tail>, sink: Sink) {
+    sink(Event::Status(Status::Tailing));
     thread::spawn(move || {
         loop {
             let lines = merge_by_time(tails.iter_mut().map(Tail::poll).collect());

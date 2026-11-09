@@ -59,7 +59,7 @@ impl Parser {
             return Vec::new();
         };
         match note_text(text) {
-            Some(note) => vec![Line::note(receive, note)],
+            Some(note) => vec![Line::note(receive, &note_phrase(note))],
             None => self.parse(source, receive, text),
         }
     }
@@ -186,6 +186,23 @@ fn split_receive_time(line: &str) -> Option<(Time, &str)> {
 /// The words of a note the receiver wrote: `==== connected from 192.168.1.20 ====`
 fn note_text(text: &str) -> Option<&str> {
     text.strip_prefix("==== ")?.strip_suffix(" ====")
+}
+
+/// A note of the log files as the view shows it, a short phrase without colons
+pub(crate) fn note_phrase(note: &str) -> String {
+    if let Some(peer) = note.strip_prefix("connected from ") {
+        format!("Connected from {peer}")
+    } else if note == "disconnected" {
+        "Disconnected".to_string()
+    } else if let Some(command) = note.strip_prefix("command sent: ") {
+        format!("Command {command} sent")
+    } else if let Some(command) = note.strip_prefix("command dropped, not connected: ") {
+        format!("Command {command} dropped")
+    } else if note.starts_with("connection error: ") {
+        "Connection ended".to_string()
+    } else {
+        note.to_string()
+    }
 }
 
 /// `raw` without escape sequences and control characters
@@ -756,10 +773,28 @@ mod tests {
             "16:21:13 ==== connected from 192.168.1.20 ====",
         );
         assert_eq!(lines[0].origin, Origin::Toolkit);
-        assert_eq!(lines[0].text, "connected from 192.168.1.20");
+        assert_eq!(lines[0].text, "Connected from 192.168.1.20");
         let console =
             parser.parse_file_line(Source::Syslog, "16:21:13 00;00;22;408: ==== sysapp ====");
         assert_eq!(console[0].origin, Origin::PowerPc);
+    }
+
+    #[test]
+    fn notes_read_as_short_phrases() {
+        assert_eq!(note_phrase("disconnected"), "Disconnected");
+        assert_eq!(
+            note_phrase("command sent: cos threads"),
+            "Command cos threads sent"
+        );
+        assert_eq!(
+            note_phrase("command dropped, not connected: ls"),
+            "Command ls dropped"
+        );
+        assert_eq!(
+            note_phrase("connection error: Connection timed out (os error 110)"),
+            "Connection ended"
+        );
+        assert_eq!(note_phrase("something else"), "something else");
     }
 
     #[test]

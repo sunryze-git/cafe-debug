@@ -125,7 +125,7 @@ pub fn install_fonts(cx: &App) {
     let fonts = match cx.text_system().add_fonts(files) {
         Ok(()) => BUNDLED,
         Err(error) => {
-            eprintln!("The bundled fonts could not be loaded, system fonts are used: {error}");
+            eprintln!("The bundled fonts could not be loaded and system fonts are used ({error})");
             SYSTEM
         }
     };

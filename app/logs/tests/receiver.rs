@@ -184,7 +184,7 @@ fn a_command_without_a_console_is_dropped_and_noted() {
         },
     );
     assert!(!started.receiver.send_command("ls"));
-    wait_for_text(&started.events, "command dropped, not connected: ls");
+    wait_for_text(&started.events, "Command ls dropped");
 }
 
 #[test]
@@ -267,13 +267,7 @@ fn ports_in_use_make_the_receiver_follow_the_files_and_leave_the_fifo_alone() {
     assert!(!started.paths.commands.exists());
     assert!(!started.receiver.send_command("ls"));
     let event = wait_for_event(&started.events, |event| matches!(event, Event::Status(_)));
-    assert_eq!(
-        event,
-        Event::Status(Status::Tailing {
-            reason: "logs come from the running receiver".to_string()
-        })
-    );
-    wait_for_text(&started.events, "logs come from the running receiver");
+    assert_eq!(event, Event::Status(Status::Tailing));
 
     fs::write(
         &started.paths.syslog,

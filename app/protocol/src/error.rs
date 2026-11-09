@@ -49,10 +49,10 @@ impl fmt::Display for Error {
                 )
             }
             Error::UnexpectedMessage(kind) => write!(f, "unexpected message {kind:#04x}"),
-            Error::Agent(code) => write!(f, "the agent answered with an error: {code}"),
+            Error::Agent(code) => write!(f, "the agent answered with error {code}"),
             Error::Refused { address, length } => write!(
                 f,
-                "the agent does not read {length:#x} bytes at {address:#010x}: not inside one readable range"
+                "the agent does not read {length:#x} bytes at {address:#010x} since they are not inside one readable range"
             ),
             Error::ReadTooLong(length) => {
                 write!(f, "{length:#x} bytes are more than one read returns")

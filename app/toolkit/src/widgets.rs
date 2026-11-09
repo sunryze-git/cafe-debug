@@ -5,7 +5,6 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 
-use crate::cat::{Mood, cat};
 use crate::theme;
 
 /// The full text of something a row had to cut short
@@ -98,20 +97,14 @@ pub fn panel(heading: impl Into<SharedString>) -> Div {
         )
 }
 
-/// The cat and one plain sentence
-pub fn empty_state(mood: Mood, sentence: impl Into<SharedString>) -> impl IntoElement {
+/// One plain sentence
+pub fn empty_state(sentence: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap_3()
         .size_full()
-        .child(cat(mood, 96.))
-        .child(
-            div()
-                .text_size(px(theme::BODY_SIZE + 2.))
-                .text_color(theme::muted())
-                .child(sentence.into()),
-        )
+        .text_size(px(theme::BODY_SIZE + 2.))
+        .text_color(theme::muted())
+        .child(sentence.into())
 }

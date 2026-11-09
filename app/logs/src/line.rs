@@ -14,7 +14,7 @@ pub enum Origin {
     Aroma(Arc<str>),
     /// The program's own log
     Program,
-    /// The toolkit's notes, such as "connected from 192.168.1.20"
+    /// The toolkit's notes, such as "Connected from 192.168.1.20"
     Toolkit,
 }
 

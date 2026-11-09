@@ -24,17 +24,8 @@ The crash screen's colours, used by name everywhere; no other colours except the
 
 ## The cat
 
-The crash screen's cat is the app's face, shown in the top bar and in empty states, with the state
-of the console on it:
-
-| State | Cat |
-|---|---|
-| connected | content: closed curved eyes, a small smile |
-| connecting | curious: round eyes, ears up |
-| disconnected | asleep: closed eyes, a small "z" |
-| the console crashed | sad, as on the crash screen |
-
-Empty views show the cat with one plain sentence ("No crash since the agent started").
+The cat belongs to the crash screen only. The app shows the console's state as text in the top bar,
+and empty views show one plain sentence ("No crash yet").
 
 ## Type
 
@@ -56,7 +47,9 @@ Empty views show the cat with one plain sentence ("No crash since the agent star
 
 Plain and direct, as the crash screen's text: "Invalid memory access", "Crash #286", "Address
 0x000003a4 (null + 0x3a4)". No exclamation marks, no filler, nothing that explains itself twice.
-Buttons say what they do ("Restart", "Read"). Numbers are lowercase hexadecimal with `0x`.
+No colons or semicolons inside sentences: write two short sentences or a shorter one. Text that only
+explains why something is unavailable is left out, and the control is hidden instead. Buttons say what
+they do ("Restart", "Read"). Numbers are lowercase hexadecimal with `0x`.
 
 ## Log origins
 
