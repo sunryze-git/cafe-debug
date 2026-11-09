@@ -278,8 +278,35 @@ Files are written as lines arrive. `session.json` is written when a program or c
   in the Log tab as read only under "Recorded session" with "Back to live". Lines that arrive meanwhile are added
   when it closes.
 - Crashes: every recorded crash with time, program and title, "Crash #n" when known, and a chip for each program to
-  show only its crashes.
+  show only its crashes. The crash count of a session sits at the right edge of its row. Titles are the report's
+  (`Fatal error`), set in the interface font so that a capital F does not read as a small one in the data font.
+- Console archive: the crashes of the console's own fatal log archive, in the rows of the Crashes list and with the
+  same program chips. "Fetch archive" (then "Fetch again") is there only while the agent is connected, and the view
+  says "Fetching 42 of 201", then "Fetched 201 files, 3 changed", or why it failed. A quiet line says that the
+  console keeps only its last 100 crashes. Before a fetch the view says "The console archive has not been
+  fetched". A row opens in the Crash tab as a recorded crash, "Recorded crash from <date>, console archive".
 - The lists are read again every 3 s and when the tab opens.
+
+### Console archive
+
+The archive is the agent's `ListSystemLogs` and `ReadSystemLog` (`System logs`, `research.md`). The connection thread
+fetches it when the Console archive view asks: it lists the files, reads those named `meta.bin`, `<n>.log` or
+`<n>.dsc` (`history::is_archive_name`) and writes each into `<data>/wiiu-debug/archive/<console address>/`, where
+`<data>` is `$XDG_DATA_HOME` or `~/.local/share` and unusual characters of the address are `_`. A file is written
+only when its bytes differ from the copy there, so a fetch reports how many changed. A refusal of the agent or a
+file that cannot be written ends the fetch with a message and keeps the connection. The raw files stay as the
+console has them.
+
+`history::Store::archive_crashes` reads the copy:
+
+- The lifetime number comes from `meta.bin` (the count, big-endian) and the file number: `<meta % 100>.log` is the
+  newest, `meta` itself, and each file before it in the ring is one lower, wrapping at 100. A file number the ring
+  has not reached when the count is below 100, and a log that is empty or only NULs, are left out.
+- The boot is the first line of the log, the real-time clock's `YYYY-MM-DD HH:MM:SS`, read as local time of the PC.
+  The crash time is the boot plus the uptime `report::Report` finds in the log (the fatal error line's), else
+  the boot.
+- Title, detail and program come from `report::Report::parse` of the log text without its NUL padding. The list is
+  newest first by lifetime number.
 
 ## Log view
 

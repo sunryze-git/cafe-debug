@@ -102,8 +102,8 @@ impl Toolkit {
         });
         let crash = cx.new(|_| CrashView::default());
         let history = cx.new({
-            let store = store.clone();
-            |cx| HistoryView::new(store, cx)
+            let (store, console) = (store.clone(), console.clone());
+            |cx| HistoryView::new(store, console, cx)
         });
         let memory = cx.new({
             let connection = connection.clone();
@@ -114,6 +114,9 @@ impl Toolkit {
             if matches!(event, TextFieldEvent::Submitted) {
                 let console = field.read(cx).text().to_string();
                 toolkit.receiver.set_console(&console);
+                toolkit
+                    .history
+                    .update(cx, |history, cx| history.set_console(console.clone(), cx));
                 toolkit.connection.send(Request::SetAddress(console));
             }
         })
@@ -142,6 +145,12 @@ impl Toolkit {
                 HistoryEvent::OpenLog { session, start } => {
                     toolkit.open_recorded_log(session.clone(), *start, cx);
                 }
+                HistoryEvent::OpenArchiveCrash {
+                    console,
+                    file,
+                    when,
+                } => toolkit.open_archive_crash(console, file, *when, cx),
+                HistoryEvent::FetchArchive => toolkit.fetch_archive(cx),
             },
         )
         .detach();
@@ -213,6 +222,36 @@ impl Toolkit {
         cx.notify();
     }
 
+    fn open_archive_crash(
+        &mut self,
+        console: &str,
+        file: &str,
+        when: Option<Stamp>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = self.store.archive_text(console, file) else {
+            return;
+        };
+        let label = match when {
+            Some(when) => format!(
+                "Recorded crash from {}, console archive",
+                when.date_and_clock()
+            ),
+            None => "Recorded crash from the console archive".to_string(),
+        };
+        self.crash
+            .update(cx, |crash, cx| crash.show_recorded(label, &text, cx));
+        self.tab = Tab::Crash;
+        cx.notify();
+    }
+
+    fn fetch_archive(&mut self, cx: &mut Context<Self>) {
+        let console = self.history.read(cx).console().to_string();
+        self.connection.send(Request::FetchArchive {
+            directory: self.store.archive_directory(&console),
+        });
+    }
+
     fn open_recorded_log(&mut self, session: String, start: Stamp, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let log = self.log.clone();
@@ -241,8 +280,14 @@ impl Toolkit {
                 if matches!(state, State::Connecting | State::Disconnected) {
                     self.confirming_restart = false;
                 }
+                let connected = matches!(state, State::Connected | State::Crashed);
+                self.history
+                    .update(cx, |history, cx| history.set_connected(connected, cx));
             }
             Update::Agent { .. } | Update::Restarting => {}
+            Update::Archive(update) => self
+                .history
+                .update(cx, |history, cx| history.set_fetch(update, cx)),
             Update::Crash { number, text } => {
                 self.lifetime_crashes = report::Report::parse(&text).crash_count;
                 if number > 0 {

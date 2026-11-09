@@ -1,6 +1,7 @@
-//! Records what the receiver gets into sessions, one for each boot of the console, and reads them back
-//! (`docs/app.md`)
+//! Records what the receiver gets into sessions, one for each boot of the console, reads them back, and keeps
+//! the console's own fatal log archive (`docs/app.md`)
 
+mod archive;
 mod layout;
 mod record;
 mod recorder;
@@ -8,6 +9,7 @@ mod session;
 mod stamp;
 mod store;
 
+pub use archive::{ArchiveCrash, is_archive_name, write_file as write_archive_file};
 pub use layout::default_root;
 pub use record::{CrashRecord, ProgramRecord, SessionInfo, StoredCrash};
 pub use recorder::Recorder;

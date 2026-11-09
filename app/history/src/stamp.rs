@@ -96,6 +96,11 @@ impl Stamp {
         }
     }
 
+    /// Seconds the local time is ahead of UTC
+    pub fn offset_seconds(self) -> i32 {
+        self.offset_seconds
+    }
+
     fn fields(self) -> Fields {
         let local_millis = self.epoch_millis + i64::from(self.offset_seconds) * MILLIS_PER_SECOND;
         let local_seconds = local_millis.div_euclid(MILLIS_PER_SECOND);

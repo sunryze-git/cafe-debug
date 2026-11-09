@@ -24,6 +24,26 @@ pub fn default_root() -> PathBuf {
     data.join("wiiu-debug/sessions")
 }
 
+/// The console's fatal log archive is kept beside the sessions, in `archive/<console address>`
+pub fn archive_directory(root: &Path, address: &str) -> PathBuf {
+    let name: String = address
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = name.trim_start_matches('.');
+    root.parent()
+        .unwrap_or(root)
+        .join("archive")
+        .join(if name.is_empty() { "console" } else { name })
+}
+
 pub fn crash_text_path(session: &Path, n: u32) -> PathBuf {
     session.join(CRASH_DIRECTORY).join(format!("{n}.txt"))
 }
@@ -65,6 +85,27 @@ mod tests {
         );
         assert_eq!(split_row("not a row"), None);
         assert_eq!(split_row(""), None);
+    }
+
+    #[test]
+    fn the_archive_is_kept_beside_the_sessions_by_console_address() {
+        let root = Path::new("/data/wiiu-debug/sessions");
+        assert_eq!(
+            archive_directory(root, "192.168.1.20"),
+            Path::new("/data/wiiu-debug/archive/192.168.1.20")
+        );
+        assert_eq!(
+            archive_directory(root, " host:7970 "),
+            Path::new("/data/wiiu-debug/archive/host_7970")
+        );
+        assert_eq!(
+            archive_directory(root, "../x"),
+            Path::new("/data/wiiu-debug/archive/_x")
+        );
+        assert_eq!(
+            archive_directory(root, ""),
+            Path::new("/data/wiiu-debug/archive/console")
+        );
     }
 
     #[test]

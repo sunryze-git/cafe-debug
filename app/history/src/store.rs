@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use logs::{Line, Parser, Source};
 
+use crate::archive::{self, ArchiveCrash};
 use crate::layout::{
-    PROGRAM_FILE, SESSION_FILE, SYSLOG_FILE, crash_text_path, default_root, split_row,
+    PROGRAM_FILE, SESSION_FILE, SYSLOG_FILE, archive_directory, crash_text_path, default_root,
+    split_row,
 };
 use crate::record::{SessionInfo, StoredCrash};
 use crate::stamp::Stamp;
@@ -76,6 +78,26 @@ impl Store {
     /// The raw text of a crash, as `report::Report::parse` reads it
     pub fn crash_text(&self, session: &str, n: u32) -> Option<String> {
         fs::read_to_string(crash_text_path(&self.root.join(session), n)).ok()
+    }
+
+    /// Where the console's fatal log archive is kept, next to the sessions, for the console at `address`
+    pub fn archive_directory(&self, address: &str) -> PathBuf {
+        archive_directory(&self.root, address)
+    }
+
+    /// The crashes of the archive fetched from the console at `address`, newest first
+    pub fn archive_crashes(&self, address: &str) -> Vec<ArchiveCrash> {
+        let offset = Stamp::now().offset_seconds();
+        archive::read_crashes(&self.archive_directory(address), offset)
+    }
+
+    /// The text of a log of that archive
+    pub fn archive_text(&self, address: &str, file: &str) -> Option<String> {
+        if !archive::is_archive_name(file) {
+            return None;
+        }
+        let bytes = fs::read(self.archive_directory(address).join(file)).ok()?;
+        Some(archive::log_text(&bytes))
     }
 
     /// The lines of both logs of a session in the order they were received
