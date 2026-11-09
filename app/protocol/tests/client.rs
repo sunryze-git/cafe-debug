@@ -4,7 +4,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use protocol::{Client, Error, ErrorCode, Event, Frame, MAX_READ, MemoryRead, Message, Request};
+use protocol::{
+    Client, Error, ErrorCode, Event, Frame, LogFile, LogList, LogRead, MAX_READ, MemoryRead,
+    Message, Request,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -178,6 +181,163 @@ fn read_range_past_the_address_space_sends_nothing() {
         Err(Error::AddressOverflow { .. })
     ));
     drop(client);
+    mock.finish();
+}
+
+fn log_file(name: &str, size: u32) -> LogFile {
+    LogFile {
+        name: name.into(),
+        size,
+        created: 1,
+        modified: 2,
+    }
+}
+
+fn read_log(name: &str, offset: u32, length: u32) -> Request {
+    Request::ReadSystemLog {
+        offset,
+        length,
+        name: name.into(),
+    }
+}
+
+#[test]
+fn list_system_logs() {
+    let files = vec![log_file("meta.bin", 4), log_file("3.log", 0x2000)];
+    let mock = script(vec![(
+        Request::ListSystemLogs,
+        vec![Message::SystemLogs(LogList::Files(files.clone()))],
+    )]);
+    assert_eq!(mock.client().list_system_logs().unwrap(), files);
+    mock.finish();
+}
+
+#[test]
+fn list_system_logs_failing() {
+    let mock = script(vec![(
+        Request::ListSystemLogs,
+        vec![Message::SystemLogs(LogList::Failed(0xfffc_ffe9))],
+    )]);
+    assert!(matches!(
+        mock.client().list_system_logs(),
+        Err(Error::SystemLog {
+            status: 0xfffc_ffe9
+        })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn read_system_log_part() {
+    let mock = script(vec![(
+        read_log("3.log", 16, 4),
+        vec![Message::SystemLog(LogRead::Data(vec![1, 2]))],
+    )]);
+    assert_eq!(
+        mock.client().read_system_log_part("3.log", 16, 4).unwrap(),
+        vec![1, 2]
+    );
+    mock.finish();
+}
+
+#[test]
+fn read_system_log_part_refused_and_failing() {
+    let mock = script(vec![
+        (
+            read_log("../x", 0, 4),
+            vec![Message::SystemLog(LogRead::Refused)],
+        ),
+        (
+            read_log("9.log", 0, 4),
+            vec![Message::SystemLog(LogRead::Failed(0xfffc_fff2))],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert!(matches!(
+        client.read_system_log_part("../x", 0, 4),
+        Err(Error::LogRefused(name)) if name == "../x"
+    ));
+    assert!(matches!(
+        client.read_system_log_part("9.log", 0, 4),
+        Err(Error::SystemLog {
+            status: 0xfffc_fff2
+        })
+    ));
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn read_system_log_part_of_too_much_sends_nothing() {
+    let mock = Mock::spawn(|mut stream| {
+        assert!(Frame::read_from(&mut stream).is_err());
+    });
+    let mut client = mock.client();
+    assert!(matches!(
+        client.read_system_log_part("3.log", 0, MAX_READ + 1),
+        Err(Error::ReadTooLong(_))
+    ));
+    assert!(matches!(
+        client.read_system_log_part(&"a".repeat(256), 0, 4),
+        Err(Error::NameTooLong(256))
+    ));
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn read_system_log_part_longer_than_asked_is_an_error() {
+    let mock = script(vec![(
+        read_log("3.log", 0, 2),
+        vec![Message::SystemLog(LogRead::Data(vec![1, 2, 3]))],
+    )]);
+    assert!(matches!(
+        mock.client().read_system_log_part("3.log", 0, 2),
+        Err(Error::BadPayload { .. })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn read_system_log_goes_on_until_a_short_part() {
+    let mock = script(vec![
+        (
+            read_log("3.log", 0, MAX_READ),
+            vec![Message::SystemLog(LogRead::Data(vec![
+                1;
+                MAX_READ as usize
+            ]))],
+        ),
+        (
+            read_log("3.log", MAX_READ, MAX_READ),
+            vec![Message::SystemLog(LogRead::Data(vec![2; 5]))],
+        ),
+    ]);
+    let bytes = mock.client().read_system_log("3.log").unwrap();
+    assert_eq!(bytes.len(), MAX_READ as usize + 5);
+    assert_eq!(bytes[MAX_READ as usize], 2);
+    mock.finish();
+}
+
+#[test]
+fn read_system_log_of_a_multiple_of_the_part_ends_on_an_empty_part() {
+    let mock = script(vec![
+        (
+            read_log("3.log", 0, MAX_READ),
+            vec![Message::SystemLog(LogRead::Data(vec![
+                1;
+                MAX_READ as usize
+            ]))],
+        ),
+        (
+            read_log("3.log", MAX_READ, MAX_READ),
+            vec![Message::SystemLog(LogRead::Data(Vec::new()))],
+        ),
+    ]);
+    assert_eq!(
+        mock.client().read_system_log("3.log").unwrap().len(),
+        MAX_READ as usize
+    );
     mock.finish();
 }
 

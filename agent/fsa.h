@@ -1,0 +1,47 @@
+/* Read-only access to the file system through the ioctls of /dev/fsa. Layouts are those of MCP's own
+ * FSA library (0x05038730 and its neighbours in the dump) and of MochaPayload's ios_mcp (fsa.c). No
+ * command that changes a file or the file system is defined here. */
+#pragma once
+#include <stdint.h>
+
+#define FSA_STAT_SIZE 0x64
+#define FSA_NAME_SIZE 0x100
+#define FSA_STAT_FLAGS 0x00
+#define FSA_STAT_LENGTH 0x10
+#define FSA_STAT_CREATED 0x28
+#define FSA_STAT_MODIFIED 0x30
+#define FSA_STAT_TIME_SIZE 8
+#define FSA_FLAG_DIRECTORY 0x80000000u
+
+typedef struct {
+	int device;
+	uint8_t *buffer;
+} Fsa;
+
+/* A directory entry as ReadDir returns it */
+typedef struct {
+	uint8_t stat[FSA_STAT_SIZE];
+	char name[FSA_NAME_SIZE];
+} FsaEntry;
+
+/* The calls return 0 or a count when they worked and the device's negative status when they did not */
+int fsa_open (Fsa *fsa);
+void fsa_close (Fsa *fsa);
+
+int fsa_open_directory (Fsa *fsa, const char *path, int *handle);
+/* Fails once there is no entry left */
+int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry);
+int fsa_close_directory (Fsa *fsa, int handle);
+
+/* Always with mode "r" */
+int fsa_open_file (Fsa *fsa, const char *path, int *handle);
+int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE]);
+int fsa_set_position (Fsa *fsa, int handle, uint32_t position);
+/* The bytes read, into memory of the shared heap (shared.h) */
+int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle);
+int fsa_close_file (Fsa *fsa, int handle);
+
+static inline uint32_t fsa_stat_word (const uint8_t *stat, uint32_t offset)
+{
+	return stat[offset] << 24 | stat[offset + 1] << 16 | stat[offset + 2] << 8 | stat[offset + 3];
+}

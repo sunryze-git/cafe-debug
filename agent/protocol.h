@@ -13,10 +13,14 @@ enum {
 	REQUEST_READ_MEMORY = 0x02,
 	REQUEST_CRASH_REPORT = 0x03,
 	REQUEST_RESTART = 0x04,
+	REQUEST_LIST_SYSTEM_LOGS = 0x05,
+	REQUEST_READ_SYSTEM_LOG = 0x06,
 	REPLY_HELLO = 0x81,
 	REPLY_READ_MEMORY = 0x82,
 	REPLY_CRASH_REPORT = 0x83,
 	REPLY_RESTART = 0x84,
+	REPLY_LIST_SYSTEM_LOGS = 0x85,
+	REPLY_READ_SYSTEM_LOG = 0x86,
 	EVENT_CRASH = 0xc1,
 	EVENT_ERROR = 0xff,
 };
@@ -24,6 +28,12 @@ enum {
 enum {
 	READ_OK = 0,
 	READ_REFUSED = 1,
+};
+
+/* The system log replies' other status words are the file system's, which are negative */
+enum {
+	LOG_OK = 0,
+	LOG_REFUSED = 1,
 };
 
 enum {

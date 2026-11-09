@@ -15,7 +15,11 @@ commands:
                                  syslog text, --elf adds source lines from the program's ELF, --file
                                  reads the text from FILE instead of the console
   restart                       restart the console
-  watch                          stay connected and print each crash as it happens
+  archive list                   the files of the console's fatal log archive: name, size and the time
+                                 words of the directory entry
+  archive fetch <dir>            copy every file of the archive into <dir>, and print the console's
+                                 lifetime count of fatal errors from meta.bin
+  watch                         stay connected and print each crash as it happens
 
 ADDR is a host or host:port, port 7970 by default. It defaults to $WIIU_CONSOLE, then 192.168.1.20.
 Numbers are decimal or 0x hexadecimal.";
@@ -30,8 +34,15 @@ pub enum Command {
     },
     Crash(CrashOptions),
     Restart,
+    Archive(ArchiveCommand),
     Watch,
     Help,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ArchiveCommand {
+    List,
+    Fetch { directory: PathBuf },
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -112,10 +123,30 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("help", []) => Ok(Command::Help),
         ("read", rest) => parse_read(rest),
         ("crash", rest) => parse_crash(rest),
+        ("archive", rest) => parse_archive(rest),
         ("info" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
+    }
+}
+
+fn parse_archive(arguments: &[String]) -> Result<Command, String> {
+    match arguments {
+        [action] if action == "list" => Ok(Command::Archive(ArchiveCommand::List)),
+        [action, directory] if action == "fetch" => Ok(Command::Archive(ArchiveCommand::Fetch {
+            directory: PathBuf::from(directory),
+        })),
+        [action, ..] if action == "list" || action == "fetch" => Err(format!(
+            "`archive {action}` takes {}",
+            if action == "list" {
+                "no arguments"
+            } else {
+                "one directory"
+            }
+        )),
+        [action, ..] => Err(format!("unknown archive command `{action}`")),
+        [] => Err("`archive` needs `list` or `fetch <dir>`".to_string()),
     }
 }
 
@@ -283,6 +314,29 @@ mod tests {
                 out: Some("dump.bin".into())
             }
         );
+    }
+
+    #[test]
+    fn archive_commands() {
+        assert_eq!(
+            parse_words("archive list", None).unwrap().command,
+            Command::Archive(ArchiveCommand::List)
+        );
+        assert_eq!(
+            parse_words("archive fetch logs", None).unwrap().command,
+            Command::Archive(ArchiveCommand::Fetch {
+                directory: "logs".into()
+            })
+        );
+        for line in [
+            "archive",
+            "archive list x",
+            "archive fetch",
+            "archive fetch a b",
+            "archive remove",
+        ] {
+            assert!(parse_words(line, None).is_err(), "{line:?}");
+        }
     }
 
     #[test]

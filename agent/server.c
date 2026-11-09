@@ -1,9 +1,11 @@
 /* The TCP server of docs/app.md: serves one client at a time on SERVER_PORT in a thread of its own, so
  * that it keeps answering after the PowerPC crashed. */
 #include "server.h"
+#include "fsa.h"
 #include "mcp.h"
 #include "net.h"
 #include "protocol.h"
+#include "shared.h"
 
 #define AGENT_NAME "wiiu-debug iosu agent"
 #define LISTEN_BACKLOG 1
@@ -14,6 +16,16 @@
 #define CHUNK_SIZE 0x1000
 #define CACHE_LINE 32
 #define READ_MEMORY_LENGTH 8
+
+#define SYSTEM_LOGS "/vol/system/logs/"
+#define MAX_LOG_NAME 8
+#define MAX_LOG_DIGITS 3
+#define MAX_LOG_ENTRIES 256
+#define MAX_DIRECTORY_READS 1024
+#define LOG_ENTRY_SIZE (4 + 2 * FSA_STAT_TIME_SIZE + 1 + MAX_LOG_NAME)
+#define READ_LOG_HEADER 9
+#define REQUEST_BUFFER (READ_LOG_HEADER + MAX_LOG_NAME)
+#define LOG_CHUNK 0x1000
 
 typedef enum {
 	METHOD_KERNEL,
@@ -35,6 +47,8 @@ static int listener;
 static uint32_t announced_crash;
 static uint8_t chunk[CHUNK_SIZE];
 static char report_text[REPORT_TEXT];
+static uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];
+static char log_path[sizeof SYSTEM_LOGS + MAX_LOG_NAME];
 
 static const Range *find_range (uint32_t address, uint32_t length)
 {
@@ -206,6 +220,170 @@ static int handle_crash_report (int client)
 	return net_send_all (client, report_text, length);
 }
 
+static int is_digit (uint8_t character)
+{
+	return character >= '0' && character <= '9';
+}
+
+static int name_is (const uint8_t *name, uint32_t length, const char *expected)
+{
+	uint32_t i = 0;
+	while (i < length && expected[i] && name[i] == (uint8_t) expected[i])
+		i++;
+	return i == length && !expected[i];
+}
+
+/* meta.bin, or up to MAX_LOG_DIGITS digits and .log or .dsc: the files MCP stores its fatal logs in */
+static int log_name_allowed (const uint8_t *name, uint32_t length)
+{
+	if (name_is (name, length, "meta.bin"))
+		return 1;
+	uint32_t digits = 0;
+	while (digits < length && is_digit (name[digits]))
+		digits++;
+	if (digits == 0 || digits > MAX_LOG_DIGITS)
+		return 0;
+	return name_is (name + digits, length - digits, ".log")
+		|| name_is (name + digits, length - digits, ".dsc");
+}
+
+static uint32_t entry_name_length (const FsaEntry *entry)
+{
+	uint32_t length = 0;
+	while (length < FSA_NAME_SIZE && entry->name[length])
+		length++;
+	return length;
+}
+
+static uint32_t write_log_entry (uint8_t *out, const FsaEntry *entry, uint32_t name_length)
+{
+	uint32_t offset = 0;
+	put_u32 (out, fsa_stat_word (entry->stat, FSA_STAT_LENGTH));
+	offset += 4;
+	for (uint32_t i = 0; i < FSA_STAT_TIME_SIZE; i++)
+		out[offset++] = entry->stat[FSA_STAT_CREATED + i];
+	for (uint32_t i = 0; i < FSA_STAT_TIME_SIZE; i++)
+		out[offset++] = entry->stat[FSA_STAT_MODIFIED + i];
+	out[offset++] = name_length;
+	for (uint32_t i = 0; i < name_length; i++)
+		out[offset++] = entry->name[i];
+	return offset;
+}
+
+/* Lists the regular files with a name log_name_allowed accepts into log_list after its count word.
+ * The directory ending is the same failure as a broken read, so the entries read so far are kept. */
+static int list_system_logs (Fsa *fsa, uint32_t *count, uint32_t *used)
+{
+	int handle;
+	int status = fsa_open_directory (fsa, "/vol/system/logs", &handle);
+	if (status)
+		return status;
+	FsaEntry entry;
+	for (uint32_t reads = 0; reads < MAX_DIRECTORY_READS && *count < MAX_LOG_ENTRIES
+		&& fsa_read_directory (fsa, handle, &entry) == 0; reads++) {
+		uint32_t name_length = entry_name_length (&entry);
+		if ((fsa_stat_word (entry.stat, FSA_STAT_FLAGS) & FSA_FLAG_DIRECTORY)
+			|| !log_name_allowed ((const uint8_t *) entry.name, name_length))
+			continue;
+		*used += write_log_entry (log_list + 4 + *used, &entry, name_length);
+		(*count)++;
+	}
+	fsa_close_directory (fsa, handle);
+	return 0;
+}
+
+static int handle_list_system_logs (int client)
+{
+	Fsa fsa;
+	uint32_t count = 0;
+	uint32_t used = 0;
+	int status = fsa_open (&fsa);
+	if (status == 0) {
+		status = list_system_logs (&fsa, &count, &used);
+		fsa_close (&fsa);
+	}
+	if (status) {
+		count = 0;
+		used = 0;
+	}
+	put_u32 (log_list, count);
+	if (send_with_word (client, REPLY_LIST_SYSTEM_LOGS, status, 4 + used) < 0)
+		return -1;
+	return net_send_all (client, log_list, 4 + used);
+}
+
+static int send_log_status (int client, uint32_t status)
+{
+	return send_with_word (client, REPLY_READ_SYSTEM_LOG, status, 0);
+}
+
+/* The file ending before the reply is complete leaves a frame that cannot be finished: -1 drops the client */
+static int send_log_bytes (int client, Fsa *fsa, int handle, uint32_t offset, uint32_t length)
+{
+	uint8_t stat[FSA_STAT_SIZE];
+	int status = fsa_stat_file (fsa, handle, stat);
+	if (status)
+		return send_log_status (client, status);
+	uint32_t size = fsa_stat_word (stat, FSA_STAT_LENGTH);
+	uint32_t remaining = offset >= size ? 0 : size - offset;
+	if (remaining > length)
+		remaining = length;
+	if (remaining && offset && (status = fsa_set_position (fsa, handle, offset)) != 0)
+		return send_log_status (client, status);
+	uint8_t *data = shared_alloc (LOG_CHUNK);
+	if (!data)
+		return send_log_status (client, (uint32_t) -1);
+	int result = send_with_word (client, REPLY_READ_SYSTEM_LOG, LOG_OK, remaining);
+	while (result == 0 && remaining) {
+		uint32_t part = remaining < LOG_CHUNK ? remaining : LOG_CHUNK;
+		int count = fsa_read_file (fsa, data, part, handle);
+		if (count != (int) part)
+			result = -1;
+		else
+			result = net_send_all (client, data, part) < 0 ? -1 : 0;
+		remaining -= part;
+	}
+	shared_free (data);
+	return result;
+}
+
+static int handle_read_system_log (int client, const uint8_t *payload, uint32_t length)
+{
+	if (length < READ_LOG_HEADER)
+		return send_error (client, ERROR_BAD_LENGTH);
+	if (length > REQUEST_BUFFER)
+		return send_log_status (client, LOG_REFUSED);
+	uint32_t name_length = payload[READ_LOG_HEADER - 1];
+	uint32_t read_length = get_u32 (payload + 4);
+	if (length != READ_LOG_HEADER + name_length || read_length > MAX_READ)
+		return send_error (client, ERROR_BAD_LENGTH);
+	const uint8_t *name = payload + READ_LOG_HEADER;
+	if (!log_name_allowed (name, name_length))
+		return send_log_status (client, LOG_REFUSED);
+	uint32_t prefix = sizeof SYSTEM_LOGS - 1;
+	for (uint32_t i = 0; i < prefix; i++)
+		log_path[i] = SYSTEM_LOGS[i];
+	for (uint32_t i = 0; i < name_length; i++)
+		log_path[prefix + i] = name[i];
+	log_path[prefix + name_length] = 0;
+
+	Fsa fsa;
+	int result;
+	int status = fsa_open (&fsa);
+	if (status)
+		return send_log_status (client, status);
+	int handle;
+	status = fsa_open_file (&fsa, log_path, &handle);
+	if (status) {
+		result = send_log_status (client, status);
+	} else {
+		result = send_log_bytes (client, &fsa, handle, get_u32 (payload), read_length);
+		fsa_close_file (&fsa, handle);
+	}
+	fsa_close (&fsa);
+	return result;
+}
+
 static int handle_restart (int client)
 {
 	send_header (client, REPLY_RESTART, 0);
@@ -229,6 +407,10 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_crash_report (client);
 	case REQUEST_RESTART:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_restart (client);
+	case REQUEST_LIST_SYSTEM_LOGS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_list_system_logs (client);
+	case REQUEST_READ_SYSTEM_LOG:
+		return handle_read_system_log (client, payload, length);
 	default:
 		return send_error (client, ERROR_UNKNOWN_TYPE);
 	}
@@ -237,7 +419,7 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 static void serve (int client)
 {
 	uint8_t header[HEADER_SIZE];
-	uint8_t payload[READ_MEMORY_LENGTH];
+	uint8_t payload[REQUEST_BUFFER];
 	announced_crash = crash_number;
 	for (;;) {
 		if (receive (client, header, sizeof header) < 0)

@@ -1,3 +1,4 @@
+mod archive;
 mod args;
 mod dump;
 mod render;
@@ -7,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use args::{Command, CrashOptions, USAGE};
+use args::{ArchiveCommand, Command, CrashOptions, USAGE};
 use protocol::{Client, Event};
 use report::Report;
 use report::symbols::Symbols;
@@ -54,6 +55,10 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         } => read(&mut client, address, length, out),
         Command::Crash(options) => crash(&mut client, &options),
         Command::Restart => restart(&mut client),
+        Command::Archive(ArchiveCommand::List) => archive::list(&mut client),
+        Command::Archive(ArchiveCommand::Fetch { directory }) => {
+            archive::fetch(&mut client, &directory)
+        }
         Command::Watch => watch(&mut client),
         Command::Help => Ok(()),
     }

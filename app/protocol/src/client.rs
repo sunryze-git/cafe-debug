@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use crate::error::Error;
 use crate::frame::Frame;
-use crate::message::{MAX_READ, MemoryRead, Message, Request};
+use crate::message::{
+    LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead, Message, Request,
+};
 
 pub const DEFAULT_PORT: u16 = 7970;
 /// The development console on the LAN
@@ -117,6 +119,58 @@ impl Client {
         match self.request(Request::CrashReport)? {
             Message::CrashReport { number, text } => Ok(CrashReport { number, text }),
             other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The regular files of the console's log archive (`/vol/system/logs`) the agent reads
+    pub fn list_system_logs(&mut self) -> Result<Vec<LogFile>, Error> {
+        match self.request(Request::ListSystemLogs)? {
+            Message::SystemLogs(LogList::Files(files)) => Ok(files),
+            Message::SystemLogs(LogList::Failed(status)) => Err(Error::SystemLog { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// One request: at most 0x10000 bytes from `offset`, fewer at the end of the file
+    pub fn read_system_log_part(
+        &mut self,
+        name: &str,
+        offset: u32,
+        length: u32,
+    ) -> Result<Vec<u8>, Error> {
+        if length > MAX_READ {
+            return Err(Error::ReadTooLong(length));
+        }
+        if name.len() > MAX_LOG_NAME {
+            return Err(Error::NameTooLong(name.len()));
+        }
+        let request = Request::ReadSystemLog {
+            offset,
+            length,
+            name: name.to_string(),
+        };
+        match self.request(request)? {
+            Message::SystemLog(LogRead::Data(bytes)) if bytes.len() <= length as usize => Ok(bytes),
+            Message::SystemLog(LogRead::Data(bytes)) => Err(Error::BadPayload {
+                kind: crate::message::kind::READ_SYSTEM_LOG_REPLY,
+                length: bytes.len(),
+            }),
+            Message::SystemLog(LogRead::Refused) => Err(Error::LogRefused(name.to_string())),
+            Message::SystemLog(LogRead::Failed(status)) => Err(Error::SystemLog { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// A whole file, in as many requests as it takes
+    pub fn read_system_log(&mut self, name: &str) -> Result<Vec<u8>, Error> {
+        let mut bytes = Vec::new();
+        loop {
+            let part = self.read_system_log_part(name, bytes.len() as u32, MAX_READ)?;
+            let done = part.len() < MAX_READ as usize;
+            bytes.extend(part);
+            if done {
+                return Ok(bytes);
+            }
         }
     }
 

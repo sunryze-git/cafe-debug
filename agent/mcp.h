@@ -11,6 +11,7 @@
 #define SYSCALL_ALLOC_ALIGN 0x28
 #define SYSCALL_FREE 0x29
 #define SYSCALL_OPEN 0x33
+#define SYSCALL_CLOSE 0x34
 #define SYSCALL_IOCTL 0x38
 #define SYSCALL_IOCTLV 0x39
 #define SYSCALL_INVALIDATE_DCACHE 0x51
@@ -25,6 +26,7 @@
 #define alloc_align ((void *(*) (uint32_t, uint32_t, uint32_t)) SYSCALL_STUB (SYSCALL_ALLOC_ALIGN))
 #define free_memory ((void (*) (uint32_t, void *)) SYSCALL_STUB (SYSCALL_FREE))
 #define open_device ((int (*) (const char *, int)) SYSCALL_STUB (SYSCALL_OPEN))
+#define close_device ((int (*) (int)) SYSCALL_STUB (SYSCALL_CLOSE))
 #define ioctl ((int (*) (int, uint32_t, const void *, uint32_t, void *, uint32_t)) \
 	SYSCALL_STUB (SYSCALL_IOCTL))
 #define ioctlv ((int (*) (int, uint32_t, uint32_t, uint32_t, void *)) SYSCALL_STUB (SYSCALL_IOCTLV))

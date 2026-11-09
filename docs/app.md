@@ -11,7 +11,7 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | `protocol` | `app/protocol` | Frames, messages and a blocking client, shared by everything on the PC |
 | `report` | `app/report` | The crash text parsed into a `Report` (same rules and wording as the crash screen), the demangler, and source lines from a program's ELF (`report::symbols`) |
 | `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
-| `wiiu-debug` | `app/cli` | Command line: `info`, `read`, `crash`, `restart`, `watch` |
+| `wiiu-debug` | `app/cli` | Command line: `info`, `read`, `crash`, `restart`, `archive`, `watch` |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
 Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
@@ -42,6 +42,8 @@ Requests from the PC, and the agent's replies:
 | `0x02` ReadMemory | u32 address, u32 length (at most 0x10000) | `0x82` | u32 status (0 read, 1 refused: not a readable range), then the bytes when read |
 | `0x03` CrashReport | none | `0x83` | u32 crash number since the agent started (0: none yet), then the syslog text the agent copied for it |
 | `0x04` Restart | none | `0x84` | none; the agent then restarts the console with `IOS_Shutdown(1)` |
+| `0x05` ListSystemLogs | none | `0x85` | u32 status (0 listed, else the file system's status), u32 count, then per file: u32 size, the 8-byte created and the 8-byte modified words of the directory entry's stat (offsets `0x28` and `0x30`) as read, u8 name length, the name. At most 256 files |
+| `0x06` ReadSystemLog | u32 offset, u32 length (at most 0x10000), u8 name length, the name | `0x86` | u32 status (0 read, 1 refused name, else the file system's status), then the bytes read, fewer than asked at the end of the file |
 
 Messages the agent sends on its own:
 
@@ -64,10 +66,26 @@ makes IOSU panic (`research.md`), which would lose the state the read is meant t
 A read must lie inside one range; one that crosses a boundary is refused. A length of 0 inside a range
 is read as nothing.
 
+### System logs
+
+IOS-MCP stores the logs of every fatal error in `/vol/system/logs` (`research.md`): `<n>.log` and `<n>.dsc` with
+`n` the lifetime count of fatal errors modulo 100, and `meta.bin`, the count as a big-endian u32. The two
+requests read that directory through `/dev/fsa` and cannot change it: the agent opens each file with mode `"r"`
+and sends only the FSA commands for opening, reading and closing directories and files, `StatFile` and
+`SetPosFile`. Both open `/dev/fsa` for the request and close it, and every handle, afterwards.
+
+- `ListSystemLogs` lists the regular files whose names `ReadSystemLog` accepts.
+- `ReadSystemLog` accepts `meta.bin` and `<digits>.log` or `<digits>.dsc` with 1 to 3 digits, and nothing else:
+  no slashes, no other dots. The agent builds the path `/vol/system/logs/<name>` itself. Any other name is
+  answered with status 1; a name too long for these is refused as well.
+- The time words are left as the file system gave them; their unit and epoch are not known.
+- A request waits for the file system, which blocks the agent's server thread and nothing else: the crash screen
+  runs in its own thread.
+
 ### Bad requests
 
-- A request with the wrong payload length for its type, a `ReadMemory` length above 0x10000, or an unknown
-  type: the agent answers `0xFF` and keeps the connection.
+- A request with the wrong payload length for its type, a `ReadMemory` or `ReadSystemLog` length above 0x10000,
+  or an unknown type: the agent answers `0xFF` and keeps the connection.
 - Bad magic or version, or a payload length above 0x10010: the agent answers `0xFF` and closes the
   connection, since it cannot find the next frame.
 - A `Crash` event reaches only the client connected when the crash screen drew it; a client that connects
@@ -97,6 +115,8 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | `read <address> <length> [--out FILE]` | Prints a hex dump, or writes the raw bytes to `FILE`; reads over 0x10000 bytes take several requests |
 | `crash [--raw] [--elf FILE] [--file FILE]` | Prints the last crash as the crash screen shows it: title, detail, where, facts, the stack trace, the registers and MCP's crash count. `--raw` prints the crash number and the syslog text instead, `--elf` adds source lines from the program's ELF, `--file` reads the syslog text from `FILE` and does not connect |
 | `restart` | Restarts the console |
+| `archive list` | Prints the files of the console's fatal log archive: name, size, and the created and modified time words in hexadecimal |
+| `archive fetch <dir>` | Copies every listed file into `<dir>` (created when missing), reading each in requests of 0x10000 bytes, and prints the lifetime count of fatal errors from `meta.bin` |
 | `watch` | Stays connected and prints each crash with its syslog text, until the connection is lost |
 
 The client's tests run against a mock agent in `app/protocol/tests/client.rs`; none needs a console.

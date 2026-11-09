@@ -28,6 +28,13 @@ pub enum Error {
         address: u32,
         length: u64,
     },
+    /// The agent only reads `meta.bin` and `<digits>.log` or `.dsc` in the archive
+    LogRefused(String),
+    /// The file system of the console failed the request with this status
+    SystemLog {
+        status: u32,
+    },
+    NameTooLong(usize),
 }
 
 impl fmt::Display for Error {
@@ -63,6 +70,13 @@ impl fmt::Display for Error {
                     "{length:#x} bytes from {address:#010x} pass the end of the address space"
                 )
             }
+            Error::LogRefused(name) => {
+                write!(f, "the agent does not read `{name}` in the log archive")
+            }
+            Error::SystemLog { status } => {
+                write!(f, "the console's file system answered {status:#010x}")
+            }
+            Error::NameTooLong(length) => write!(f, "a file name of {length} bytes is too long"),
         }
     }
 }
