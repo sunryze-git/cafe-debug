@@ -8,16 +8,18 @@ of `tools.md`; `app.md` describes what exists.
 | 1 | Crash screen | Crash screen, Keep IOSU alive, Safety net: drawn by the agent in IOS-MCP, installed at every boot by the MochaPayload fork | done |
 | 2 | Silence after a crash | Silence after a crash | TV done (I2S5 reset); GamePad open |
 | 3 | Agent connection | Own network channel, Post-mortem (memory), Dump, Power control: the agent's TCP server and the `wiiu-debug` command line | done |
-| 4 | Desktop app | Crash report, Memory viewer, Unified log (reading `console_logs.py`'s files): the GPUI app | first version done, not yet tried by hand |
-| 5 | Own logs and history | Unified log with the app's own receiver, Recording, Crash history, Lifetime crash archive | next |
-| 6 | MCP server | MCP server, Scripting, Run and wait: the same functions for AI agents and scripts | |
-| 7 | Post-mortem threads | Post-mortem (saved thread contexts), Live call stacks, Crash dump file | |
-| 8 | Hangs and IOSU failures | Hang detector, IOSU panic screen, Restart countdown | |
-| 9 | Live inspector | Process list, Loaded modules, Thread list, Budgets, Heap inspector, Core use: a PowerPC module reporting through the app | |
-| 10 | Performance | Frame timeline, Zones, Sampling profiler, Performance counters | |
-| 11 | Debugger | GDB bridge, Breakpoints, Stepping, Disassembly and source | |
-| 12 | Graphics, audio and input | Screen capture, Frame capture, Voice list, Input viewer and injection | |
-| 13 | Recovery | Restart only the PowerPC | research |
+| 4 | Desktop app | Crash report, Memory viewer, Unified log (reading `console_logs.py`'s files): the GPUI app | done |
+| 5 | Design and logs | The app's design standard (`design.md`) on every view; Unified log with the app's own receiver: each line's origin, subsystem, uptime and wall time, level, repeats collapsed, filters | in progress |
+| 6 | History | Recording, Crash history, Lifetime crash archive | |
+| 7 | MCP server | MCP server, Scripting, Run and wait: the same functions for AI agents and scripts | |
+| 8 | Post-mortem threads | Post-mortem (saved thread contexts), Live call stacks, Crash dump file | |
+| 9 | Hangs and IOSU failures | Hang detector, IOSU panic screen, Restart countdown | |
+| 10 | Live inspector | Process list, Loaded modules, Thread list, Budgets, Heap inspector, Core use: a PowerPC module reporting through the app | |
+| 11 | Performance | Frame timeline, Zones, Sampling profiler, Performance counters | |
+| 12 | Debugger | GDB bridge, Breakpoints, Stepping, Disassembly and source | |
+| 13 | Graphics, audio and input | Screen capture, Frame capture, Voice list, Input viewer and injection | |
+| 14 | Recovery | Restart only the PowerPC | research |
 
-Slices 5 to 9 are the tools that would have saved the most time in the Celeste port: the crash report
-and post-mortem, the unified log, budgets and heaps, the frame timeline, and run-and-wait.
+Slices are built one at a time, each stopping for the user to try it. Slices 5 to 10 hold the tools
+that would have saved the most time in the Celeste port: the crash report and post-mortem, the unified
+log, budgets and heaps, the frame timeline, and run-and-wait.
