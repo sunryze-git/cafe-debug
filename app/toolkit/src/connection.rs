@@ -261,6 +261,7 @@ mod tests {
                 }
                 Wire::ReadMemory { .. } => Message::ReadMemory(MemoryRead::Refused),
                 Wire::Restart => Message::Restarting,
+                other => panic!("the toolkit does not send {other:?}"),
             };
             reply.to_frame().write_to(stream).unwrap();
             if push_crash && matches!(reply, Message::CrashReport { .. }) {

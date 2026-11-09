@@ -8,9 +8,10 @@ use gpui::{
 use protocol::MAX_READ;
 
 use crate::connection::{Connection, Request};
+use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, empty_state};
+use crate::widgets::{button, empty_state, labelled};
 
 const BYTES_PER_ROW: usize = 16;
 const DEFAULT_ADDRESS: &str = "0x50000000";
@@ -30,6 +31,7 @@ pub struct MemoryView {
     message: Option<String>,
     waiting: bool,
     scroll: UniformListScrollHandle,
+    scrollbar: Scrollbar,
 }
 
 /// Decimal or `0x` hexadecimal
@@ -46,7 +48,7 @@ fn parse_range(address: &str, length: &str) -> Result<(u32, u32), String> {
     let address =
         parse_number(address).ok_or_else(|| format!("`{}` is not an address", address.trim()))?;
     let length =
-        parse_number(length).ok_or_else(|| format!("`{}` is not a length", length.trim()))?;
+        parse_number(length).ok_or_else(|| format!("`{}` is not a size", length.trim()))?;
     if length == 0 || length > MAX_READ {
         return Err(format!("A read is 1 to {MAX_READ:#x} bytes"));
     }
@@ -81,8 +83,9 @@ fn hex_column(row: &[u8]) -> String {
 
 impl MemoryView {
     pub fn new(connection: Connection, cx: &mut Context<Self>) -> MemoryView {
-        let address = cx.new(|cx| TextField::new(DEFAULT_ADDRESS, "Address", 140., true, cx));
-        let length = cx.new(|cx| TextField::new(DEFAULT_LENGTH, "Length", 100., true, cx));
+        let address =
+            cx.new(|cx| TextField::new(DEFAULT_ADDRESS, "Address", 140., true, cx).sunken());
+        let length = cx.new(|cx| TextField::new(DEFAULT_LENGTH, "Size", 100., true, cx).sunken());
         for field in [&address, &length] {
             cx.subscribe(field, |view, _, event: &TextFieldEvent, cx| {
                 if matches!(event, TextFieldEvent::Submitted) {
@@ -91,6 +94,7 @@ impl MemoryView {
             })
             .detach();
         }
+        let scroll = UniformListScrollHandle::new();
         MemoryView {
             connection,
             address,
@@ -98,7 +102,8 @@ impl MemoryView {
             dump: None,
             message: None,
             waiting: false,
-            scroll: UniformListScrollHandle::new(),
+            scrollbar: Scrollbar::new(Scrolled::List(scroll.clone())),
+            scroll,
         }
     }
 
@@ -165,21 +170,53 @@ impl Render for MemoryView {
             .dump
             .as_ref()
             .map_or(0, |dump| dump.bytes.len().div_ceil(BYTES_PER_ROW));
-        let mut bar = div()
+        let mut controls = div()
             .flex()
-            .items_center()
+            .flex_none()
+            .items_end()
             .gap_3()
-            .child(self.address.clone())
-            .child(self.length.clone())
-            .child(button("read", "Read").on_click(cx.listener(|view, _, _, cx| view.read(cx))));
+            .p_3()
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
+            .child(labelled("Address", self.address.clone()))
+            .child(labelled("Size", self.length.clone()))
+            .child(div().h(px(30.)).flex().items_center().child(
+                button("read", "Read").on_click(cx.listener(|view, _, _, cx| view.read(cx))),
+            ));
         if self.waiting {
-            bar = bar.child(div().text_color(theme::muted()).child("Reading"));
+            controls = controls.child(
+                div()
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .text_color(theme::muted())
+                    .child("Reading"),
+            );
         }
         if let Some(message) = &self.message {
-            bar = bar.child(div().text_color(theme::nose()).child(message.clone()));
+            controls = controls.child(
+                div()
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .text_color(theme::nose())
+                    .child(message.clone()),
+            );
         }
-        let dump = if self.dump.is_some() {
+        let view = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .p_4()
+            .gap_3()
+            .child(controls);
+        if self.dump.is_none() {
+            return view.child(empty_state("No bytes read yet"));
+        }
+        view.child(
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .py_2()
@@ -197,21 +234,8 @@ impl Render for MemoryView {
                     .track_scroll(self.scroll.clone())
                     .size_full(),
                 )
-                .into_any_element()
-        } else {
-            div()
-                .flex_1()
-                .child(empty_state("No bytes read yet"))
-                .into_any_element()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .p_4()
-            .gap_3()
-            .child(bar)
-            .child(dump)
+                .child(self.scrollbar.element()),
+        )
     }
 }
 
@@ -238,7 +262,7 @@ mod tests {
         assert!(parse_range("0xfffffff0", "0x20").is_err());
         assert!(parse_range("0xfffffff0", "0x10").is_ok());
         assert!(parse_range("x", "1").unwrap_err().contains("address"));
-        assert!(parse_range("1", "x").unwrap_err().contains("length"));
+        assert!(parse_range("1", "x").unwrap_err().contains("size"));
     }
 
     #[test]

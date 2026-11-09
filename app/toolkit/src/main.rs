@@ -1,8 +1,10 @@
 mod app;
 mod connection;
 mod crash_view;
+mod history_view;
 mod log_view;
 mod memory_view;
+mod scrollbar;
 mod text_field;
 mod theme;
 mod widgets;

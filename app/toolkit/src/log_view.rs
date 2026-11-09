@@ -15,9 +15,10 @@ use logs::{
 };
 use report::Report;
 
+use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, dimmed, empty_state, tooltip};
+use crate::widgets::{button, chip, dimmed, empty_state, notice_bar, tooltip};
 
 /// How near the end of the list counts as being at the end
 const END_TOLERANCE: f32 = 2.;
@@ -69,6 +70,45 @@ struct CrashTitle {
     facts: String,
 }
 
+/// What the list shows and how, which a recorded session replaces while it is open
+struct Content {
+    log: Log,
+    filter: Filter,
+    visible: Vec<Visible>,
+    rows: Vec<Row>,
+    visible_lines: usize,
+    expanded: HashSet<u64>,
+    crash_titles: HashMap<u64, CrashTitle>,
+    following: bool,
+    /// The text of the search field
+    search: String,
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Content {
+            log: Log::default(),
+            filter: Filter::default(),
+            visible: Vec::new(),
+            rows: Vec::new(),
+            visible_lines: 0,
+            expanded: HashSet::new(),
+            crash_titles: HashMap::new(),
+            following: true,
+            search: String::new(),
+        }
+    }
+}
+
+/// A recorded session shown in place of the live log
+struct OpenedSession {
+    label: String,
+    /// The live log, set aside until the session is closed
+    live: Content,
+    /// Lines that came in meanwhile
+    held: Vec<Line>,
+}
+
 pub struct LogView {
     receiver: Arc<Receiver>,
     status: Status,
@@ -79,9 +119,11 @@ pub struct LogView {
     visible_lines: usize,
     expanded: HashSet<u64>,
     crash_titles: HashMap<u64, CrashTitle>,
+    session: Option<OpenedSession>,
     search: Entity<TextField>,
     command: Entity<TextField>,
     scroll: UniformListScrollHandle,
+    scrollbar: Scrollbar,
     following: bool,
     show_uptime: bool,
     /// The list was scrolled by a jump that the next render has not drawn yet, so it still shows the end
@@ -111,20 +153,31 @@ impl LogView {
             }
         })
         .detach();
+        let scroll = UniformListScrollHandle::new();
+        let view = cx.weak_entity();
+        let scrollbar = Scrollbar::new(Scrolled::List(scroll.clone())).on_drag(move |cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.following = false;
+                cx.notify();
+            });
+        });
+        let content = Content::default();
         LogView {
             status: Status::Receiving { connected: false },
             receiver,
-            log: Log::default(),
-            filter: Filter::default(),
-            visible: Vec::new(),
-            rows: Vec::new(),
-            visible_lines: 0,
-            expanded: HashSet::new(),
-            crash_titles: HashMap::new(),
+            log: content.log,
+            filter: content.filter,
+            visible: content.visible,
+            rows: content.rows,
+            visible_lines: content.visible_lines,
+            expanded: content.expanded,
+            crash_titles: content.crash_titles,
+            session: None,
             search,
             command,
-            scroll: UniformListScrollHandle::new(),
-            following: true,
+            scroll,
+            scrollbar,
+            following: content.following,
             show_uptime: false,
             jumped: false,
             viewport_width: 1100.,
@@ -136,16 +189,68 @@ impl LogView {
         cx.notify();
     }
 
+    /// Lines of the live log; while a session is open they wait for it to close
     pub fn push(&mut self, lines: Vec<Line>, cx: &mut Context<Self>) {
+        match &mut self.session {
+            Some(opened) => opened.held.extend(lines),
+            None => self.add_lines(lines),
+        }
+        cx.notify();
+    }
+
+    fn add_lines(&mut self, lines: Vec<Line>) {
         let change = self.log.push(lines);
         self.drop_evicted();
         self.rebuild_from(change.first_changed);
+    }
+
+    /// Exchanges what the list shows with `other`
+    fn swap_content(&mut self, other: &mut Content, cx: &mut Context<Self>) {
+        std::mem::swap(&mut self.log, &mut other.log);
+        std::mem::swap(&mut self.filter, &mut other.filter);
+        std::mem::swap(&mut self.visible, &mut other.visible);
+        std::mem::swap(&mut self.rows, &mut other.rows);
+        std::mem::swap(&mut self.visible_lines, &mut other.visible_lines);
+        std::mem::swap(&mut self.expanded, &mut other.expanded);
+        std::mem::swap(&mut self.crash_titles, &mut other.crash_titles);
+        std::mem::swap(&mut self.following, &mut other.following);
+        let search = self.search.read(cx).text().to_string();
+        let incoming = std::mem::replace(&mut other.search, search);
+        self.search
+            .update(cx, |field, cx| field.set_text(&incoming, cx));
+    }
+
+    /// Shows the lines of a recorded session in place of the live log, until `close_session`
+    pub fn open_session(&mut self, label: String, lines: Vec<Line>, cx: &mut Context<Self>) {
+        let mut replaced = Content::default();
+        self.swap_content(&mut replaced, cx);
+        match &mut self.session {
+            Some(opened) => opened.label = label,
+            None => {
+                self.session = Some(OpenedSession {
+                    label,
+                    live: replaced,
+                    held: Vec::new(),
+                });
+            }
+        }
+        self.add_lines(lines);
+        cx.notify();
+    }
+
+    fn close_session(&mut self, cx: &mut Context<Self>) {
+        let Some(opened) = self.session.take() else {
+            return;
+        };
+        let mut live = opened.live;
+        self.swap_content(&mut live, cx);
+        self.add_lines(opened.held);
         cx.notify();
     }
 
     /// Commands go through this app's receiver, which another receiver may hold the ports of
     fn can_send(&self) -> bool {
-        self.receiver.is_receiving()
+        self.session.is_none() && self.receiver.is_receiving()
     }
 
     fn send_command(&self, line: String) {
@@ -848,16 +953,15 @@ impl Render for LogView {
                 .scroll_to_item(self.rows.len() - 1, ScrollStrategy::Bottom);
         }
         let rows = self.rows.len();
-        let body = if rows == 0 {
-            let sentence = if self.log.total_lines() == 0 {
+        let empty = (rows == 0).then(|| {
+            empty_state(if self.log.total_lines() == 0 {
                 "No log lines yet"
             } else {
                 "No lines match the filters"
-            };
-            div()
-                .flex_1()
-                .child(empty_state(sentence))
-                .into_any_element()
+            })
+        });
+        let body = if rows == 0 {
+            div().flex_1().into_any_element()
         } else {
             let mut list = div()
                 .relative()
@@ -886,7 +990,8 @@ impl Render for LogView {
                     )
                     .track_scroll(self.scroll.clone())
                     .size_full(),
-                );
+                )
+                .child(self.scrollbar.element());
             if !self.following {
                 list = list.child(
                     div().absolute().bottom_3().right_6().child(
@@ -900,11 +1005,20 @@ impl Render for LogView {
             list.into_any_element()
         };
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .p_4()
             .gap_3()
+            .when_some(self.session.as_ref(), |view, opened| {
+                view.child(
+                    notice_bar(format!("{}, read only", opened.label)).child(
+                        button("live-log", "Back to live")
+                            .on_click(cx.listener(|view, _, _, cx| view.close_session(cx))),
+                    ),
+                )
+            })
             .child(self.filter_bar(cx))
             .child(
                 div()
@@ -912,16 +1026,19 @@ impl Render for LogView {
                     .items_center()
                     .gap_3()
                     .child(div().flex_1().child(self.origin_bar(cx)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .text_color(theme::muted())
-                            .child(self.status_text()),
-                    ),
+                    .when(self.session.is_none(), |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child(self.status_text()),
+                        )
+                    }),
             )
             .child(body)
             .when(self.can_send(), |view| view.child(self.command_bar(cx)))
+            .children(empty)
     }
 }
 

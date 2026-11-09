@@ -5,11 +5,13 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
+use history::{Recorder, Stamp, Store};
 use logs::{Config, Event, Paths, Ports, Receiver};
 use protocol::DEFAULT_CONSOLE;
 
 use crate::connection::{Connection, Request, State, Update};
 use crate::crash_view::CrashView;
+use crate::history_view::{HistoryEvent, HistoryView};
 use crate::log_view::{LogView, LogViewEvent};
 use crate::memory_view::MemoryView;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -20,18 +22,22 @@ use crate::widgets::{button, destructive, dimmed};
 enum Tab {
     Log,
     Crash,
+    History,
     Memory,
 }
 
-const TABS: [(Tab, &str); 3] = [
+const TABS: [(Tab, &str); 4] = [
     (Tab::Log, "Log"),
     (Tab::Crash, "Crash"),
+    (Tab::History, "History"),
     (Tab::Memory, "Memory"),
 ];
 
 pub struct Toolkit {
     connection: Connection,
     receiver: Arc<Receiver>,
+    recorder: Arc<Recorder>,
+    store: Store,
     state: State,
     /// The console's count of fatal errors over its life, from the last report
     lifetime_crashes: Option<u32>,
@@ -41,6 +47,7 @@ pub struct Toolkit {
     elf: Entity<TextField>,
     log: Entity<LogView>,
     crash: Entity<CrashView>,
+    history: Entity<HistoryView>,
     memory: Entity<MemoryView>,
 }
 
@@ -68,11 +75,17 @@ impl Toolkit {
         let console = console_address();
         let (connection, mut updates) = Connection::start(console.clone());
         let (sender, mut events) = unbounded();
+        let store = Store::standard();
+        let recorder = Arc::new(Recorder::new(store.root().to_path_buf(), &console));
         let receiver = Arc::new(logs::start(
             Config {
                 console: console.clone(),
                 paths: Paths::default(),
                 ports: Ports::default(),
+                raw: Some({
+                    let recorder = recorder.clone();
+                    Arc::new(move |raw| recorder.record(raw))
+                }),
             },
             Arc::new(move |event| {
                 let _ = sender.unbounded_send(event);
@@ -88,6 +101,10 @@ impl Toolkit {
             |cx| LogView::new(receiver, cx)
         });
         let crash = cx.new(|_| CrashView::default());
+        let history = cx.new({
+            let store = store.clone();
+            |cx| HistoryView::new(store, cx)
+        });
         let memory = cx.new({
             let connection = connection.clone();
             |cx| MemoryView::new(connection, cx)
@@ -114,6 +131,23 @@ impl Toolkit {
             let LogViewEvent::OpenCrash = event;
             toolkit.tab = Tab::Crash;
             cx.notify();
+        })
+        .detach();
+        cx.subscribe(
+            &history,
+            |toolkit, _, event: &HistoryEvent, cx| match event {
+                HistoryEvent::OpenCrash { session, n, time } => {
+                    toolkit.open_recorded_crash(session, *n, *time, cx);
+                }
+                HistoryEvent::OpenLog { session, start } => {
+                    toolkit.open_recorded_log(session.clone(), *start, cx);
+                }
+            },
+        )
+        .detach();
+        cx.on_app_quit(|toolkit, _| {
+            toolkit.recorder.finish();
+            async {}
         })
         .detach();
 
@@ -153,6 +187,8 @@ impl Toolkit {
         Toolkit {
             connection,
             receiver,
+            recorder,
+            store,
             state,
             lifetime_crashes: None,
             tab: Tab::Log,
@@ -161,8 +197,38 @@ impl Toolkit {
             elf,
             log,
             crash,
+            history,
             memory,
         }
+    }
+
+    fn open_recorded_crash(&mut self, session: &str, n: u32, time: Stamp, cx: &mut Context<Self>) {
+        let Some(text) = self.store.crash_text(session, n) else {
+            return;
+        };
+        let label = format!("Recorded crash from {}", time.date_and_clock());
+        self.crash
+            .update(cx, |crash, cx| crash.show_recorded(label, &text, cx));
+        self.tab = Tab::Crash;
+        cx.notify();
+    }
+
+    fn open_recorded_log(&mut self, session: String, start: Stamp, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let log = self.log.clone();
+        cx.spawn(async move |this, cx| {
+            let lines = cx
+                .background_executor()
+                .spawn(async move { store.lines(&session) })
+                .await;
+            let label = format!("Recorded session {}", start.date_and_clock());
+            let _ = log.update(cx, |log, cx| log.open_session(label, lines, cx));
+            let _ = this.update(cx, |toolkit, cx| {
+                toolkit.tab = Tab::Log;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -179,6 +245,9 @@ impl Toolkit {
             Update::Agent { .. } | Update::Restarting => {}
             Update::Crash { number, text } => {
                 self.lifetime_crashes = report::Report::parse(&text).crash_count;
+                if number > 0 {
+                    self.recorder.agent_crash(number, &text);
+                }
                 self.crash
                     .update(cx, |crash, cx| crash.set_crash(number, &text, cx));
             }
@@ -314,6 +383,9 @@ impl Toolkit {
                 .child(label)
                 .on_click(cx.listener(move |toolkit, _, _, cx| {
                     toolkit.tab = tab;
+                    if tab == Tab::History {
+                        toolkit.history.update(cx, |history, cx| history.reload(cx));
+                    }
                     cx.notify();
                 }))
         }))
@@ -325,6 +397,7 @@ impl Render for Toolkit {
         let content = match self.tab {
             Tab::Log => self.log.clone().into_any_element(),
             Tab::Crash => self.crash.clone().into_any_element(),
+            Tab::History => self.history.clone().into_any_element(),
             Tab::Memory => self.memory.clone().into_any_element(),
         };
         div()

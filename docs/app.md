@@ -11,6 +11,7 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | `protocol` | `app/protocol` | Frames, messages and a blocking client, shared by everything on the PC |
 | `report` | `app/report` | The crash text parsed into a `Report` (same rules and wording as the crash screen), the demangler, and source lines from a program's ELF (`report::symbols`) |
 | `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
+| `history` | `app/history` | The recorder that writes what the receiver gets into sessions, and the store that reads them back (`History`) |
 | `wiiu-debug` | `app/cli` | Command line: `info`, `read`, `crash`, `restart`, `archive`, `watch` |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
@@ -145,7 +146,7 @@ is looked up as it is, other frames at the call before their return address.
 
 ## The toolkit application
 
-One window with a top bar and three tabs. A background thread owns the connection to the agent (it serves one
+One window with a top bar and four tabs. A background thread owns the connection to the agent (it serves one
 client at a time), connects again every 2 s while it is down, asks for Hello and the last crash on every
 connection and passes the agent's pushed `Crash` events on. The top bar has the console address (`$WIIU_CONSOLE`,
 else `192.168.1.20`; Enter connects to another), the state (connecting, connected, the console crashed,
@@ -154,8 +155,10 @@ disconnected), the agent's crash count, the program ELF path (Enter loads it) an
 - Log: the console's syslog and the program's log, from the app's own receiver or from the files another receiver
   writes (`Logs`), as entries in a virtualized list (`Log view`).
 - Crash: the parsed report laid out like the crash screen, with source lines when an ELF is loaded. A pushed
-  crash opens this tab. "Raw text" shows the syslog text.
-- Memory: address and length (decimal or `0x`, at most 0x10000) and a hex dump. A range the agent does not read
+  crash opens this tab. "Raw text" shows the syslog text. A crash opened from History replaces the live one under a
+  line that says "Recorded crash from" and its time, with "Back to live". A different live crash ends that view.
+- History: the recorded sessions and crashes (`History tab`).
+- Memory: "Address" and "Size" (decimal or `0x`, at most 0x10000) and a hex dump. A range the agent does not read
   shows the agent's refusal.
 
 ## Logs
@@ -229,6 +232,54 @@ command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and
   bound, the FIFO and the files are left alone, and the app follows the two files instead.
 - Both modes first send the last 20 000 lines of each file, merged by time of day (a time much earlier than the one
   before it is the next day).
+- `Config::raw` is called for every line the receiver writes to the files and for every note, before parsing. The app
+  records from it, so nothing is recorded while another receiver's files are followed.
+
+## History
+
+`app/history` depends on `logs`, `report`, `libc`, `serde` 1.0.229 and `serde_json` 1.0.154.
+
+### Recording
+
+`history::Recorder` writes sessions under `$XDG_DATA_HOME/wiiu-debug/sessions/` (else
+`~/.local/share/wiiu-debug/sessions/`), one directory for each boot of the console, named by its start
+(`2026-11-08_21-18-01`, with `-2`, `-3` when two start in one second):
+
+| File | Holds |
+|---|---|
+| `syslog.log`, `program.log` | One row for each line received: an ISO 8601 local time to the millisecond (`2026-11-08T21:18:01.234+01:00`), a space, and the line as received, so `logs::Parser` reads it again. The receiver's notes are rows too, written `==== connected from 192.168.1.20 ====` |
+| `crashes/<n>.txt` | The raw text of crash `n` of the session, from 1. The agent's `CrashReport` text when the app has it, else the crash block of the log |
+| `crashes/<n>.json` | `n`, `time`, `title`, `detail`, `program`, `lifetime_number` (MCP's count, or null) and `agent_number` when the agent's text was recorded |
+| `session.json` | `start`, `end`, `console`, `last_uptime_ms` (the last IOSU uptime), `programs` (`name`, `time`, from MCP's `Preparing <name>.rpx` lines) and `crashes` (the records of `crashes/<n>.json`) |
+
+Files are written as lines arrive. `session.json` is written when a program or crash is added and otherwise every
+5 s, and when the app quits.
+
+- A session starts at the first line, and again when the IOSU uptime goes more than 5 s back. After each new
+  connection (a "connected from" note) and at the start, lines wait for the first IOSU uptime, at most 200 lines or
+  10 s. The lines then continue the last session only when the uptime grew by the time since its last line, within
+  90 s, which also lets a new run of the app continue the boot it finds. Otherwise they start a session. The PowerPC
+  restarting alone starts none.
+- Crash blocks come from the `logs::Log` the recorder keeps for each session, the same grouping the Log tab uses. A
+  block that starts at MCP's fatal error line (an abort has no line naming its cause) is written with the up to 300
+  lines before it, which hold the registers and stack trace. A block that takes more lines, such as MCP's count, is
+  written again.
+- The agent's report is matched to a crash of the session found in the log by MCP's count, else by title, program
+  and a time within 2 min, and replaces its text. The same agent number is recorded once. A report that arrives before
+  the session is known waits for it.
+- A directory that cannot be written stops the recording with one line on stderr.
+
+`history::Store` lists the sessions (newest first), every crash, a crash's text and a session's lines as `logs::Line`s.
+
+### History tab
+
+- Sessions: a list with the start, duration, programs and crash count of each, and for the one picked (the newest at
+  first) its duration, console, programs and crashes. A crash opens in the Crash tab, "Open log" shows the session
+  in the Log tab as read only under "Recorded session" with "Back to live". Lines that arrive meanwhile are added
+  when it closes.
+- Crashes: every recorded crash with time, program and title, "Crash #n" when known, and a chip for each program to
+  show only its crashes.
+- The lists are read again every 3 s and when the tab opens.
 
 ## Log view
 
@@ -256,5 +307,11 @@ command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and
   (BSD 2-clause) for data, and Nunito Regular and Bold (SIL OFL 1.1), taken from the variable font in
   googlefonts/nunito at weights 400 and 700, for interface text. When the fonts cannot be loaded the system's
   fonts are used and stderr says so.
-- `widgets.rs`: buttons, chips, panels, the tooltip and the empty state, one plain sentence.
+- `widgets.rs`: buttons, chips, panels, the tooltip, labelled fields, the line above a view that shows recorded
+  data, and the empty state. The empty state is one sentence over the middle of the whole tab, so it sits in the same
+  place on every tab, and the controls under it keep working. A view that has one is `relative` and fills the tab.
+- `scrollbar.rs`: GPUI has no scrollbar, so this reads a scroll handle (a `uniform_list`'s or a scrolling div's).
+  Every scrollable area has one over its right edge while its content is taller than it: a thumb in `muted` at low
+  opacity, wider on hover, that can be dragged, and a click in the track moves it there. Dragging the Log tab's
+  thumb stops following the end.
 - The top bar shows the console's state as text, and "Crash #286" under it when the last report has MCP's count.

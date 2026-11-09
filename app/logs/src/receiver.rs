@@ -51,12 +51,25 @@ pub enum Event {
 /// Where events go; called from the receiver's threads
 pub type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
-#[derive(Debug, Clone)]
+/// What the receiver got, before it is parsed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raw<'a> {
+    /// One line as the log files hold it
+    Line { source: Source, text: &'a str },
+    /// A note of the receiver, as `connected from 192.168.1.20`
+    Note(&'a str),
+}
+
+/// Called from the receiver's threads for everything it receives, in the order it writes the log files
+pub type RawSink = Arc<dyn Fn(Raw<'_>) + Send + Sync>;
+
+#[derive(Clone)]
 pub struct Config {
     /// Host of the console, or `host:port`
     pub console: String,
     pub paths: Paths,
     pub ports: Ports,
+    pub raw: Option<RawSink>,
 }
 
 pub struct Receiver {
@@ -69,15 +82,17 @@ struct Stream {
     splitter: Splitter,
     file: LogFile,
     parser: Parser,
+    raw: Option<RawSink>,
 }
 
 impl Stream {
-    fn new(source: Source, splitter: Splitter, file: LogFile) -> Stream {
+    fn new(source: Source, splitter: Splitter, file: LogFile, raw: Option<RawSink>) -> Stream {
         Stream {
             source,
             splitter,
             file,
             parser: Parser::new(),
+            raw,
         }
     }
 
@@ -86,6 +101,12 @@ impl Stream {
         let mut parsed = Vec::new();
         for line in self.splitter.push(text) {
             self.file.write_line(now, &line);
+            if let Some(raw) = &self.raw {
+                raw(Raw::Line {
+                    source: self.source,
+                    text: &line,
+                });
+            }
             parsed.extend(self.parser.parse(self.source, now, &line));
         }
         parsed
@@ -94,6 +115,9 @@ impl Stream {
     fn note(&mut self, text: &str) -> Line {
         let now = Time::now();
         self.file.write_note(now, text);
+        if let Some(raw) = &self.raw {
+            raw(Raw::Note(text));
+        }
         Line::note(now, &note_phrase(text))
     }
 }
@@ -342,8 +366,13 @@ fn bind(ports: &Ports) -> std::io::Result<Bound> {
     })
 }
 
-fn open_stream(source: Source, splitter: Splitter, path: &Path) -> std::io::Result<Stream> {
-    Ok(Stream::new(source, splitter, LogFile::open(path)?))
+fn open_stream(
+    source: Source,
+    splitter: Splitter,
+    path: &Path,
+    raw: Option<RawSink>,
+) -> std::io::Result<Stream> {
+    Ok(Stream::new(source, splitter, LogFile::open(path)?, raw))
 }
 
 /// Starts receiving, or following the files when the ports are taken. The last lines of the files are sent
@@ -377,8 +406,18 @@ pub fn start(config: Config, sink: Sink) -> Receiver {
 /// Why the ports could not be taken or the files not be written
 fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
     let bound = bind(&config.ports)?;
-    let syslog = open_stream(Source::Syslog, Splitter::syslog(), &config.paths.syslog)?;
-    let program = open_stream(Source::Program, Splitter::program(), &config.paths.program)?;
+    let syslog = open_stream(
+        Source::Syslog,
+        Splitter::syslog(),
+        &config.paths.syslog,
+        config.raw.clone(),
+    )?;
+    let program = open_stream(
+        Source::Program,
+        Splitter::program(),
+        &config.paths.program,
+        config.raw.clone(),
+    )?;
     make_fifo(&config.paths.commands);
     let ports = Ports {
         syslog: bound

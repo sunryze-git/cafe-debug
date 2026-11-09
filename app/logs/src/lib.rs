@@ -17,5 +17,5 @@ pub use line::{AnsiColor, Level, Line, Origin, Span};
 pub use log::{Change, Entry, Log};
 pub use parse::{Parser, Source, plain_text};
 pub use paths::{Paths, Ports};
-pub use receiver::{Config, Event, Receiver, Sink, Status, start};
+pub use receiver::{Config, Event, Raw, RawSink, Receiver, Sink, Status, start};
 pub use time::{Time, Uptime};

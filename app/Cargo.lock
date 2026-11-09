@@ -2455,6 +2455,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "history"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "logs",
+ "report",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5643,6 +5654,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "history",
  "logs",
  "protocol",
  "report",

@@ -58,6 +58,11 @@ impl Parser {
         let Some((receive, text)) = split_receive_time(line) else {
             return Vec::new();
         };
+        self.parse_recorded(source, receive, text)
+    }
+
+    /// A line as the receiver got it, or a note of the receiver (`==== connected from 192.168.1.20 ====`)
+    pub fn parse_recorded(&mut self, source: Source, receive: Time, text: &str) -> Vec<Line> {
         match note_text(text) {
             Some(note) => vec![Line::note(receive, &note_phrase(note))],
             None => self.parse(source, receive, text),

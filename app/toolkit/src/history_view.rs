@@ -1,0 +1,630 @@
+//! The History tab: the sessions and crashes the app recorded
+
+use std::time::Duration;
+
+use gpui::{
+    Context, Div, EventEmitter, FontWeight, ScrollHandle, Stateful, UniformListScrollHandle,
+    Window, div, prelude::*, px, uniform_list,
+};
+use history::{SessionInfo, Stamp, Store, StoredCrash};
+
+use crate::scrollbar::{Scrollbar, Scrolled};
+use crate::theme;
+use crate::widgets::{button, chip, empty_state, tooltip};
+
+const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
+const SESSION_ROW_HEIGHT: f32 = 52.;
+const CRASH_ROW_HEIGHT: f32 = 28.;
+const SESSION_LIST_WIDTH: f32 = 460.;
+const UNKNOWN_PROGRAM: &str = "Unknown";
+
+pub enum HistoryEvent {
+    OpenCrash {
+        session: String,
+        n: u32,
+        time: Stamp,
+    },
+    OpenLog {
+        session: String,
+        start: Stamp,
+    },
+}
+
+impl EventEmitter<HistoryEvent> for HistoryView {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Sessions,
+    Crashes,
+}
+
+pub struct HistoryView {
+    store: Store,
+    sessions: Vec<SessionInfo>,
+    crashes: Vec<StoredCrash>,
+    page: Page,
+    selected: Option<String>,
+    /// Only the crashes of this program
+    program: Option<String>,
+    sessions_scroll: UniformListScrollHandle,
+    sessions_scrollbar: Scrollbar,
+    crashes_scroll: UniformListScrollHandle,
+    crashes_scrollbar: Scrollbar,
+    detail_scroll: ScrollHandle,
+    detail_scrollbar: Scrollbar,
+}
+
+/// `42s`, `4m 12s`, `1h 05m`
+fn format_duration(millis: i64) -> String {
+    let seconds = millis.max(0) / 1000;
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
+    }
+}
+
+fn program_label(program: &str) -> &str {
+    if program.is_empty() {
+        UNKNOWN_PROGRAM
+    } else {
+        program
+    }
+}
+
+fn crashes_word(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "crash" } else { "crashes" })
+}
+
+impl HistoryView {
+    pub fn new(store: Store, cx: &mut Context<Self>) -> HistoryView {
+        cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, |view, cx| view.reload(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(REFRESH_INTERVAL).await;
+            }
+        })
+        .detach();
+        let (sessions_scroll, crashes_scroll) = (
+            UniformListScrollHandle::new(),
+            UniformListScrollHandle::new(),
+        );
+        let detail_scroll = ScrollHandle::new();
+        HistoryView {
+            store,
+            sessions: Vec::new(),
+            crashes: Vec::new(),
+            page: Page::Sessions,
+            selected: None,
+            program: None,
+            sessions_scrollbar: Scrollbar::new(Scrolled::List(sessions_scroll.clone())),
+            sessions_scroll,
+            crashes_scrollbar: Scrollbar::new(Scrolled::List(crashes_scroll.clone())),
+            crashes_scroll,
+            detail_scrollbar: Scrollbar::new(Scrolled::Area(detail_scroll.clone())),
+            detail_scroll,
+        }
+    }
+
+    /// Reads the sessions again, off the interface's thread
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let sessions = cx
+                .background_executor()
+                .spawn(async move { store.sessions() })
+                .await;
+            let _ = this.update(cx, |view, cx| view.set_sessions(sessions, cx));
+        })
+        .detach();
+    }
+
+    fn set_sessions(&mut self, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
+        if sessions == self.sessions {
+            return;
+        }
+        self.crashes = StoredCrash::of_sessions(&sessions);
+        self.sessions = sessions;
+        if self.selected_session().is_none() {
+            self.selected = None;
+        }
+        if self
+            .program
+            .as_ref()
+            .is_some_and(|program| !self.programs().iter().any(|(name, _)| name == program))
+        {
+            self.program = None;
+        }
+        cx.notify();
+    }
+
+    /// The session picked, else the newest
+    fn selected_session(&self) -> Option<&SessionInfo> {
+        self.selected
+            .as_ref()
+            .and_then(|id| self.sessions.iter().find(|session| &session.id == id))
+            .or_else(|| self.sessions.first())
+    }
+
+    /// The programs that crashed, with how many times, the most first
+    fn programs(&self) -> Vec<(String, usize)> {
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for crash in &self.crashes {
+            let name = program_label(&crash.record.program);
+            match counts.iter_mut().find(|(known, _)| known == name) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((name.to_string(), 1)),
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        counts
+    }
+
+    /// The crashes the program filter lets through
+    fn shown_crashes(&self) -> Vec<&StoredCrash> {
+        self.crashes
+            .iter()
+            .filter(|crash| {
+                self.program
+                    .as_deref()
+                    .is_none_or(|program| program_label(&crash.record.program) == program)
+            })
+            .collect()
+    }
+
+    fn page_bar(&self, cx: &mut Context<Self>) -> Div {
+        let page = |id: &'static str, label: String, page: Page| {
+            chip(id, label, self.page == page, theme::heading()).on_click(cx.listener(
+                move |view, _, _, cx| {
+                    view.page = page;
+                    cx.notify();
+                },
+            ))
+        };
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(page(
+                "page-sessions",
+                format!("Sessions {}", self.sessions.len()),
+                Page::Sessions,
+            ))
+            .child(page(
+                "page-crashes",
+                format!("Crashes {}", self.crashes.len()),
+                Page::Crashes,
+            ));
+        if self.page == Page::Crashes && !self.crashes.is_empty() {
+            bar = bar.child(div().w(px(16.))).child(self.program_chip(
+                "program-all",
+                "All programs".to_string(),
+                None,
+                cx,
+            ));
+            for (index, (name, count)) in self.programs().into_iter().enumerate() {
+                bar = bar.child(self.program_chip(
+                    ("program", index),
+                    format!("{name} {count}"),
+                    Some(name),
+                    cx,
+                ));
+            }
+        }
+        bar
+    }
+
+    fn program_chip(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: String,
+        program: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        chip(id, label, self.program == program, theme::cat()).on_click(cx.listener(
+            move |view, _, _, cx| {
+                view.program = program.clone();
+                cx.notify();
+            },
+        ))
+    }
+
+    fn session_row(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let session = &self.sessions[index];
+        let id = session.id.clone();
+        let selected = self
+            .selected_session()
+            .is_some_and(|picked| picked.id == session.id);
+        let programs = session.program_names().join(", ");
+        let crashes = session.crashes.len();
+        div()
+            .id(("session", index))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .h(px(SESSION_ROW_HEIGHT))
+            .px_4()
+            .cursor_pointer()
+            .when(selected, |row| row.bg(theme::panel_hover()))
+            .hover(|style| style.bg(theme::panel_hover()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .font_family(theme::data_font())
+                    .text_size(theme::data_size())
+                    .child(div().flex_1().child(session.start.date_and_clock()))
+                    .when(crashes > 0, |row| {
+                        row.child(div().text_color(theme::nose()).child(crashes_word(crashes)))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .font_family(theme::data_small_font())
+                    .text_size(theme::data_small_size())
+                    .text_color(theme::muted())
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(format_duration(session.duration_millis())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(theme::cat())
+                            .child(programs),
+                    ),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.selected = Some(id.clone());
+                cx.notify();
+            }))
+    }
+
+    fn session_list(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .relative()
+            .flex_none()
+            .w(px(SESSION_LIST_WIDTH))
+            .py_2()
+            .overflow_hidden()
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
+            .child(
+                uniform_list(
+                    "session-rows",
+                    self.sessions.len(),
+                    cx.processor(|view, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|index| view.session_row(index, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(self.sessions_scroll.clone())
+                .size_full(),
+            )
+            .child(self.sessions_scrollbar.element())
+    }
+
+    fn heading(text: &'static str) -> Div {
+        div()
+            .font_weight(FontWeight::BOLD)
+            .text_color(theme::heading())
+            .child(text)
+    }
+
+    fn fact(label: &'static str, value: String) -> Div {
+        div()
+            .flex()
+            .gap_3()
+            .child(div().w(px(80.)).text_color(theme::muted()).child(label))
+            .child(div().child(value))
+    }
+
+    fn crash_line(
+        &self,
+        index: usize,
+        session: &SessionInfo,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let crash = &session.crashes[index];
+        let (id, n, time) = (session.id.clone(), crash.n, crash.time);
+        div()
+            .id(("session-crash", index))
+            .flex()
+            .gap_3()
+            .px_2()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .cursor_pointer()
+            .font_family(theme::data_font())
+            .text_size(theme::data_size())
+            .hover(|style| style.bg(theme::panel_hover()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::muted())
+                    .child(crash.time.clock()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::nose())
+                    .child(crash.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::cat())
+                    .child(program_label(&crash.program).to_string()),
+            )
+            .when_some(crash.lifetime_number, |row, number| {
+                row.child(
+                    div()
+                        .text_color(theme::muted())
+                        .child(format!("Crash #{number}")),
+                )
+            })
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(HistoryEvent::OpenCrash {
+                    session: id.clone(),
+                    n,
+                    time,
+                });
+            }))
+    }
+
+    fn session_detail(&self, cx: &mut Context<Self>) -> Div {
+        let frame = || {
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .rounded(px(theme::PANEL_RADIUS))
+                .bg(theme::panel())
+        };
+        let Some(session) = self.selected_session() else {
+            return frame();
+        };
+        let (id, start) = (session.id.clone(), session.start);
+        let mut detail = div()
+            .id("session-detail")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.detail_scroll)
+            .gap_4()
+            .p_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(theme::TITLE_SIZE))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::title())
+                            .child(session.start.date_and_clock()),
+                    )
+                    .child(button("open-log", "Open log").on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            cx.emit(HistoryEvent::OpenLog {
+                                session: id.clone(),
+                                start,
+                            });
+                        },
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(Self::fact(
+                        "Duration",
+                        format_duration(session.duration_millis()),
+                    ))
+                    .child(Self::fact("Console", session.console.clone())),
+            );
+        if !session.programs.is_empty() {
+            detail = detail.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Self::heading("Programs"))
+                    .children(session.programs.iter().map(|program| {
+                        div()
+                            .flex()
+                            .gap_3()
+                            .px_2()
+                            .font_family(theme::data_font())
+                            .text_size(theme::data_size())
+                            .child(div().text_color(theme::muted()).child(program.time.clock()))
+                            .child(div().text_color(theme::cat()).child(program.name.clone()))
+                    })),
+            );
+        }
+        if !session.crashes.is_empty() {
+            detail = detail.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Self::heading("Crashes"))
+                    .children(
+                        (0..session.crashes.len()).map(|index| self.crash_line(index, session, cx)),
+                    ),
+            );
+        }
+        frame().child(detail).child(self.detail_scrollbar.element())
+    }
+
+    fn crash_row(
+        &self,
+        crash: &StoredCrash,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let record = &crash.record;
+        let (session, n, time) = (crash.session.clone(), record.n, record.time);
+        div()
+            .id(("crash", index))
+            .flex()
+            .items_center()
+            .gap_4()
+            .h(px(CRASH_ROW_HEIGHT))
+            .px_4()
+            .cursor_pointer()
+            .font_family(theme::data_font())
+            .text_size(theme::data_size())
+            .whitespace_nowrap()
+            .hover(|style| style.bg(theme::panel_hover()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(19. * theme::data_char_width()))
+                    .text_color(theme::muted())
+                    .child(record.time.date_and_clock()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(16. * theme::data_char_width()))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(theme::cat())
+                    .child(program_label(&record.program).to_string()),
+            )
+            .child(
+                div()
+                    .id(("crash-title", index))
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .tooltip(tooltip(format!("{}\n{}", record.title, record.detail)))
+                    .text_color(theme::nose())
+                    .child(record.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(12. * theme::data_char_width()))
+                    .text_color(theme::muted())
+                    .child(
+                        record
+                            .lifetime_number
+                            .map_or_else(String::new, |number| format!("Crash #{number}")),
+                    ),
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(HistoryEvent::OpenCrash {
+                    session: session.clone(),
+                    n,
+                    time,
+                });
+            }))
+    }
+
+    fn crash_list(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .py_2()
+            .overflow_hidden()
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
+            .child(
+                uniform_list(
+                    "crash-rows",
+                    self.shown_crashes().len(),
+                    cx.processor(|view, range: std::ops::Range<usize>, _, cx| {
+                        let shown: Vec<StoredCrash> =
+                            view.shown_crashes().into_iter().cloned().collect();
+                        range
+                            .filter_map(|index| {
+                                shown
+                                    .get(index)
+                                    .map(|crash| view.crash_row(crash, index, cx))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(self.crashes_scroll.clone())
+                .size_full(),
+            )
+            .child(self.crashes_scrollbar.element())
+    }
+}
+
+impl Render for HistoryView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let empty = match self.page {
+            Page::Sessions => self
+                .sessions
+                .is_empty()
+                .then_some("No sessions recorded yet"),
+            Page::Crashes => self.crashes.is_empty().then_some("No crashes recorded yet"),
+        };
+        let body = match (self.page, empty) {
+            (_, Some(_)) => div().flex_1(),
+            (Page::Sessions, None) => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .child(self.session_list(cx))
+                .child(self.session_detail(cx)),
+            (Page::Crashes, None) => self.crash_list(cx),
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .p_4()
+            .gap_3()
+            .child(self.page_bar(cx))
+            .child(body)
+            .children(empty.map(empty_state))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_use_the_two_largest_units() {
+        assert_eq!(format_duration(-5), "0s");
+        assert_eq!(format_duration(42_900), "42s");
+        assert_eq!(format_duration(252_000), "4m 12s");
+        assert_eq!(format_duration(3_900_000), "1h 05m");
+        assert_eq!(format_duration(90_000_000), "25h 00m");
+    }
+
+    #[test]
+    fn a_program_without_a_name_is_unknown() {
+        assert_eq!(program_label(""), "Unknown");
+        assert_eq!(program_label("safe.rpx"), "safe.rpx");
+    }
+
+    #[test]
+    fn crashes_are_counted_in_words() {
+        assert_eq!(crashes_word(1), "1 crash");
+        assert_eq!(crashes_word(3), "3 crashes");
+    }
+}

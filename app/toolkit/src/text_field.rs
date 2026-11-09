@@ -69,6 +69,13 @@ impl TextField {
         &self.text
     }
 
+    /// Replaces the text without telling anyone
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.text = text.to_string();
+        self.cursor = self.text.len();
+        cx.notify();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.text.clear();
         self.cursor = 0;

@@ -45,6 +45,7 @@ fn start(dir: &TempDir, ports: Ports) -> Started {
             console: "127.0.0.1".to_string(),
             paths: paths.clone(),
             ports,
+            raw: None,
         },
         Arc::new(move |event| {
             let _ = sender.lock().unwrap().send(event);

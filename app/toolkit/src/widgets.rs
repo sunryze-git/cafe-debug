@@ -97,14 +97,48 @@ pub fn panel(heading: impl Into<SharedString>) -> Div {
         )
 }
 
-/// One plain sentence
+/// One plain sentence in the middle of the tab. It covers the whole tab, so every view puts it in the same
+/// place, and lets the controls under it take the pointer. The view that holds it is `relative` and fills
+/// the tab.
 pub fn empty_state(sentence: impl Into<SharedString>) -> impl IntoElement {
     div()
+        .absolute()
+        .inset_0()
         .flex()
         .items_center()
         .justify_center()
-        .size_full()
         .text_size(px(theme::BODY_SIZE + 2.))
         .text_color(theme::muted())
         .child(sentence.into())
+}
+
+/// A label above a field, a small muted word
+pub fn labelled(label: &'static str, field: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(theme::muted())
+                .child(label),
+        )
+        .child(field)
+}
+
+/// A line above a view that says what it shows instead of the live data; the caller adds the button that
+/// goes back
+pub fn notice_bar(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py_2()
+        .rounded(px(theme::CONTROL_RADIUS))
+        .bg(theme::panel())
+        .child(div().text_color(theme::value()).child(text.into()))
+        .child(div().flex_1())
 }

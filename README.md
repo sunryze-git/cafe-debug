@@ -27,7 +27,7 @@ what it is meant to become, `docs/roadmap.md` the order it is built in and how f
 - `experiments/`: one console experiment each, as `research.md` describes them.
 - `agent/`: the toolkit's IOSU code, built into MochaPayload by the same script; `scripts/preview-crash-screen.sh`
   renders its crash screen on the PC.
-- `app/`: the toolkit's PC side, a cargo workspace: the `protocol`, `report` and `logs` crates, the `wiiu-debug`
+- `app/`: the toolkit's PC side, a cargo workspace: the `protocol`, `report`, `logs` and `history` crates (`history` records the logs and crashes into sessions under `~/.local/share/wiiu-debug/sessions/`), the `wiiu-debug`
   command line and the GPUI desktop application (`docs/app.md`).
 - `mochapayload/`: MochaPayload, the IOSU payload Aroma loads, imported unchanged to be altered for
   the toolkit. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
