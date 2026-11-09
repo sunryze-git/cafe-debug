@@ -1,7 +1,7 @@
 mod app;
+mod cat;
 mod connection;
 mod crash_view;
-mod log_tail;
 mod log_view;
 mod memory_view;
 mod text_field;
@@ -14,6 +14,7 @@ use gpui::{
 
 fn main() {
     Application::new().run(|cx: &mut App| {
+        theme::install_fonts(cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();

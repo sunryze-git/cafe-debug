@@ -7,13 +7,13 @@ use gpui::{
 };
 use protocol::MAX_READ;
 
+use crate::cat::Mood;
 use crate::connection::{Connection, Request};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::button;
+use crate::widgets::{button, empty_state};
 
 const BYTES_PER_ROW: usize = 16;
-const ROW_HEIGHT: f32 = 18.;
 const DEFAULT_ADDRESS: &str = "0x50000000";
 const DEFAULT_LENGTH: &str = "0x100";
 
@@ -31,6 +31,8 @@ pub struct MemoryView {
     message: Option<String>,
     waiting: bool,
     scroll: UniformListScrollHandle,
+    /// The cat's face in the empty view
+    mood: Mood,
 }
 
 /// Decimal or `0x` hexadecimal
@@ -81,7 +83,7 @@ fn hex_column(row: &[u8]) -> String {
 }
 
 impl MemoryView {
-    pub fn new(connection: Connection, cx: &mut Context<Self>) -> MemoryView {
+    pub fn new(connection: Connection, mood: Mood, cx: &mut Context<Self>) -> MemoryView {
         let address = cx.new(|cx| TextField::new(DEFAULT_ADDRESS, "Address", 140., true, cx));
         let length = cx.new(|cx| TextField::new(DEFAULT_LENGTH, "Length", 100., true, cx));
         for field in [&address, &length] {
@@ -100,7 +102,13 @@ impl MemoryView {
             message: None,
             waiting: false,
             scroll: UniformListScrollHandle::new(),
+            mood,
         }
+    }
+
+    pub fn set_mood(&mut self, mood: Mood, cx: &mut Context<Self>) {
+        self.mood = mood;
+        cx.notify();
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -141,12 +149,12 @@ impl MemoryView {
                 div()
                     .flex()
                     .gap_4()
-                    .h(px(ROW_HEIGHT))
-                    .px_3()
+                    .h(px(theme::ROW_HEIGHT))
+                    .px_4()
                     .whitespace_nowrap()
                     .child(
                         div()
-                            .text_color(theme::accent())
+                            .text_color(theme::heading())
                             .child(format!("{address:08x}")),
                     )
                     .child(div().text_color(theme::text()).child(hex_column(row)))
@@ -170,7 +178,6 @@ impl Render for MemoryView {
             .flex()
             .items_center()
             .gap_3()
-            .p_3()
             .child(self.address.clone())
             .child(self.length.clone())
             .child(button("read", "Read").on_click(cx.listener(|view, _, _, cx| view.read(cx))));
@@ -178,14 +185,18 @@ impl Render for MemoryView {
             bar = bar.child(div().text_color(theme::muted()).child("Reading"));
         }
         if let Some(message) = &self.message {
-            bar = bar.child(div().text_color(theme::bad()).child(message.clone()));
+            bar = bar.child(div().text_color(theme::nose()).child(message.clone()));
         }
-        div().flex().flex_col().size_full().child(bar).child(
+        let dump = if self.dump.is_some() {
             div()
                 .flex_1()
                 .min_h_0()
-                .font_family(theme::MONO_FONT)
-                .text_size(px(12.))
+                .py_2()
+                .overflow_hidden()
+                .rounded(px(theme::PANEL_RADIUS))
+                .bg(theme::panel())
+                .font_family(theme::data_font())
+                .text_size(theme::data_size())
                 .child(
                     uniform_list(
                         "memory-rows",
@@ -194,8 +205,22 @@ impl Render for MemoryView {
                     )
                     .track_scroll(self.scroll.clone())
                     .size_full(),
-                ),
-        )
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .child(empty_state(self.mood, "Enter a range and read it"))
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .p_4()
+            .gap_3()
+            .child(bar)
+            .child(dump)
     }
 }
 

@@ -10,6 +10,7 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | Agent | `agent/`, IOS-MCP | The crash screen, and a TCP server that keeps answering after a PowerPC crash |
 | `protocol` | `app/protocol` | Frames, messages and a blocking client, shared by everything on the PC |
 | `report` | `app/report` | The crash text parsed into a `Report` (same rules and wording as the crash screen), the demangler, and source lines from a program's ELF (`report::symbols`) |
+| `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
 | `wiiu-debug` | `app/cli` | Command line: `info`, `read`, `crash`, `restart`, `watch` |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
@@ -19,7 +20,7 @@ Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
 
 The agent listens on TCP port 7970 of the console and serves one client at a time. The syslog keeps
 its own route: the PC sends `WIIU_TCP_SYSLOG_BEACON_V1` to UDP 4445 and the console connects to TCP
-7965 (`~/workspace/celeste-wiiu/docs/console.md`).
+7965 (`~/workspace/celeste-wiiu/docs/console.md`); the app's receiver does this (`Logs`).
 
 ## Protocol, version 1
 
@@ -130,12 +131,111 @@ connection and passes the agent's pushed `Crash` events on. The top bar has the 
 else `192.168.1.20`; Enter connects to another), the state (connecting, connected, the console crashed,
 disconnected), the agent's crash count, the program ELF path (Enter loads it) and Restart, which asks to confirm.
 
-- Log: the console's syslog (`aroma.log`) and the program's UDP log (`game.log`) from
-  `~/workspace/celeste-wiiu/build/console`, as the existing receiver writes them (paths in
-  `app/toolkit/src/log_tail.rs`). Each file is followed from its end and the lines are tagged `aroma` and `game`.
-  The filter matches the tag and the text. The view follows the end until the wheel scrolls up, and follows again
-  when the end is reached or the notice is clicked. It keeps the last 50000 lines.
+- Log: the console's syslog and the program's log, from the app's own receiver or from the files another receiver
+  writes (`Logs`), as entries in a virtualized list (`Log view`).
 - Crash: the parsed report laid out like the crash screen, with source lines when an ELF is loaded. A pushed
   crash opens this tab. "Raw text" shows the syslog text.
 - Memory: address and length (decimal or `0x`, at most 0x10000) and a hex dump. A range the agent does not read
   shows the agent's refusal.
+
+## Logs
+
+`app/logs` has no dependency except `libc` (the local time of day, `mkfifo` and `TCP_USER_TIMEOUT`).
+
+### Lines
+
+`logs::Parser` turns syslog text and program log text into `Line`s: receive time, wall time, console uptime,
+origin, subsystem, level, the text without ANSI codes, the colour spans of the ANSI codes, and where the message
+starts in the text (after the subsystem tag, the Aroma module's brackets and the level marker). Measured over
+60 000 lines of `aroma.log`:
+
+- A line of the PowerPC starts with its uptime written `00;00;57;992: `, one of the IOSU with `00:00:58:350: `.
+  Several lines can arrive glued without a newline, each starting with such a prefix; a line is cut where another
+  prefix begins. A line without a prefix belongs to the origin of the line before it. Empty lines and prefixes
+  without text are dropped.
+- Origin: PowerPC (`PPC`), IOSU, an Aroma module, the program (UDP log) or the toolkit (the receiver's notes,
+  `==== text ====` in the files). An Aroma module's lines look like
+  `[(M)name][file] function@L0012: ## INFO## text`, often inside `\x1b[33m` ... `\x1b[0m`; the name is the
+  origin, the file the subsystem, `function@L0012` is kept apart (shown on hover), and the text is what follows
+  the marker. The program's UDP log carries such lines too and they are read the same way. Aroma's own lines
+  before its modules, `[file] function@L0012: text`, are named `aroma`.
+- Subsystem: the word a line starts with before a colon (`MCP:`, `FSA:`, `UHS0 Trace:`, `DIAG:text`, `ProcUI:`) or
+  before `()` (`VPADInit()`). It starts with a capital letter and is at most 20 characters of letters, digits and
+  `_`. `UHS0 Trace:` and `UHS0 Error:` are the subsystem `UHS0`; `Error:`, `INFO:` and `WARNING:` are levels, not
+  subsystems.
+- Level: error for `##ERROR##`, `Error:`, a `CoreN:` crash cause line, `unrecoverable error`; warning for
+  `##WARN ##`, a `WARNING` anywhere in the message, `Warning:`; otherwise a red ANSI colour is an error and a
+  yellow one a warning.
+
+### Wall time
+
+Each processor has its own clock. The wall time of a line is its uptime plus an offset, the lowest
+(receive time minus uptime) seen since the clock started, since lines are only received late. A clock starts over
+when its uptime is more than 5 s lower than the one before, which is a restart of the console or of the PowerPC.
+Receive times have a resolution of a second, so a wall time is exact to about that.
+
+### Entries
+
+`logs::Log` keeps the last 100 000 lines as entries:
+
+- Consecutive lines of the same kind are one entry with a count. Kind: the origin, the subsystem and the message
+  with every number written as `#`; a number is a word that has a digit and only hexadecimal digits, with or
+  without `0x`.
+- A crash report is one entry. It starts at a `CoreN:` cause line, or at `COS encountered unrecoverable error` when
+  none came before, and ends after MCP's `life time number of fatal errors` line, 12 lines after the fatal error
+  line, at the toolkit's next note or `Starting System Log`, or at 400 lines. `report::Report` reads its text for
+  the title.
+- `logs::Filter` selects entries: origins switched off, a level (all, warnings and errors, errors), one subsystem,
+  and a search that ignores case and looks in the origin tag, the subsystem and the message of every line of an
+  entry.
+
+### Receiver
+
+`logs::start` replaces `console_logs.py` and writes the same files in the same format, so other tools keep
+working: `aroma.log` and `game.log` in `~/workspace/celeste-wiiu/build/console` (all paths, ports and the
+command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and notes as
+`HH:MM:SS ==== text ====`. The error text in a note is the operating system's, so it reads `Connection timed out
+(os error 110)` where Python wrote `[Errno 110] Connection timed out`.
+
+- While no console is connected a beacon goes to UDP 4445 of the console every 0.5 s. The console connects to TCP
+  7965; only its address is accepted, with `TCP_USER_TIMEOUT` of 30 s, and it is sent a NUL byte every second.
+  Text is cut at `\r` and `\n`, NULs are removed.
+- The program's log arrives on UDP 4405 and is cut at `\n`.
+- The command FIFO (`commands.fifo`) is created when it is missing. Each line written to it, and each command typed
+  in the Log tab, goes to the console as the first 253 bytes and `\r\n`; a note says whether it was sent or dropped
+  because no console was connected.
+- When the syslog port or the program port is taken, which is the case while `console_logs.py` runs, nothing is
+  bound, the FIFO and the files are left alone, and the app follows the two files instead: the view says "Logs
+  come from the running receiver" and the command field is off.
+- Both modes first send the last 20 000 lines of each file, merged by time of day (a time much earlier than the one
+  before it is the next day).
+
+## Log view
+
+- A row has the time, the origin tag, the subsystem (as wide as its text, left out when there is none) and the
+  message, in the tints of `design.md`; warnings are
+  `value` and errors `nose`. The message shows the colours of the console's ANSI codes and ends in `…` where
+  it does not fit, with the full text on hover. "Time" and "Uptime" switch the time column between the wall
+  time and the console's uptime.
+- A count badge (`×583`) opens the repeats of an entry. A crash report is one row with its title, detail and
+  facts from `report`, "Open Crash tab", and its line count, which opens its lines.
+- Filters: a chip for each origin seen, three level chips, a click on a subsystem in a row to show only it, and a
+  search with the matches highlighted. "N of M lines" counts lines.
+- The list follows the end until the wheel scrolls up; "Jump to latest" follows again. "Jump to last crash" scrolls
+  to the last crash report, clearing the filters when they hide it.
+- The command field sends a line to the console's shell through the app's receiver. It is off, with the reason
+  written in it, until the console has connected to that receiver. The reply arrives in the syslog.
+
+## Design
+
+`design.md` is the standard; the code is in `app/toolkit/src`:
+
+- `theme.rs`: the named colours, the background gradient, sizes and the fonts. The fonts are bundled in
+  `app/toolkit/assets/fonts/` with their licences: Spleen 2.2.0, `spleen-8x16.otf` and `spleen-6x12.otf`
+  (BSD 2-clause) for data, and Nunito Regular and Bold (SIL OFL 1.1), taken from the variable font in
+  googlefonts/nunito at weights 400 and 700, for interface text. When the fonts cannot be loaded the system's
+  fonts are used and stderr says so.
+- `cat.rs`: the cat, drawn with paths from the geometry of `draw_sad_cat` in `agent/render.c`, in the four moods
+  of `design.md`: content (connected), curious (connecting), asleep (disconnected) and sad (crashed). The top bar
+  shows it next to the state, and every empty view shows it with one sentence.
+- `widgets.rs`: buttons, chips, panels, the tooltip and the empty state.

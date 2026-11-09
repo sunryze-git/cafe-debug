@@ -1,17 +1,21 @@
 //! The window: top bar, tabs, and the views behind them
 
+use std::sync::Arc;
+
 use futures::StreamExt;
-use gpui::{Context, Div, Entity, Window, div, prelude::*, px};
+use futures::channel::mpsc::unbounded;
+use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
+use logs::{Config, Event, Paths, Ports, Receiver};
 use protocol::DEFAULT_CONSOLE;
 
+use crate::cat::{Mood, cat};
 use crate::connection::{Connection, Request, State, Update};
 use crate::crash_view::CrashView;
-use crate::log_tail;
-use crate::log_view::LogView;
+use crate::log_view::{LogView, LogViewEvent};
 use crate::memory_view::MemoryView;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::button;
+use crate::widgets::{button, destructive, dimmed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -28,10 +32,14 @@ const TABS: [(Tab, &str); 3] = [
 
 pub struct Toolkit {
     connection: Connection,
+    receiver: Arc<Receiver>,
     state: State,
     /// Why the connection is down
     reason: Option<String>,
+    /// The agent's count of crashes since it started
     crash_count: u32,
+    /// The console's count of fatal errors over its life, from the last report
+    lifetime_crashes: Option<u32>,
     tab: Tab,
     confirming_restart: bool,
     address: Entity<TextField>,
@@ -48,24 +56,61 @@ fn console_address() -> String {
         .unwrap_or_else(|| DEFAULT_CONSOLE.to_string())
 }
 
+fn mood(state: State) -> Mood {
+    match state {
+        State::Connecting => Mood::Curious,
+        State::Connected => Mood::Content,
+        State::Crashed => Mood::Sad,
+        State::Disconnected => Mood::Asleep,
+    }
+}
+
+/// The events of one wake-up, with neighbouring lines in one batch
+fn merge_lines(events: Vec<Event>) -> Vec<Event> {
+    let mut merged: Vec<Event> = Vec::new();
+    for event in events {
+        match (event, merged.last_mut()) {
+            (Event::Lines(lines), Some(Event::Lines(previous))) => previous.extend(lines),
+            (event, _) => merged.push(event),
+        }
+    }
+    merged
+}
+
 impl Toolkit {
     pub fn new(cx: &mut Context<Self>) -> Toolkit {
         let console = console_address();
         let (connection, mut updates) = Connection::start(console.clone());
-        let mut log_lines = log_tail::follow(log_tail::log_files());
+        let (sender, mut events) = unbounded();
+        let receiver = Arc::new(logs::start(
+            Config {
+                console: console.clone(),
+                paths: Paths::default(),
+                ports: Ports::default(),
+            },
+            Arc::new(move |event| {
+                let _ = sender.unbounded_send(event);
+            }),
+        ));
+        let state = State::Connecting;
 
-        let address = cx.new(|cx| TextField::new(&console, "Console address", 150., true, cx));
-        let elf = cx.new(|cx| TextField::new("", "Program ELF path", 300., true, cx));
-        let log = cx.new(LogView::new);
-        let crash = cx.new(|_| CrashView::default());
+        let address =
+            cx.new(|cx| TextField::new(&console, "Console address", 150., true, cx).sunken());
+        let elf = cx.new(|cx| TextField::new("", "Program ELF path", 260., true, cx).sunken());
+        let log = cx.new({
+            let receiver = receiver.clone();
+            |cx| LogView::new(receiver, mood(state), cx)
+        });
+        let crash = cx.new(|_| CrashView::new(mood(state)));
         let memory = cx.new({
             let connection = connection.clone();
-            |cx| MemoryView::new(connection, cx)
+            |cx| MemoryView::new(connection, mood(state), cx)
         });
 
         cx.subscribe(&address, |toolkit, field, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Submitted) {
                 let console = field.read(cx).text().to_string();
+                toolkit.receiver.set_console(&console);
                 toolkit.connection.send(Request::SetAddress(console));
             }
         })
@@ -77,6 +122,12 @@ impl Toolkit {
                     .crash
                     .update(cx, |crash, cx| crash.set_elf(&path, cx));
             }
+        })
+        .detach();
+        cx.subscribe(&log, |toolkit, _, event: &LogViewEvent, cx| {
+            let LogViewEvent::OpenCrash = event;
+            toolkit.tab = Tab::Crash;
+            cx.notify();
         })
         .detach();
 
@@ -93,12 +144,20 @@ impl Toolkit {
         .detach();
         let log_view = log.clone();
         cx.spawn(async move |_, cx| {
-            while let Some(line) = log_lines.next().await {
-                let mut batch = vec![line];
-                while let Ok(next) = log_lines.try_recv() {
+            while let Some(event) = events.next().await {
+                let mut batch = vec![event];
+                while let Ok(next) = events.try_recv() {
                     batch.push(next);
                 }
-                if log_view.update(cx, |log, cx| log.push(batch, cx)).is_err() {
+                let applied = log_view.update(cx, |log, cx| {
+                    for event in merge_lines(batch) {
+                        match event {
+                            Event::Lines(lines) => log.push(lines, cx),
+                            Event::Status(status) => log.set_status(status, cx),
+                        }
+                    }
+                });
+                if applied.is_err() {
                     break;
                 }
             }
@@ -107,9 +166,11 @@ impl Toolkit {
 
         Toolkit {
             connection,
-            state: State::Connecting,
+            receiver,
+            state,
             reason: None,
             crash_count: 0,
+            lifetime_crashes: None,
             tab: Tab::Log,
             confirming_restart: false,
             address,
@@ -125,6 +186,7 @@ impl Toolkit {
             Update::State(state, reason) => {
                 self.state = state;
                 self.reason = reason;
+                self.show_mood(cx);
                 if state == State::Crashed {
                     self.tab = Tab::Crash;
                 }
@@ -135,6 +197,7 @@ impl Toolkit {
             Update::Agent { .. } | Update::Restarting => {}
             Update::Crash { number, text } => {
                 self.crash_count = number;
+                self.lifetime_crashes = report::Report::parse(&text).crash_count;
                 self.crash
                     .update(cx, |crash, cx| crash.set_crash(number, &text, cx));
             }
@@ -146,31 +209,70 @@ impl Toolkit {
         cx.notify();
     }
 
+    fn show_mood(&self, cx: &mut Context<Self>) {
+        let mood = mood(self.state);
+        self.log.update(cx, |log, cx| log.set_mood(mood, cx));
+        self.crash.update(cx, |crash, cx| crash.set_mood(mood, cx));
+        self.memory
+            .update(cx, |memory, cx| memory.set_mood(mood, cx));
+    }
+
     fn can_restart(&self) -> bool {
         matches!(self.state, State::Connected | State::Crashed)
     }
 
-    fn state_label(&self) -> (&'static str, gpui::Rgba) {
+    fn state_title(&self) -> (&'static str, gpui::Rgba) {
         match self.state {
-            State::Connecting => ("Connecting", theme::warning()),
-            State::Connected => ("Connected", theme::good()),
-            State::Crashed => ("The console crashed", theme::bad()),
+            State::Connecting => ("Connecting", theme::value()),
+            State::Connected => ("Connected", theme::title()),
+            State::Crashed => ("The console crashed", theme::nose()),
             State::Disconnected => ("Disconnected", theme::muted()),
         }
     }
 
+    fn state_detail(&self) -> String {
+        match (self.state, &self.reason) {
+            (State::Disconnected, Some(reason)) => reason.clone(),
+            (State::Connecting, _) => "Looking for the agent".to_string(),
+            _ => {
+                let since_start = match self.crash_count {
+                    0 => "No crash since the agent started".to_string(),
+                    1 => "1 crash since the agent started".to_string(),
+                    count => format!("{count} crashes since the agent started"),
+                };
+                match self.lifetime_crashes {
+                    Some(count) => format!("Crash #{count}, {since_start}"),
+                    None => since_start,
+                }
+            }
+        }
+    }
+
     fn state_indicator(&self) -> Div {
-        let (label, color) = self.state_label();
-        let mut indicator = div()
+        let (title, color) = self.state_title();
+        div()
             .flex()
             .items_center()
-            .gap_2()
-            .child(div().size(px(9.)).rounded_full().bg(color))
-            .child(div().text_color(color).child(label));
-        if let (State::Disconnected, Some(reason)) = (self.state, &self.reason) {
-            indicator = indicator.child(div().text_color(theme::muted()).child(reason.clone()));
-        }
-        indicator
+            .gap_4()
+            .child(cat(mood(self.state), 52.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(theme::TITLE_SIZE))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(color)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child(self.state_detail()),
+                    ),
+            )
     }
 
     fn restart_control(&self, cx: &mut Context<Self>) -> Div {
@@ -181,18 +283,17 @@ impl Toolkit {
                 .gap_2()
                 .child(
                     div()
-                        .text_color(theme::warning())
+                        .text_color(theme::value())
                         .child("Restart the console?"),
                 )
                 .child(
-                    button("confirm-restart", "Restart")
-                        .border_color(theme::bad())
-                        .text_color(theme::bad())
-                        .on_click(cx.listener(|toolkit, _, _, cx| {
+                    destructive(button("confirm-restart", "Restart")).on_click(cx.listener(
+                        |toolkit, _, _, cx| {
                             toolkit.connection.send(Request::Restart);
                             toolkit.confirming_restart = false;
                             cx.notify();
-                        })),
+                        },
+                    )),
                 )
                 .child(button("cancel-restart", "Cancel").on_click(cx.listener(
                     |toolkit, _, _, cx| {
@@ -201,75 +302,71 @@ impl Toolkit {
                     },
                 )));
         }
-        let enabled = self.can_restart();
-        div().child(
-            button("restart", "Restart")
-                .when(!enabled, |button| button.opacity(0.4))
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(|toolkit, _, _, cx| {
-                        toolkit.confirming_restart = true;
-                        cx.notify();
-                    }))
-                }),
-        )
+        let restart = button("restart", "Restart");
+        div().child(if self.can_restart() {
+            restart.on_click(cx.listener(|toolkit, _, _, cx| {
+                toolkit.confirming_restart = true;
+                cx.notify();
+            }))
+        } else {
+            dimmed(restart)
+        })
+    }
+
+    fn labelled(label: &'static str, field: &Entity<TextField>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child(label),
+            )
+            .child(field.clone())
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .items_center()
-            .gap_4()
-            .px_4()
+            .gap_6()
+            .px_5()
             .py_3()
-            .bg(theme::surface())
-            .border_b_1()
-            .border_color(theme::border())
-            .child(div().text_color(theme::muted()).child("Console"))
-            .child(self.address.clone())
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
             .child(self.state_indicator())
-            .child(
-                div()
-                    .text_color(theme::muted())
-                    .child(format!("Crashes {}", self.crash_count)),
-            )
             .child(div().flex_1())
-            .child(div().text_color(theme::muted()).child("Program ELF"))
-            .child(self.elf.clone())
+            .child(Self::labelled("Console", &self.address))
+            .child(Self::labelled("Program ELF", &self.elf))
             .child(self.restart_control(cx))
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .gap_1()
-            .px_4()
-            .pt_2()
-            .border_b_1()
-            .border_color(theme::border())
-            .children(TABS.map(|(tab, label)| {
-                let active = tab == self.tab;
-                div()
-                    .id(label)
-                    .cursor_pointer()
-                    .px_4()
-                    .py_2()
-                    .border_b_2()
-                    .border_color(if active {
-                        theme::accent().into()
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .text_color(if active {
-                        theme::text()
-                    } else {
-                        theme::muted()
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |toolkit, _, _, cx| {
-                        toolkit.tab = tab;
-                        cx.notify();
-                    }))
-            }))
+        div().flex().gap_2().children(TABS.map(|(tab, label)| {
+            let active = tab == self.tab;
+            div()
+                .id(label)
+                .cursor_pointer()
+                .px_4()
+                .py_1()
+                .rounded(px(theme::CONTROL_RADIUS))
+                .when(active, |tab| {
+                    tab.bg(theme::panel())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::heading())
+                })
+                .when(!active, |tab| {
+                    tab.text_color(theme::muted())
+                        .hover(|style| style.text_color(theme::text()))
+                })
+                .child(label)
+                .on_click(cx.listener(move |toolkit, _, _, cx| {
+                    toolkit.tab = tab;
+                    cx.notify();
+                }))
+        }))
     }
 }
 
@@ -284,9 +381,12 @@ impl Render for Toolkit {
             .flex()
             .flex_col()
             .size_full()
+            .p_4()
+            .gap_3()
             .bg(theme::background())
             .text_color(theme::text())
-            .text_size(px(14.))
+            .font_family(theme::interface_font())
+            .text_size(px(theme::BODY_SIZE))
             .child(self.top_bar(cx))
             .child(self.tab_bar(cx))
             .child(div().flex_1().min_h_0().child(content))

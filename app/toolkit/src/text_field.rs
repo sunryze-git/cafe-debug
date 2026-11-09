@@ -20,6 +20,10 @@ pub struct TextField {
     cursor: usize,
     placeholder: SharedString,
     width: Pixels,
+    /// Takes the width left in its row instead of `width`
+    stretch: bool,
+    /// Sits on a panel and so is darker than it, instead of lighter than the window
+    sunken: bool,
     monospace: bool,
 }
 
@@ -45,12 +49,31 @@ impl TextField {
             cursor: text.len(),
             placeholder: placeholder.to_string().into(),
             width: px(width),
+            stretch: false,
+            sunken: false,
             monospace,
         }
     }
 
+    pub fn stretched(mut self) -> TextField {
+        self.stretch = true;
+        self
+    }
+
+    pub fn sunken(mut self) -> TextField {
+        self.sunken = true;
+        self
+    }
+
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.text.clear();
+        self.cursor = 0;
+        cx.emit(TextFieldEvent::Changed);
+        cx.notify();
     }
 
     fn insert(&mut self, inserted: &str, cx: &mut Context<Self>) {
@@ -138,22 +161,27 @@ impl Render for TextField {
             )
             .flex()
             .items_center()
-            .w(self.width)
-            .h(px(28.))
-            .px_2()
+            .when(self.stretch, |field| field.flex_1().min_w_0())
+            .when(!self.stretch, |field| field.w(self.width))
+            .h(px(30.))
+            .px_3()
             .overflow_hidden()
             .whitespace_nowrap()
-            .rounded_md()
-            .border_1()
-            .border_color(if focused {
-                theme::accent()
-            } else {
-                theme::border()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .bg(match (focused, self.sunken) {
+                (true, _) => theme::panel_hover(),
+                (false, true) => theme::panel_sunken(),
+                (false, false) => theme::panel(),
             })
-            .bg(theme::background())
             .text_color(theme::text())
-            .when(self.monospace, |field| field.font_family(theme::MONO_FONT))
-            .text_size(px(13.))
+            .when(self.monospace, |field| {
+                field
+                    .font_family(theme::data_font())
+                    .text_size(theme::data_size())
+            })
+            .when(!self.monospace, |field| {
+                field.text_size(px(theme::BODY_SIZE))
+            })
             .when(self.text.is_empty() && !focused, |field| {
                 field.child(
                     div()
@@ -165,7 +193,7 @@ impl Render for TextField {
                 field
                     .child(before.to_string())
                     .when(focused, |field| {
-                        field.child(div().w(px(1.)).h(px(15.)).bg(theme::accent()))
+                        field.child(div().w(px(2.)).h(px(16.)).bg(theme::heading()))
                     })
                     .child(after.to_string())
             })

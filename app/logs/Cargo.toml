@@ -1,0 +1,8 @@
+[package]
+name = "logs"
+description = "Console log lines: parser, model, filters and the receiver that writes the log files"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+libc = "=0.2.186"

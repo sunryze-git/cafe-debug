@@ -3009,6 +3009,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "logs"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "loop9"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5636,6 +5643,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "logs",
  "protocol",
  "report",
 ]
