@@ -9,7 +9,7 @@ of `tools.md`; `app.md` describes what exists.
 | 2 | Silence after a crash | Silence after a crash | TV done (I2S5 reset); GamePad open |
 | 3 | Agent connection | Own network channel, Post-mortem (memory), Dump, Power control: the agent's TCP server and the `wiiu-debug` command line | done |
 | 4 | Desktop app | Crash report, Memory viewer, Unified log (reading `console_logs.py`'s files): the GPUI app | done |
-| 5 | Design and logs | The app's design standard (`design.md`) on every view; Unified log with the app's own receiver: each line's origin, subsystem, uptime and wall time, level, repeats collapsed, filters | built; the receiver not yet run against the console |
+| 5 | Design and logs | The app's design standard (`design.md`) on every view; Unified log with the app's own receiver: each line's origin, subsystem, uptime and wall time, level, repeats collapsed, filters | done |
 | 6 | History | Recording, Crash history, Lifetime crash archive | |
 | 7 | MCP server | MCP server, Scripting, Run and wait: the same functions for AI agents and scripts | |
 | 8 | Post-mortem threads | Post-mortem (saved thread contexts), Live call stacks, Crash dump file | |
