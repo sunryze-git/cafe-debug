@@ -179,16 +179,28 @@ fn parse_frame(location: &str, address: u32) -> Frame {
     }
 }
 
-/// `SRR0  = 0x0C000C18 safe|run_core2+0x6C`
-fn parse_crash_site(text: &str, report: &mut Report) {
+/// `SRR0  = 0x0C000C18 safe|run_core2+0x6C`. Another core's print can cut the line after the address
+/// and push the location onto the next line.
+fn parse_crash_site(text: &str, next: Option<&str>, report: &mut Report) {
     let rest = text[4..].trim_start_matches([' ', '=']);
     let Some(hex) = rest.strip_prefix("0x") else {
         return;
     };
     let (address, rest) = hex_prefix(hex);
-    let frame = parse_frame(rest.trim_start_matches(' '), address);
+    let mut location = rest.trim_start_matches(' ');
+    if !is_location(location)
+        && let Some(next) = next.map(str::trim).filter(|next| is_location(next))
+    {
+        location = next;
+    }
+    let frame = parse_frame(location, address);
     report.frames.push(frame.clone());
     report.crash = Some(frame);
+}
+
+/// `safe|main+0x198`
+fn is_location(text: &str) -> bool {
+    !text.contains(' ') && text.contains('|') && text.contains("+0x")
 }
 
 /// `--Proc15-Core2--------- OSContext 0x10507DA0 ----`
@@ -249,14 +261,18 @@ fn parse_context(lines: &[Line], context: usize, end: usize, report: &mut Report
     }
     let mut in_stack = false;
     let mut stack_lines = 0;
-    for line in &lines[context..end] {
+    for (index, line) in lines.iter().enumerate().take(end).skip(context) {
         let text = line.text;
         let is_register_line =
             text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit());
         if text.starts_with("--Proc") {
             parse_thread(text, report);
         } else if text.starts_with("SRR0") {
-            parse_crash_site(text, report);
+            let next = lines
+                .get(index + 1)
+                .filter(|_| index + 1 < end)
+                .map(|next| next.text);
+            parse_crash_site(text, next, report);
         } else if is_register_line {
             parse_registers(text, report);
         } else if text.starts_with("Address:") {
@@ -352,6 +368,14 @@ mod tests {
         assert_eq!(report.facts(), "safe.rpx, core 1, pid 15, uptime 00:00:47");
         assert_eq!(report.crash_count, None);
         assert!(report.log.is_empty());
+    }
+
+    #[test]
+    fn a_print_cutting_the_crash_site_line_leaves_its_location_on_the_next_line() {
+        let srr0 = "0x0C000284INFO: nn::ipc avoided busy close from pid = 21\n safe|main+0x198";
+        let report = Report::parse(&crash_text(MEMORY_CAUSE, srr0, &STACK));
+        assert_eq!(report.program, "safe.rpx");
+        assert_eq!(report.frames[0].label(), "main +0x198");
     }
 
     #[test]
