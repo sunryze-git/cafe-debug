@@ -1,0 +1,5 @@
+[package]
+name = "protocol"
+description = "Frames, messages and a blocking client for the toolkit agent in IOSU"
+edition.workspace = true
+version.workspace = true

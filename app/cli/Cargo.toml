@@ -1,0 +1,12 @@
+[package]
+name = "cli"
+description = "The wiiu-debug command line"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "wiiu-debug"
+path = "src/main.rs"
+
+[dependencies]
+protocol = { path = "../protocol" }

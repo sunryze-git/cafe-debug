@@ -4,15 +4,14 @@
  * scan buffer the crashed program left them on, then switches them to linear. GPU registers go
  * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
  * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
- * and started there by the fork's toolkit.cpp. */
-#include "block.h"
+ * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
 #include "fonts_blob.h"
+#include "mcp.h"
+#include "server.h"
 
 #define LT_GPUINDADDR 0x0d800620
 #define LT_GPUINDDATA 0x0d800624
 #define GPU_REGISTER_SPACE 0xc0000000
-#define KERNEL_READ32 1
-#define KERNEL_WRITE32 2
 
 /* R6xx display controller registers, D1 at 0x6100 and D2 0x800 above */
 #define D2_OFFSET 0x800
@@ -47,9 +46,9 @@ static const char crash_count[] = "MCP: life time number of fatal errors - ";
 /* MCP prints its count of fatal errors a few seconds after the marker */
 #define COUNT_WAIT_US 15000000
 
-#define mcp_usleep ((void (*) (uint32_t)) 0x050564e4)
-#define kernel_command ((uint32_t (*) (uint32_t, uint32_t, uint32_t, uint32_t)) 0x05056bf4)
-#define flush_dcache ((void (*) (const volatile void *, uint32_t)) 0x05056a7c)
+/* The priority and flag of the toolkit's other thread (toolkit.cpp) */
+#define SERVER_PRIORITY 0x78
+#define SERVER_FLAGS 1
 
 static uint32_t gpu_read (uint32_t offset)
 {
@@ -69,7 +68,9 @@ static void silence_tv (void)
 	kernel_command (KERNEL_WRITE32, LT_RSTCTRL, reset & ~RSTB_AI_I2S5, 0);
 }
 
-static Block block;
+Block block;
+volatile uint32_t crash_number;
+volatile uint32_t text_revision;
 uint32_t agent_ready;
 
 static void show (uint32_t offset)
@@ -130,8 +131,12 @@ static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *
 static uint32_t show_report (const volatile SyslogRing *ring)
 {
 	uint32_t end = ring->write_offset;
-	uint32_t length = copy_text (ring, end, block.text);
-	parse_report (block.text, length, &block.report);
+	text_revision++;
+	compiler_barrier ();
+	block.text_length = copy_text (ring, end, block.text);
+	compiler_barrier ();
+	text_revision++;
+	parse_report (block.text, block.text_length, &block.report);
 	show (0);
 	show (D2_OFFSET);
 	return end;
@@ -154,6 +159,15 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 }
 
 extern uint32_t __bss_start[], __bss_end[];
+extern char __server_stack_start[], __server_stack_end[];
+
+static void start_server (void)
+{
+	int thread = create_thread (server_run, 0, __server_stack_end, __server_stack_end - __server_stack_start,
+		SERVER_PRIORITY, SERVER_FLAGS);
+	if (thread >= 0)
+		start_thread (thread);
+}
 
 __attribute__ ((section (".text.entry"))) int run (void)
 {
@@ -161,6 +175,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		*word = 0;
 	const volatile SyslogRing *ring = *ACTIVE_SYSLOG;
 	uint32_t seen = ring->write_offset;
+	start_server ();
 	agent_ready = 1;
 	flush_dcache (&agent_ready, sizeof agent_ready);
 
@@ -175,7 +190,9 @@ __attribute__ ((section (".text.entry"))) int run (void)
 			continue;
 		silence_tv ();
 		mcp_usleep (SETTLE_US);
-		wait_for_count (ring, show_report (ring));
+		uint32_t shown = show_report (ring);
+		crash_number++;
+		wait_for_count (ring, shown);
 		seen = ring->write_offset;
 	}
 	return 0;

@@ -23,6 +23,12 @@ SECTIONS
 		. += 0x2000;
 		__stack_end = .;
 	}
+	.server_stack (NOLOAD) : {
+		. = ALIGN(8);
+		__server_stack_start = .;
+		. += 0x2000;
+		__server_stack_end = .;
+	}
 	/DISCARD/ : { *(*) }
 }
 ASSERT(. <= 0x05140000, "the agent does not fit the toolkit's region")

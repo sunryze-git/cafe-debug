@@ -1,0 +1,55 @@
+/* The frames of docs/app.md */
+#pragma once
+#include <stdint.h>
+
+#define FRAME_MAGIC 0x5744
+#define PROTOCOL_VERSION 1
+#define HEADER_SIZE 8
+#define MAX_PAYLOAD 0x10010
+#define MAX_READ 0x10000
+
+enum {
+	REQUEST_HELLO = 0x01,
+	REQUEST_READ_MEMORY = 0x02,
+	REQUEST_CRASH_REPORT = 0x03,
+	REQUEST_RESTART = 0x04,
+	REPLY_HELLO = 0x81,
+	REPLY_READ_MEMORY = 0x82,
+	REPLY_CRASH_REPORT = 0x83,
+	REPLY_RESTART = 0x84,
+	EVENT_CRASH = 0xc1,
+	EVENT_ERROR = 0xff,
+};
+
+enum {
+	READ_OK = 0,
+	READ_REFUSED = 1,
+};
+
+enum {
+	ERROR_UNKNOWN_TYPE = 1,
+	ERROR_BAD_LENGTH = 2,
+	ERROR_BAD_HEADER = 3,
+};
+
+static inline uint32_t get_u16 (const uint8_t *bytes)
+{
+	return bytes[0] << 8 | bytes[1];
+}
+
+static inline uint32_t get_u32 (const uint8_t *bytes)
+{
+	return get_u16 (bytes) << 16 | get_u16 (bytes + 2);
+}
+
+static inline void put_u16 (uint8_t *bytes, uint32_t value)
+{
+	bytes[0] = value >> 8;
+	bytes[1] = value;
+}
+
+static inline void put_u32 (uint8_t *bytes, uint32_t value)
+{
+	put_u16 (bytes, value >> 16);
+	put_u16 (bytes + 2, value);
+}

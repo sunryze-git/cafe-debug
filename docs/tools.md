@@ -60,7 +60,7 @@ Each tool names where it runs and how far it is:
 | Keep IOSU alive | Reset on panic, MCP's panic calls patched out, MCP's panic bit cleared | IOSU | proven |
 | IOSU fault watcher | Report any IOSU thread stopped by a fault, with its registers | IOSU | proven |
 | Crash report | Registers, call stacks of every thread, the faulting instruction, memory around it, the log before it, symbolized from the build's `.elf` | Host, IOSU | plausible |
-| Post-mortem | After a crash, read the halted PowerPC's memory and saved thread contexts from IOSU | IOSU | plausible (memory reads proven) |
+| Post-mortem | After a crash, read the halted PowerPC's memory and saved thread contexts from IOSU | IOSU | memory reads proven after a crash (`wiiu-debug read`); thread contexts plausible |
 | Crash dump file | Save a whole crash (memory regions, threads, logs, modules) to the PC, to open later like a core file | Host, IOSU | plausible |
 | Hang detector | Notice a PowerPC that stops (MCP's heartbeat) and an IOSU that stops (an outside watchdog), and say which | IOSU | research for IOSU hangs |
 | Park instead of crash | Stop only the crashed thread and keep the rest of the system inspectable | PPC | plausible |
@@ -170,7 +170,7 @@ Each tool names where it runs and how far it is:
 | Devices | Open resource managers (`/dev/...`) and their clients | IOSU | research |
 | IPC trace | Every request reaching IOSU, from which PowerPC process, with its answer | IOSU | research |
 | Panic control | Panic behavior and per-process panic bits, for this boot | IOSU | proven |
-| Own network channel | A connection served from IOSU that survives every PowerPC failure | IOSU | plausible (syslog survives) |
+| Own network channel | A connection served from IOSU that survives every PowerPC failure | IOSU | proven for PowerPC crashes (the agent's server, `app.md`) |
 
 ## Network
 

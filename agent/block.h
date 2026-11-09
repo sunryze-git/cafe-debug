@@ -6,5 +6,6 @@
 
 typedef struct {
 	CrashReport report;
+	uint32_t text_length;
 	char text[REPORT_TEXT];
 } Block;

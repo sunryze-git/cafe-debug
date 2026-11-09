@@ -1,0 +1,366 @@
+//! The client against a mock agent: a thread that serves canned replies on a local port
+use std::io::{ErrorKind, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use protocol::{Client, Error, ErrorCode, Event, Frame, MAX_READ, MemoryRead, Message, Request};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Mock {
+    address: SocketAddr,
+    thread: JoinHandle<()>,
+}
+
+impl Mock {
+    fn spawn(serve: impl FnOnce(TcpStream) + Send + 'static) -> Mock {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let thread = thread::spawn(move || serve(listener.accept().unwrap().0));
+        Mock { address, thread }
+    }
+
+    fn client(&self) -> Client {
+        Client::connect(self.address, TIMEOUT).unwrap()
+    }
+
+    fn finish(self) {
+        self.thread.join().unwrap();
+    }
+}
+
+fn receive(stream: &mut TcpStream) -> Request {
+    Request::from_frame(&Frame::read_from(stream).unwrap()).unwrap()
+}
+
+fn send(stream: &mut TcpStream, message: Message) {
+    message.to_frame().write_to(stream).unwrap();
+}
+
+/// Answers each request with the next canned message, after checking the request
+fn script(steps: Vec<(Request, Vec<Message>)>) -> Mock {
+    Mock::spawn(move |mut stream| {
+        for (expected, replies) in steps {
+            assert_eq!(receive(&mut stream), expected);
+            for reply in replies {
+                send(&mut stream, reply);
+            }
+        }
+    })
+}
+
+#[test]
+fn hello() {
+    let mock = script(vec![(
+        Request::Hello,
+        vec![Message::Hello {
+            version: 1,
+            name: "mock agent".into(),
+        }],
+    )]);
+    let info = mock.client().hello().unwrap();
+    assert_eq!((info.version, info.name.as_str()), (1, "mock agent"));
+    mock.finish();
+}
+
+#[test]
+fn read_memory() {
+    let data = vec![0xde, 0xad, 0xbe, 0xef];
+    let mock = script(vec![(
+        Request::ReadMemory {
+            address: 0x80,
+            length: 4,
+        },
+        vec![Message::ReadMemory(MemoryRead::Data(data.clone()))],
+    )]);
+    assert_eq!(mock.client().read_memory(0x80, 4).unwrap(), data);
+    mock.finish();
+}
+
+#[test]
+fn read_memory_refused() {
+    let mock = script(vec![(
+        Request::ReadMemory {
+            address: 0x0200_0000,
+            length: 4,
+        },
+        vec![Message::ReadMemory(MemoryRead::Refused)],
+    )]);
+    let result = mock.client().read_memory(0x0200_0000, 4);
+    assert!(matches!(
+        result,
+        Err(Error::Refused {
+            address: 0x0200_0000,
+            length: 4
+        })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn read_memory_of_the_wrong_size_is_an_error() {
+    let mock = script(vec![(
+        Request::ReadMemory {
+            address: 0,
+            length: 4,
+        },
+        vec![Message::ReadMemory(MemoryRead::Data(vec![1, 2, 3]))],
+    )]);
+    assert!(matches!(
+        mock.client().read_memory(0, 4),
+        Err(Error::BadPayload { .. })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn read_memory_over_the_limit_sends_nothing() {
+    let mock = Mock::spawn(|mut stream| {
+        assert!(Frame::read_from(&mut stream).is_err());
+    });
+    let mut client = mock.client();
+    assert!(matches!(
+        client.read_memory(0, MAX_READ + 1),
+        Err(Error::ReadTooLong(0x10001))
+    ));
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn read_range_splits_into_requests_of_the_limit() {
+    let mock = script(vec![
+        (
+            Request::ReadMemory {
+                address: 0x5000_0000,
+                length: MAX_READ,
+            },
+            vec![Message::ReadMemory(MemoryRead::Data(vec![
+                1;
+                MAX_READ as usize
+            ]))],
+        ),
+        (
+            Request::ReadMemory {
+                address: 0x5001_0000,
+                length: 8,
+            },
+            vec![Message::ReadMemory(MemoryRead::Data(vec![2; 8]))],
+        ),
+    ]);
+    let bytes = mock.client().read_range(0x5000_0000, MAX_READ + 8).unwrap();
+    assert_eq!(bytes.len(), MAX_READ as usize + 8);
+    assert_eq!(bytes[MAX_READ as usize - 1], 1);
+    assert_eq!(bytes[MAX_READ as usize], 2);
+    mock.finish();
+}
+
+#[test]
+fn read_range_of_nothing_sends_nothing() {
+    let mock = Mock::spawn(|mut stream| {
+        assert!(Frame::read_from(&mut stream).is_err());
+    });
+    let mut client = mock.client();
+    assert_eq!(client.read_range(0x80, 0).unwrap(), Vec::<u8>::new());
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn read_range_past_the_address_space_sends_nothing() {
+    let mock = Mock::spawn(|mut stream| {
+        assert!(Frame::read_from(&mut stream).is_err());
+    });
+    let mut client = mock.client();
+    assert!(matches!(
+        client.read_range(0xffff_fff0, 0x20),
+        Err(Error::AddressOverflow { .. })
+    ));
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn crash_report() {
+    let mock = script(vec![(
+        Request::CrashReport,
+        vec![Message::CrashReport {
+            number: 2,
+            text: "COS encountered\nline".into(),
+        }],
+    )]);
+    let report = mock.client().crash_report().unwrap();
+    assert_eq!(
+        (report.number, report.text.as_str()),
+        (2, "COS encountered\nline")
+    );
+    mock.finish();
+}
+
+#[test]
+fn restart() {
+    let mock = script(vec![(Request::Restart, vec![Message::Restarting])]);
+    mock.client().restart().unwrap();
+    mock.finish();
+}
+
+#[test]
+fn error_reply_is_an_error() {
+    let mock = script(vec![(
+        Request::Hello,
+        vec![Message::Error(ErrorCode::BadLength)],
+    )]);
+    assert!(matches!(
+        mock.client().hello(),
+        Err(Error::Agent(ErrorCode::BadLength))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn wrong_reply_type_is_an_error() {
+    let mock = script(vec![(Request::Hello, vec![Message::Restarting])]);
+    assert!(matches!(
+        mock.client().hello(),
+        Err(Error::UnexpectedMessage(0x84))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn crash_event_before_a_reply_is_kept() {
+    let mock = script(vec![(
+        Request::CrashReport,
+        vec![
+            Message::Crash { number: 1 },
+            Message::CrashReport {
+                number: 1,
+                text: "text".into(),
+            },
+        ],
+    )]);
+    let mut client = mock.client();
+    assert_eq!(client.crash_report().unwrap().number, 1);
+    assert_eq!(client.next_event().unwrap(), Event::Crash { number: 1 });
+    mock.finish();
+}
+
+#[test]
+fn next_event_waits_for_the_agent() {
+    let mock = Mock::spawn(|mut stream| {
+        thread::sleep(Duration::from_millis(200));
+        send(&mut stream, Message::Crash { number: 5 });
+        send(&mut stream, Message::Crash { number: 6 });
+    });
+    let mut client = mock.client();
+    assert_eq!(client.next_event().unwrap(), Event::Crash { number: 5 });
+    assert_eq!(client.next_event().unwrap(), Event::Crash { number: 6 });
+    mock.finish();
+}
+
+#[test]
+fn a_reply_where_an_event_is_expected_is_an_error() {
+    let mock = Mock::spawn(|mut stream| send(&mut stream, Message::Restarting));
+    assert!(matches!(
+        mock.client().next_event(),
+        Err(Error::UnexpectedMessage(0x84))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn closed_connection_is_an_end_of_file() {
+    let mock = Mock::spawn(drop);
+    match mock.client().hello() {
+        Err(Error::Io(error)) => assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+            ),
+            "{error:?}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    mock.finish();
+}
+
+#[test]
+fn connection_closed_while_waiting_for_an_event() {
+    let mock = Mock::spawn(drop);
+    assert!(matches!(mock.client().next_event(), Err(Error::Io(_))));
+    mock.finish();
+}
+
+#[test]
+fn bad_magic_from_the_agent_is_an_error() {
+    let mock = Mock::spawn(|mut stream| {
+        receive(&mut stream);
+        stream.write_all(&[0, 0, 1, 0x81, 0, 0, 0, 0]).unwrap();
+    });
+    assert!(matches!(mock.client().hello(), Err(Error::BadMagic(0))));
+    mock.finish();
+}
+
+#[test]
+fn unknown_message_from_the_agent_is_an_error() {
+    let mock = Mock::spawn(|mut stream| {
+        receive(&mut stream);
+        Frame::new(0x77, Vec::new()).write_to(&mut stream).unwrap();
+    });
+    assert!(matches!(
+        mock.client().hello(),
+        Err(Error::UnknownType(0x77))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn oversize_frame_from_the_agent_is_an_error() {
+    let mock = Mock::spawn(|mut stream| {
+        receive(&mut stream);
+        stream
+            .write_all(&[0x57, 0x44, 1, 0x82, 0, 1, 0, 0x11])
+            .unwrap();
+    });
+    assert!(matches!(
+        mock.client().hello(),
+        Err(Error::PayloadTooLarge(0x10011))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn an_unanswered_request_times_out() {
+    let mock = Mock::spawn(|mut stream| {
+        receive(&mut stream);
+        thread::sleep(Duration::from_millis(500));
+    });
+    let mut client = mock.client();
+    // The client's own timeout is ten seconds; a shorter one on the stream shows the error path
+    client
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    match client.hello() {
+        Err(Error::Io(error)) => {
+            assert!(
+                matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+                "{error:?}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    mock.finish();
+}
+
+#[test]
+fn connecting_to_a_closed_port_fails() {
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    assert!(matches!(
+        Client::connect(address, TIMEOUT),
+        Err(Error::Io(_))
+    ));
+}
