@@ -1,9 +1,15 @@
-# Wii U debug toolkit
+# Wii U homebrew development and research
 
-Debugging and remote control of a Wii U at the lowest level, built on Aroma. `docs/vision.md` describes
-what it is meant to become, `docs/roadmap.md` the order it is built in and how far it is.
+A workspace for Wii U homebrew development and low-level research into IOSU firmware, Cafe OS,
+hardware and Aroma. It holds research notes, console experiments and tools built from those findings.
+Research is useful in its own right and is not limited to the debug toolkit's roadmap.
 
-## Goal
+The debug toolkit is one project here: system-wide debugging and remote control built on Aroma,
+with an IOSU agent and companion PC tools. `docs/vision.md` describes what it is meant to become,
+`docs/roadmap.md` its implementation progress, and `docs/research.md` the existing findings and open
+questions.
+
+## Debug toolkit goals
 
 - **Crash information** for every kind of failure: CPU exceptions in a program, aborts (`OSFatal`,
   `KeAppPanic`), system fatal errors, and hard locks, with the network still up afterwards so the
@@ -12,7 +18,7 @@ what it is meant to become, `docs/roadmap.md` the order it is built in and how f
 - **Remote control** at a low level, everywhere: memory, threads, breakpoints.
 - **Recovery** without a power cycle, ideally by restarting the PowerPC side from IOSU.
 
-## Layers
+## Debug toolkit layers
 
 1. A crash handler that captures the PowerPC state and keeps the console usable.
 2. A live inspector on the idle core 0, over the network.
