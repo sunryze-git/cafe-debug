@@ -39,7 +39,7 @@ impl Default for LaunchPreferences {
             until: "SUCCESS".to_string(),
             timeout: "60".to_string(),
             settle: "3".to_string(),
-            wiiload: "wiiload".to_string(),
+            wiiload: "builtin".to_string(),
             output_root: settings::data_directory().join("runs"),
         }
     }
@@ -48,6 +48,8 @@ impl Default for LaunchPreferences {
 #[derive(Clone)]
 pub enum LaunchEvent {
     RequestStart,
+    AgentUpdateFinished { build_id: String, success: bool },
+    RequestUpload,
     CancelPreparation,
     PreferencesChanged(LaunchPreferences),
     Finished { directory: Option<PathBuf> },
@@ -64,6 +66,7 @@ enum Phase {
 
 #[derive(Clone)]
 struct PreparedLaunch {
+    upload_only: bool,
     program: PathBuf,
     until: String,
     timeout: Duration,
@@ -72,8 +75,13 @@ struct PreparedLaunch {
     wiiload: PathBuf,
 }
 
+enum LaunchResult {
+    Run(runner::RunResult),
+    Upload(runner::LaunchReceipt),
+}
+
 struct RunSummary {
-    directory: PathBuf,
+    directory: Option<PathBuf>,
     outcome: String,
     elapsed_ms: u64,
     matched_line: Option<String>,
@@ -87,6 +95,7 @@ enum PickerTarget {
 }
 
 pub struct LaunchView {
+    agent_update: Option<String>,
     preferences: LaunchPreferences,
     program: Entity<TextField>,
     until: Entity<TextField>,
@@ -159,6 +168,13 @@ fn unique_output(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn validate_preferences(preferences: &LaunchPreferences) -> Result<PreparedLaunch, String> {
+    validate_launch(preferences, false)
+}
+
+fn validate_launch(
+    preferences: &LaunchPreferences,
+    upload_only: bool,
+) -> Result<PreparedLaunch, String> {
     let program_text = preferences.program.trim();
     if program_text.is_empty() {
         return Err("Choose a .rpx or .wuhb program".to_string());
@@ -176,27 +192,45 @@ fn validate_preferences(preferences: &LaunchPreferences) -> Result<PreparedLaunc
     }
 
     let until = preferences.until.trim();
-    if until.is_empty() {
+    if until.is_empty() && !upload_only {
         return Err("Enter the program log text to wait for".to_string());
     }
-    let timeout = parse_seconds(&preferences.timeout, "Timeout", 1., MAX_TIMEOUT_SECONDS)?;
-    let settle = parse_seconds(
-        &preferences.settle,
-        "Settle time",
-        0.,
-        timeout.as_secs_f64(),
+    let timeout = parse_seconds(
+        &preferences.timeout,
+        "Timeout",
+        1.,
+        if upload_only {
+            600.
+        } else {
+            MAX_TIMEOUT_SECONDS
+        },
     )?;
+    let settle = if upload_only {
+        Duration::ZERO
+    } else {
+        parse_seconds(
+            &preferences.settle,
+            "Settle time",
+            0.,
+            timeout.as_secs_f64(),
+        )?
+    };
     if settle >= timeout {
         return Err("Settle time must be less than the timeout".to_string());
     }
-    let output = unique_output(&preferences.output_root)?;
+    let output = if upload_only {
+        PathBuf::new()
+    } else {
+        unique_output(&preferences.output_root)?
+    };
     let wiiload = if preferences.wiiload.trim().is_empty() {
-        PathBuf::from("wiiload")
+        PathBuf::from("builtin")
     } else {
         PathBuf::from(preferences.wiiload.trim())
     };
 
     Ok(PreparedLaunch {
+        upload_only,
         program,
         until: until.to_string(),
         timeout,
@@ -247,7 +281,10 @@ fn elapsed_text(duration: Duration) -> String {
 }
 
 impl LaunchView {
-    pub fn new(preferences: LaunchPreferences, cx: &mut Context<Self>) -> Self {
+    pub fn new(mut preferences: LaunchPreferences, cx: &mut Context<Self>) -> Self {
+        if preferences.wiiload == "wiiload" {
+            preferences.wiiload = "builtin".into();
+        }
         let program = cx.new(|cx| {
             TextField::new(
                 &preferences.program,
@@ -268,7 +305,7 @@ impl LaunchView {
             cx.new(|cx| TextField::new(&preferences.timeout, "60", 100., true, cx).sunken());
         let settle = cx.new(|cx| TextField::new(&preferences.settle, "3", 100., true, cx).sunken());
         let wiiload = cx.new(|cx| {
-            TextField::new(&preferences.wiiload, "wiiload", 280., true, cx)
+            TextField::new(&preferences.wiiload, "builtin", 280., true, cx)
                 .stretched()
                 .sunken()
         });
@@ -295,6 +332,7 @@ impl LaunchView {
         let form_scroll = ScrollHandle::new();
         let status_scroll = ScrollHandle::new();
         Self {
+            agent_update: None,
             preferences,
             program,
             until,
@@ -343,14 +381,20 @@ impl LaunchView {
     }
 
     /// Validates and freezes the form before the parent pauses the console session.
-    pub fn prepare(&mut self, cx: &mut Context<Self>) {
+    pub fn prepare(&mut self, upload_only: bool, cx: &mut Context<Self>) {
         if self.phase.is_some() {
             return;
         }
+        self.agent_update = None;
         self.sync_preferences(cx);
         self.summary = None;
         self.status = None;
-        match validate_preferences(&self.preferences) {
+        let prepared = if upload_only {
+            validate_launch(&self.preferences, true)
+        } else {
+            validate_preferences(&self.preferences)
+        };
+        match prepared {
             Ok(prepared) => {
                 self.pending = Some(prepared);
                 self.phase = Some(Phase::Preparing);
@@ -363,6 +407,45 @@ impl LaunchView {
                 self.validation_error = Some(error);
                 self.status = None;
             }
+        }
+        cx.notify();
+    }
+
+    pub fn prepare_agent_update(
+        &mut self,
+        package: &crate::agent_update::Package,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_busy() {
+            return;
+        }
+        let installer = match package.snapshot() {
+            Ok(installer) => installer,
+            Err(error) => {
+                self.validation_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let preferences = LaunchPreferences {
+            program: installer.to_string_lossy().into_owned(),
+            until: package.marker(),
+            timeout: "120".into(),
+            settle: "3".into(),
+            wiiload: "builtin".into(),
+            output_root: settings::data_directory().join("agent-updates"),
+        };
+        match validate_preferences(&preferences) {
+            Ok(prepared) => {
+                self.pending = Some(prepared);
+                self.agent_update = Some(package.build_id.clone());
+                self.phase = Some(Phase::Preparing);
+                self.validation_error = None;
+                self.summary = None;
+                self.latest_match = None;
+                self.status = Some("Preparing agent installer".into());
+            }
+            Err(error) => self.validation_error = Some(error),
         }
         cx.notify();
     }
@@ -401,11 +484,19 @@ impl LaunchView {
         self.started_at = Some(Instant::now());
         self.run_generation = self.run_generation.wrapping_add(1);
         let generation = self.run_generation;
-        self.status = Some("Starting bounded capture".to_string());
+        self.status = Some(
+            if prepared.upload_only {
+                "Starting upload"
+            } else {
+                "Starting bounded capture"
+            }
+            .to_string(),
+        );
         self.latest_match = None;
         self.validation_error = None;
         self.summary = None;
 
+        let upload_only = prepared.upload_only;
         let options = runner::RunOptions {
             program: prepared.program,
             until: prepared.until,
@@ -419,7 +510,12 @@ impl LaunchView {
         let spawn_result = std::thread::Builder::new()
             .name("wiiu-launch-runner".to_string())
             .spawn(move || {
-                let result = runner::execute(&console, options, run_control);
+                let result = if upload_only {
+                    runner::launch(&console, &options.program, options.timeout, run_control)
+                        .map(LaunchResult::Upload)
+                } else {
+                    runner::execute(&console, options, run_control).map(LaunchResult::Run)
+                };
                 let _ = shutdown_sender.send(());
                 let _ = result_sender.send(result);
             });
@@ -487,7 +583,12 @@ impl LaunchView {
         cx.notify();
     }
 
-    fn finish(&mut self, result: Result<runner::RunResult, String>, cx: &mut Context<Self>) {
+    fn finish(&mut self, result: Result<LaunchResult, String>, cx: &mut Context<Self>) {
+        let agent_update = self.agent_update.take();
+        let install_success = matches!(&result, Ok(LaunchResult::Run(run))
+            if run.exit_code == 0 && run.error.is_none()
+                && agent_update.as_ref().is_some_and(|id| run.matched_line.as_ref()
+                    .is_some_and(|line| line.contains(&format!("RESULT: install success build:{id}")))));
         self.run_generation = self.run_generation.wrapping_add(1);
         self.phase = None;
         self.pending = None;
@@ -495,7 +596,21 @@ impl LaunchView {
         self.control = None;
         self.shutdown_waiter = None;
         match result {
-            Ok(result) => {
+            Ok(LaunchResult::Upload(receipt)) => {
+                self.status = Some("Upload complete. Execution has not been confirmed".into());
+                self.summary = Some(RunSummary {
+                    directory: None,
+                    outcome: format!(
+                        "Uploaded {} bytes. Execution has not been confirmed",
+                        receipt.bytes
+                    ),
+                    elapsed_ms: receipt.elapsed_ms,
+                    matched_line: None,
+                    error: None,
+                });
+                cx.emit(LaunchEvent::Finished { directory: None });
+            }
+            Ok(LaunchResult::Run(result)) => {
                 let directory = result.out.clone();
                 let outcome = outcome_text(result.outcome).to_string();
                 self.status = Some(format!(
@@ -503,7 +618,7 @@ impl LaunchView {
                     elapsed_text(Duration::from_millis(result.elapsed_ms))
                 ));
                 self.summary = Some(RunSummary {
-                    directory: result.out,
+                    directory: Some(result.out),
                     outcome,
                     elapsed_ms: result.elapsed_ms,
                     matched_line: result.matched_line,
@@ -514,10 +629,16 @@ impl LaunchView {
                 });
             }
             Err(error) => {
-                self.status = Some(format!("Run could not start: {error}"));
+                self.status = Some(format!("Launch ended. {error}"));
                 self.summary = None;
                 cx.emit(LaunchEvent::Finished { directory: None });
             }
+        }
+        if let Some(build_id) = agent_update {
+            cx.emit(LaunchEvent::AgentUpdateFinished {
+                build_id,
+                success: install_success,
+            });
         }
         cx.notify();
     }
@@ -614,12 +735,15 @@ impl LaunchView {
                             .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
                     )
                 })
-                .when(matches!(self.phase, Some(Phase::Running(_))), |panel| {
+                .when(matches!(self.phase, Some(Phase::Running(_))) && self.agent_update.is_none(), |panel| {
                     panel.child(
-                        button("launch-cancel-run", "Cancel capture")
+                        button("launch-cancel-run", "Cancel")
                             .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
                     )
                 })
+                .when(self.agent_update.is_some(), |panel| panel.child(
+                    div().text_color(theme::muted()).child("Installing the console agent. Keep the Wii U powered on. Closing this window stops monitoring but does not stop the installer.")
+                ))
                 .into_any_element();
         }
 
@@ -637,13 +761,13 @@ impl LaunchView {
                         cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)),
                     )),
             )
-            .child(labelled("Wait for program log text", self.until.clone()))
+            .child(labelled("Run and wait: stop when logs contain", self.until.clone()))
             .child(
                 div()
                     .flex()
                     .gap_3()
-                    .child(labelled("Timeout seconds", self.timeout.clone()))
-                    .child(labelled("Settle seconds", self.settle.clone())),
+                    .child(labelled("Launch / run timeout (seconds)", self.timeout.clone()))
+                    .child(labelled("Capture after match (seconds)", self.settle.clone())),
             )
             .child(
                 div()
@@ -651,7 +775,7 @@ impl LaunchView {
                     .items_end()
                     .gap_2()
                     .child(
-                        labelled("Save run bundles under", self.output_root.clone())
+                        labelled("Run and wait: results folder", self.output_root.clone())
                             .flex_1()
                             .min_w_0(),
                     )
@@ -661,14 +785,20 @@ impl LaunchView {
                         )),
                     ),
             )
-            .child(labelled("Uploader executable", self.wiiload.clone()))
+            .child(labelled(
+                "Uploader (builtin, or a custom program path)",
+                self.wiiload.clone(),
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_end()
+                    .gap_2()
+                    .child(button("launch-upload-only", "Launch only").on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RequestUpload))))
                     .child(self.run_button(cx)),
             )
+            .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Launch only sends the program. Run and wait also captures logs until a match, then saves the results."))
             .into_any_element()
     }
 
@@ -697,8 +827,8 @@ impl LaunchView {
                     .text_color(theme::heading())
                     .child(if running || preparing {
                         stage.to_string()
-                    } else if self.summary.is_some() {
-                        "Run complete".to_string()
+                    } else if let Some(summary) = &self.summary {
+                        if summary.directory.is_some() { "Run complete" } else { "Upload complete" }.to_string()
                     } else {
                         "Capture status".to_string()
                     }),
@@ -755,13 +885,13 @@ impl LaunchView {
                     .when_some(summary.error.as_ref(), |panel, error| {
                         panel.child(div().text_color(theme::nose()).child(error.clone()))
                     })
-                    .child(
+                    .when_some(summary.directory.as_ref(), |panel, directory| panel.child(
                         div()
                             .flex()
                             .gap_2()
                             .child(button("launch-open-results", "Open results").on_click(
                                 cx.listener({
-                                    let path = summary.directory.clone();
+                                    let path = directory.clone();
                                     move |_, _, _, cx| {
                                         cx.emit(LaunchEvent::OpenResults(path.clone()))
                                     }
@@ -769,11 +899,11 @@ impl LaunchView {
                             ))
                             .child(button("launch-show-folder", "Show folder").on_click(
                                 cx.listener({
-                                    let path = summary.directory.clone();
+                                    let path = directory.clone();
                                     move |_, _, _, cx| cx.reveal_path(&path)
                                 }),
                             )),
-                    )
+                    ))
             })
             .when(!running && !preparing && self.summary.is_none(), |panel| {
                 panel.child(
@@ -844,7 +974,9 @@ impl Render for LaunchView {
 
 #[cfg(test)]
 mod tests {
-    use super::{LaunchPreferences, parse_seconds, unique_output, validate_preferences};
+    use super::{
+        LaunchPreferences, parse_seconds, unique_output, validate_launch, validate_preferences,
+    };
     use std::fs;
     use std::path::Path;
 
@@ -877,6 +1009,12 @@ mod tests {
         assert!(validate_preferences(&preferences).is_ok());
         preferences.until.clear();
         assert!(validate_preferences(&preferences).is_err());
+        let mut upload = preferences.clone();
+        upload.output_root = std::path::PathBuf::new();
+        upload.settle = "invalid".into();
+        assert!(validate_launch(&upload, true).is_ok());
+        upload.timeout = "601".into();
+        assert!(validate_launch(&upload, true).is_err());
         preferences.until = "READY".to_string();
         preferences.timeout = "2".to_string();
         preferences.settle = "3".to_string();

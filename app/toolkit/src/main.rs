@@ -1,6 +1,9 @@
+mod agent_update;
 mod app;
 mod connection;
 mod crash_view;
+mod files_view;
+mod hardware_view;
 mod history_view;
 mod launch_view;
 mod log_service;
@@ -9,6 +12,10 @@ mod memory_view;
 mod run_view;
 mod scrollbar;
 mod settings;
+mod sound;
+mod system_assets;
+mod system_ui;
+mod telemetry;
 mod text_field;
 mod theme;
 mod widgets;
@@ -26,7 +33,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Wii U Development Toolkit".into()),
+                    title: Some("Wii U Development Utility".into()),
                     ..Default::default()
                 }),
                 ..Default::default()

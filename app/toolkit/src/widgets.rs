@@ -17,7 +17,10 @@ impl Render for TextTooltip {
             .px_3()
             .py_2()
             .rounded(px(theme::CONTROL_RADIUS))
-            .bg(theme::ink())
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_xs()
             .text_color(theme::text())
             .font_family(theme::data_font())
             .text_size(theme::data_size())
@@ -34,13 +37,45 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
     div()
         .id(id)
         .cursor_pointer()
+        .flex_none()
+        .min_h(px(32.))
         .px_3()
         .py_1()
         .rounded(px(theme::CONTROL_RADIUS))
-        .bg(theme::panel_hover())
+        .bg(theme::control_surface())
+        .border_1()
+        .border_color(theme::border())
+        .shadow(theme::control_shadow())
         .text_color(theme::text())
-        .hover(|style| style.bg(theme::panel()))
-        .child(label.into())
+        .hover(|style| {
+            style
+                .bg(theme::control_hover_surface())
+                .border_color(theme::cat())
+                .shadow_sm()
+                .text_color(theme::ink())
+        })
+        .active(|style| {
+            style
+                .bg(theme::panel_sunken())
+                .border_color(theme::heading())
+                .shadow_2xs()
+        })
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .left(px(2.))
+                .right(px(2.))
+                .bottom(px(3.))
+                .rounded(px(theme::CONTROL_RADIUS - 2.))
+                .bg(gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(gpui::rgba(0xffffff9a), 0.),
+                    gpui::linear_color_stop(gpui::rgba(0xffffff00), 1.),
+                )),
+        )
+        .child(div().relative().child(label.into()))
 }
 
 /// A button that cannot be pressed now; the caller leaves its click handler off
@@ -50,7 +85,7 @@ pub fn dimmed(button: Stateful<Div>) -> Stateful<Div> {
 
 /// A button for what cannot be undone
 pub fn destructive(button: Stateful<Div>) -> Stateful<Div> {
-    button.bg(theme::nose()).text_color(theme::ink())
+    button.border_color(theme::nose()).text_color(theme::nose())
 }
 
 /// A switch in a row of filters; `tint` colours the label while it is on
@@ -73,7 +108,9 @@ pub fn chip(
             theme::panel_sunken()
         })
         .text_color(if on { tint } else { theme::muted() })
-        .hover(|style| style.bg(theme::panel_hover()))
+        .border_1()
+        .border_color(if on { theme::cat() } else { theme::border() })
+        .hover(|style| style.bg(theme::panel_hover()).border_color(theme::cat()))
         .child(label.into())
 }
 
@@ -86,6 +123,9 @@ pub fn panel(heading: impl Into<SharedString>) -> Div {
         .p_4()
         .rounded(px(theme::PANEL_RADIUS))
         .bg(theme::panel())
+        .border_1()
+        .border_color(theme::border())
+        .shadow_2xs()
         .child(
             div()
                 .font_weight(FontWeight::BOLD)

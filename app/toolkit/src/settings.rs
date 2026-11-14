@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,9 @@ pub struct Settings {
     pub tab: String,
     pub runs_directory: PathBuf,
     pub auto_connect: bool,
+    pub ui_sounds: bool,
+    pub reduced_motion: bool,
+    pub agent_installation: Option<String>,
     pub launch: crate::launch_view::LaunchPreferences,
     pub memory: crate::memory_view::MemoryPreferences,
 }
@@ -23,6 +27,9 @@ impl Default for Settings {
             tab: "console".into(),
             runs_directory: data_directory().join("runs"),
             auto_connect: true,
+            ui_sounds: true,
+            reduced_motion: false,
+            agent_installation: None,
             launch: Default::default(),
             memory: Default::default(),
         }
@@ -74,7 +81,20 @@ impl Settings {
         let path = path();
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, bytes).map_err(|e| e.to_string())
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let staging = path.with_extension(format!("json.{}.{nonce}.tmp", std::process::id()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staging)
+            .map_err(|error| error.to_string())?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|error| error.to_string())?;
+        fs::rename(staging, path).map_err(|error| error.to_string())
     }
 }
 
@@ -90,5 +110,7 @@ mod tests {
         assert!(!settings.auto_connect);
         assert_eq!(settings.tab, "console");
         assert!(settings.elf.is_empty());
+        assert!(settings.ui_sounds);
+        assert!(!settings.reduced_motion);
     }
 }

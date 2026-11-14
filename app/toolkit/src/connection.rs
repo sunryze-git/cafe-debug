@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -38,10 +38,33 @@ pub enum Request {
         address: u32,
         length: u32,
     },
+    ListSd {
+        id: u64,
+        path: String,
+        offset: u32,
+    },
+    DownloadSd {
+        path: String,
+        destination: PathBuf,
+        cancel: Arc<AtomicBool>,
+    },
+    ReadBsp {
+        id: u64,
+        attribute: protocol::BspAttribute,
+    },
+    PulseLed {
+        id: u64,
+        color: u32,
+        duration_ms: u32,
+    },
+    BspLedStatus {
+        id: u64,
+    },
     RefreshDiagnostics,
     Disconnect,
     Reconnect,
     Restart,
+    PowerOff,
     /// Copy the console's fatal log archive into `directory`
     FetchArchive {
         directory: PathBuf,
@@ -82,7 +105,26 @@ pub enum Update {
     },
     Regions(Result<Vec<protocol::MemoryRegion>, String>),
     Led(Result<protocol::LedStatus, String>),
+    SdList {
+        id: u64,
+        result: Result<protocol::SdList, String>,
+    },
+    SdDownload(Result<(u64, bool), String>),
+    BspRead {
+        id: u64,
+        attribute: protocol::BspAttribute,
+        result: Result<Vec<u8>, String>,
+    },
+    BspPulse {
+        id: u64,
+        result: Result<u32, String>,
+    },
+    BspLedStatus {
+        id: u64,
+        result: Result<protocol::BspLedStatus, String>,
+    },
     Restarting,
+    PoweringOff,
     Archive(ArchiveUpdate),
 }
 
@@ -286,7 +328,42 @@ impl Worker {
                     self.send(Update::State(State::Paused, None));
                 }
                 Ok(Envelope {
-                    request: Request::Restart | Request::RefreshDiagnostics,
+                    request: Request::ListSd { id, .. },
+                    ..
+                }) => self.send(Update::SdList {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::DownloadSd { .. },
+                    ..
+                }) => self.send(Update::SdDownload(Err(
+                    "The console is not connected".into()
+                ))),
+                Ok(Envelope {
+                    request: Request::ReadBsp { id, attribute },
+                    ..
+                }) => self.send(Update::BspRead {
+                    id,
+                    attribute,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::PulseLed { id, .. },
+                    ..
+                }) => self.send(Update::BspPulse {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::BspLedStatus { id },
+                    ..
+                }) => self.send(Update::BspLedStatus {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::Restart | Request::PowerOff | Request::RefreshDiagnostics,
                     ..
                 }) => {}
                 Err(RecvTimeoutError::Timeout) => {}
@@ -324,7 +401,42 @@ impl Worker {
                     result: Err("not connected".to_string()),
                 }),
                 Ok(Envelope {
-                    request: Request::Restart | Request::RefreshDiagnostics,
+                    request: Request::ListSd { id, .. },
+                    ..
+                }) => self.send(Update::SdList {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::DownloadSd { .. },
+                    ..
+                }) => self.send(Update::SdDownload(Err(
+                    "The console is not connected".into()
+                ))),
+                Ok(Envelope {
+                    request: Request::ReadBsp { id, attribute },
+                    ..
+                }) => self.send(Update::BspRead {
+                    id,
+                    attribute,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::PulseLed { id, .. },
+                    ..
+                }) => self.send(Update::BspPulse {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::BspLedStatus { id },
+                    ..
+                }) => self.send(Update::BspLedStatus {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::Restart | Request::PowerOff | Request::RefreshDiagnostics,
                     ..
                 }) => {}
                 Ok(Envelope {
@@ -500,6 +612,89 @@ impl Worker {
                     result,
                 });
             }
+            Request::ListSd { id, path, offset } => {
+                self.generation = generation;
+                let result = client.list_sd(&path, offset);
+                self.send(Update::SdList {
+                    id,
+                    result: result
+                        .as_ref()
+                        .map(Clone::clone)
+                        .map_err(ToString::to_string),
+                });
+                match result {
+                    Ok(_) | Err(Error::SdPathRefused(_) | Error::Agent(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Request::DownloadSd {
+                path,
+                destination,
+                cancel,
+            } => {
+                self.generation = generation;
+                let result = self.download_sd(client, &path, &destination, &cancel);
+                client.set_deadline(None);
+                self.send(Update::SdDownload(result.map(|bytes| (bytes, true))));
+                // A failed transfer may have consumed only part of a frame.
+                return Ok(Some(Ended::AtOnce));
+            }
+            Request::ReadBsp { id, attribute } => {
+                self.generation = generation;
+                client.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
+                let result = client.read_bsp(attribute);
+                client.set_deadline(None);
+                self.send(Update::BspRead {
+                    id,
+                    attribute,
+                    result: result
+                        .as_ref()
+                        .map(Clone::clone)
+                        .map_err(ToString::to_string),
+                });
+                if let Err(error @ Error::Io(_)) = result {
+                    return Err(error);
+                }
+            }
+            Request::PulseLed {
+                id,
+                color,
+                duration_ms,
+            } => {
+                self.generation = generation;
+                client.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
+                let result = client.pulse_led(color, duration_ms);
+                client.set_deadline(None);
+                self.send(Update::BspPulse {
+                    id,
+                    result: result.as_ref().copied().map_err(ToString::to_string),
+                });
+                if let Err(error @ Error::Io(_)) = result {
+                    return Err(error);
+                }
+            }
+            Request::BspLedStatus { id } => {
+                self.generation = generation;
+                client.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
+                let result = client.bsp_led_status();
+                client.set_deadline(None);
+                self.send(Update::BspLedStatus {
+                    id,
+                    result: result
+                        .as_ref()
+                        .map(Clone::clone)
+                        .map_err(ToString::to_string),
+                });
+                if let Err(error @ Error::Io(_)) = result {
+                    return Err(error);
+                }
+            }
+            Request::PowerOff => {
+                client.power_off()?;
+                self.generation = generation;
+                self.send(Update::PoweringOff);
+                return Ok(Some(Ended::Paused));
+            }
             Request::Restart => {
                 client.restart()?;
                 self.generation = generation;
@@ -512,6 +707,69 @@ impl Worker {
             | Request::Reconnect => unreachable!(),
         }
         Ok(None)
+    }
+
+    fn download_sd(
+        &self,
+        client: &mut Client,
+        path: &str,
+        destination: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<u64, String> {
+        use std::io::Write;
+        if cancel.load(Ordering::Acquire) {
+            return Err("Download cancelled".into());
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)
+            .map_err(|error| format!("Cannot create {}. {error}", destination.display()))?;
+        let mut offset = 0u32;
+        let mut size = None;
+        let mut progress = Instant::now();
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(format!(
+                    "Download cancelled. {offset} partial bytes kept at {}",
+                    destination.display()
+                ));
+            }
+            client.set_deadline(Some(Instant::now() + Duration::from_secs(10)));
+            match client
+                .read_sd(path, offset, protocol::MAX_READ)
+                .map_err(|error| format!("Download incomplete at {offset} bytes. {error}"))?
+            {
+                protocol::SdRead::Data { size: total, bytes } => {
+                    if size.is_some_and(|previous| previous != total) {
+                        return Err("File size changed during download. Partial file kept".into());
+                    }
+                    size = Some(total);
+                    let next = offset
+                        .checked_add(bytes.len() as u32)
+                        .ok_or("File offset overflow")?;
+                    if next > total || (bytes.is_empty() && next < total) {
+                        return Err("Invalid file length from agent. Partial file kept".into());
+                    }
+                    file.write_all(&bytes)
+                        .map_err(|error| format!("Cannot save download. {error}"))?;
+                    offset = next;
+                    if progress.elapsed() >= Duration::from_millis(100) {
+                        self.send(Update::SdDownload(Ok((u64::from(offset), false))));
+                        progress = Instant::now();
+                    }
+                    if offset == total {
+                        file.sync_all()
+                            .map_err(|error| format!("Cannot flush download. {error}"))?;
+                        return Ok(u64::from(offset));
+                    }
+                }
+                protocol::SdRead::Refused => return Err("The agent refused this SD path".into()),
+                protocol::SdRead::Failed(status) => {
+                    return Err(format!("Download incomplete. Agent status 0x{status:08x}"));
+                }
+            }
+        }
     }
 
     fn archive(&self, update: ArchiveUpdate) {
@@ -623,7 +881,14 @@ mod tests {
                     Message::ReadMemory(MemoryRead::Data(vec![7; length as usize]))
                 }
                 Wire::ReadMemory { .. } => Message::ReadMemory(MemoryRead::Refused),
+                Wire::ListSd { .. } | Wire::ReadSd { .. } => {
+                    Message::Error(protocol::ErrorCode::UnknownType)
+                }
+                Wire::ReadBsp { .. } | Wire::PulseLed { .. } | Wire::BspLedStatus => {
+                    Message::Error(protocol::ErrorCode::UnknownType)
+                }
                 Wire::Restart => Message::Restarting,
+                Wire::PowerOff => Message::PoweringOff,
                 Wire::MemoryRegions if unsupported => {
                     Message::Error(protocol::ErrorCode::UnknownType)
                 }
@@ -1149,6 +1414,132 @@ mod tests {
             saw_old_update = true;
         }
         assert!(saw_old_update, "the mock agent sent no pre-switch updates");
+    }
+
+    fn sd_download_test(
+        replies: Vec<protocol::SdRead>,
+        existing: bool,
+        cancelled: bool,
+    ) -> (Result<u64, String>, Vec<u8>) {
+        let directory = std::env::temp_dir().join(format!(
+            "sd-download-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let destination = directory.join("file.bin");
+        if existing {
+            std::fs::write(&destination, b"keep").unwrap();
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            for reply in replies {
+                let frame = Frame::read_from(&mut stream).unwrap();
+                assert!(matches!(
+                    Wire::from_frame(&frame).unwrap(),
+                    Wire::ReadSd { .. }
+                ));
+                Message::SdRead(reply)
+                    .to_frame()
+                    .write_to(&mut stream)
+                    .unwrap();
+            }
+        });
+        let mut client = Client::connect(address, Duration::from_secs(1)).unwrap();
+        let (_, requests) = mpsc::channel();
+        let (updates, _) = unbounded();
+        let worker = Worker {
+            address: address.to_string(),
+            requests,
+            updates,
+            start_paused: false,
+            generation: 0,
+        };
+        let result = worker.download_sd(
+            &mut client,
+            "/vol/external01/file.bin",
+            &destination,
+            &AtomicBool::new(cancelled),
+        );
+        drop(client);
+        server.join().unwrap();
+        (result, std::fs::read(destination).unwrap_or_default())
+    }
+
+    #[test]
+    fn sd_download_writes_multiple_chunks_and_empty_files() {
+        let first = vec![7; protocol::MAX_READ as usize];
+        let size = protocol::MAX_READ + 3;
+        let (result, bytes) = sd_download_test(
+            vec![
+                protocol::SdRead::Data {
+                    size,
+                    bytes: first.clone(),
+                },
+                protocol::SdRead::Data {
+                    size,
+                    bytes: vec![1, 2, 3],
+                },
+            ],
+            false,
+            false,
+        );
+        assert_eq!(result.unwrap(), u64::from(size));
+        assert_eq!(bytes, [first, vec![1, 2, 3]].concat());
+        let (result, bytes) = sd_download_test(
+            vec![protocol::SdRead::Data {
+                size: 0,
+                bytes: vec![],
+            }],
+            false,
+            false,
+        );
+        assert_eq!(result.unwrap(), 0);
+        assert!(bytes.is_empty());
+    }
+
+    #[test]
+    fn sd_download_preserves_existing_files_and_honors_cancellation() {
+        let (result, bytes) = sd_download_test(vec![], true, false);
+        assert!(result.is_err());
+        assert_eq!(bytes, b"keep");
+        let (result, bytes) = sd_download_test(vec![], false, true);
+        assert!(result.unwrap_err().contains("cancelled"));
+        assert!(bytes.is_empty());
+    }
+
+    #[test]
+    fn sd_download_rejects_changed_size_and_premature_eof() {
+        let (result, bytes) = sd_download_test(
+            vec![
+                protocol::SdRead::Data {
+                    size: protocol::MAX_READ + 3,
+                    bytes: vec![1; protocol::MAX_READ as usize],
+                },
+                protocol::SdRead::Data {
+                    size: protocol::MAX_READ + 2,
+                    bytes: vec![2; 2],
+                },
+            ],
+            false,
+            false,
+        );
+        assert!(result.unwrap_err().contains("size changed"));
+        assert_eq!(bytes, vec![1; protocol::MAX_READ as usize]);
+        let (result, _) = sd_download_test(
+            vec![protocol::SdRead::Data {
+                size: 3,
+                bytes: vec![],
+            }],
+            false,
+            false,
+        );
+        assert!(result.is_err());
     }
 
     #[test]

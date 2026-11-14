@@ -375,6 +375,12 @@ impl Render for TextField {
             .overflow_hidden()
             .whitespace_nowrap()
             .rounded(px(theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(if focused {
+                theme::cat()
+            } else {
+                theme::border()
+            })
             .bg(match (focused, self.sunken) {
                 (true, _) => theme::panel_hover(),
                 (false, true) => theme::panel_sunken(),

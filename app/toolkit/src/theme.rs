@@ -1,19 +1,21 @@
 //! The colours, fonts and sizes of `docs/design.md`
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use gpui::{App, Background, Pixels, Rgba, linear_color_stop, linear_gradient, px, rgb};
+use gpui::{
+    App, Background, BoxShadow, Pixels, Rgba, linear_color_stop, linear_gradient, point, px, rgb,
+};
 
 pub fn background_top() -> Rgba {
-    rgb(0x332552)
+    rgb(0xf7fafb)
 }
 
 pub fn background_bottom() -> Rgba {
-    rgb(0x1a132e)
+    rgb(0xeaf1f3)
 }
 
-/// The window's background, as on the crash screen
 pub fn background() -> Background {
     linear_gradient(
         180.,
@@ -23,68 +25,131 @@ pub fn background() -> Background {
 }
 
 pub fn panel() -> Rgba {
-    rgb(0x3d2f63)
+    rgb(0xffffff)
 }
 
-/// A step lighter than the panel: rows under the pointer, selected things
+/// The glossy white face and shaded lower edge used by Wii U dialog controls.
+pub fn control_surface() -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(0xffffff), 0.),
+        linear_color_stop(rgb(0xd8dadd), 1.),
+    )
+}
+
+pub fn control_hover_surface() -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(0xf9feff), 0.),
+        linear_color_stop(rgb(0xcfeff6), 1.),
+    )
+}
+
+/// The cyan glass-like strip used for system headings.
+pub fn header_surface() -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(0x58c5da), 0.),
+        linear_color_stop(rgb(0x199dbb), 1.),
+    )
+}
+
+/// A softly raised white settings panel.
+pub fn dialog_surface() -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(0xffffff), 0.),
+        linear_color_stop(rgb(0xf8fafb), 1.),
+    )
+}
+
+pub fn control_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: rgb(0xffffff).into(),
+            offset: point(px(0.), px(-1.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+        },
+        BoxShadow {
+            color: gpui::rgba(0x83959b73).into(),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(1.),
+            spread_radius: px(0.),
+        },
+        BoxShadow {
+            color: gpui::rgba(0x62767d24).into(),
+            offset: point(px(0.), px(3.)),
+            blur_radius: px(4.),
+            spread_radius: px(0.),
+        },
+    ]
+}
+
 pub fn panel_hover() -> Rgba {
-    rgb(0x4f4273)
+    rgb(0xe4f6fb)
 }
 
-/// A step darker than the panel: fields
 pub fn panel_sunken() -> Rgba {
-    rgb(0x2d224b)
+    rgb(0xf0f5f6)
 }
 
+pub fn border() -> Rgba {
+    rgb(0xd8e3e6)
+}
+
+/// The readable text colour used on cyan controls.
 pub fn ink() -> Rgba {
-    rgb(0x2b1f45)
+    rgb(0x17434d)
 }
 
+/// Wii U's cyan selection and connection colour.
 pub fn cat() -> Rgba {
-    rgb(0xffdcb0)
+    rgb(0x35b6d1)
 }
 
+/// Errors remain legible against white surfaces.
 pub fn nose() -> Rgba {
-    rgb(0xff8fab)
+    rgb(0xa92f38)
 }
 
 pub fn title() -> Rgba {
-    rgb(0xfff3f7)
+    rgb(0x26343a)
 }
 
 pub fn text() -> Rgba {
-    rgb(0xf1eaff)
+    rgb(0x34434a)
 }
 
 pub fn muted() -> Rgba {
-    rgb(0xb6a6d8)
+    rgb(0x697b82)
 }
 
 pub fn heading() -> Rgba {
-    rgb(0xff9eb8)
+    rgb(0x0089aa)
 }
 
 pub fn value() -> Rgba {
-    rgb(0xffd86e)
+    rgb(0x8a5900)
 }
 
-/// The tint of an Aroma module's log lines
+/// The tint of an Aroma module's log lines.
 pub fn mint() -> Rgba {
-    rgb(0xb8e6c8)
+    rgb(0x27734e)
 }
 
 pub const TITLE_SIZE: f32 = 22.;
 pub const BODY_SIZE: f32 = 14.;
 pub const SMALL_SIZE: f32 = 12.;
 
-pub const PANEL_RADIUS: f32 = 16.;
-pub const CONTROL_RADIUS: f32 = 10.;
+pub const PANEL_RADIUS: f32 = 12.;
+pub const CONTROL_RADIUS: f32 = 18.;
 
 /// Height of a row of data
 pub const ROW_HEIGHT: f32 = 20.;
 
 struct Fonts {
-    interface: &'static str,
+    interface: Cow<'static, str>,
     data: &'static str,
     data_small: &'static str,
     data_size: f32,
@@ -94,54 +159,113 @@ struct Fonts {
 }
 
 static FONTS: OnceLock<Fonts> = OnceLock::new();
+static SYSTEM_FONT_LOADED: OnceLock<bool> = OnceLock::new();
 
 const BUNDLED: Fonts = Fonts {
-    interface: "Nunito",
-    data: "Spleen 8x16",
-    data_small: "Spleen 6x12",
-    data_size: 16.,
+    interface: Cow::Borrowed("Geist"),
+    data: "Geist Mono",
+    data_small: "Geist Mono",
+    data_size: 14.,
     data_small_size: 12.,
-    char_aspect: 0.5,
+    char_aspect: 0.6,
 };
 
 const SYSTEM: Fonts = Fonts {
-    interface: ".SystemUIFont",
-    data: "DejaVu Sans Mono",
-    data_small: "DejaVu Sans Mono",
-    data_size: 13.,
-    data_small_size: 11.,
+    interface: Cow::Borrowed(".SystemUIFont"),
+    data: "monospace",
+    data_small: "monospace",
+    data_size: 14.,
+    data_small_size: 12.,
     char_aspect: 0.602,
 };
 
-/// Loads the bundled fonts (Nunito and Spleen, `assets/fonts`). When they cannot be loaded the system's fonts
-/// are used and a line on stderr says so.
+fn system_font_path() -> PathBuf {
+    std::env::var_os("WIIU_UI_ASSETS")
+        .filter(|directory| !directory.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::settings::data_directory().join("system-ui"))
+        .join("CafeStd.ttf")
+}
+
+/// Loads the desktop fonts and an optional locally extracted Wii U system font.
+/// Put CafeStd.ttf in `WIIU_UI_ASSETS` or the toolkit's `system-ui` data folder.
 pub fn install_fonts(cx: &App) {
-    let files: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/Nunito-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Nunito-Bold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/spleen-8x16.otf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/spleen-6x12.otf")),
+    let bundled = vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Regular.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Medium.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Bold.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono-Regular.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono-Medium.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono-Bold.otf").as_slice()),
     ];
-    let fonts = match cx.text_system().add_fonts(files) {
+    let mut fonts = match cx.text_system().add_fonts(bundled) {
         Ok(()) => BUNDLED,
         Err(error) => {
             eprintln!("The bundled fonts could not be loaded and system fonts are used ({error})");
             SYSTEM
         }
     };
+
+    let custom_font = system_font_path();
+    if let Ok(bytes) = std::fs::read(&custom_font) {
+        let names_before = cx.text_system().all_font_names();
+        match cx.text_system().add_fonts(vec![Cow::Owned(bytes)]) {
+            Ok(()) => {
+                let names_after = cx.text_system().all_font_names();
+                let added = names_after
+                    .into_iter()
+                    .filter(|name| {
+                        !names_before
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(name))
+                    })
+                    .collect::<Vec<_>>();
+                let requested = std::env::var("WIIU_UI_FONT_FAMILY").ok();
+                let family = requested
+                    .as_deref()
+                    .and_then(|requested| {
+                        added
+                            .iter()
+                            .find(|name| name.eq_ignore_ascii_case(requested))
+                    })
+                    .or_else(|| (added.len() == 1).then(|| &added[0]));
+                if let Some(family) = family {
+                    fonts.interface = Cow::Owned(family.clone());
+                    let _ = SYSTEM_FONT_LOADED.set(true);
+                } else {
+                    eprintln!(
+                        "The local Wii U font at {} registered no unambiguous family. Set WIIU_UI_FONT_FAMILY to one of the font families it adds.",
+                        custom_font.display()
+                    );
+                    let _ = SYSTEM_FONT_LOADED.set(false);
+                }
+            }
+            Err(error) => {
+                eprintln!(
+                    "The optional Wii U font at {} could not be loaded ({error}); using the bundled interface font.",
+                    custom_font.display()
+                );
+                let _ = SYSTEM_FONT_LOADED.set(false);
+            }
+        }
+    } else {
+        let _ = SYSTEM_FONT_LOADED.set(false);
+    }
     let _ = FONTS.set(fonts);
+}
+
+pub fn system_font_loaded() -> bool {
+    SYSTEM_FONT_LOADED.get().copied().unwrap_or(false)
 }
 
 fn fonts() -> &'static Fonts {
     FONTS.get().unwrap_or(&SYSTEM)
 }
 
-/// Interface text
 pub fn interface_font() -> &'static str {
-    fonts().interface
+    fonts().interface.as_ref()
 }
 
-/// Addresses, hex, logs and registers
 pub fn data_font() -> &'static str {
     fonts().data
 }
@@ -150,17 +274,14 @@ pub fn data_size() -> Pixels {
     px(fonts().data_size)
 }
 
-/// The width of a character of the data font
 pub fn data_char_width() -> f32 {
     fonts().data_size * fonts().char_aspect
 }
 
-/// The width of a character of the smaller data font
 pub fn data_small_char_width() -> f32 {
     fonts().data_small_size * fonts().char_aspect
 }
 
-/// The smaller data: times, tags and badges
 pub fn data_small_font() -> &'static str {
     fonts().data_small
 }

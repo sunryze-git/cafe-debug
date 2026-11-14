@@ -13,7 +13,7 @@ use crate::connection::{Connection, Request};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, destructive, empty_state, labelled};
+use crate::widgets::{button, chip, destructive, dimmed, empty_state, labelled};
 
 const BYTES_PER_ROW: usize = 16;
 const DEFAULT_ADDRESS: &str = "0x50000000";
@@ -761,7 +761,7 @@ impl Render for MemoryView {
             .map_or(0, |dump| dump.bytes.len().div_ceil(BYTES_PER_ROW));
         let enabled = self.connected && self.pending_id.is_none();
         let tint = theme::mint();
-        let mut controls = div()
+        let mut read_controls = div()
             .flex()
             .flex_wrap()
             .flex_none()
@@ -780,20 +780,38 @@ impl Render for MemoryView {
                     } else if self.pending_id.is_some() {
                         "Reading…"
                     } else {
-                        "Offline"
+                        "Read"
                     },
                 )
+                .when(!enabled, dimmed)
                 .when(enabled, |button| {
                     button.on_click(cx.listener(|view, _, _, cx| view.read(cx)))
                 }),
             );
-        controls = controls
-            .child(button("memory-prev", "‹ Page").when(enabled, |button| {
-                button.on_click(cx.listener(|view, _, _, cx| view.page(-1, cx)))
-            }))
-            .child(button("memory-next", "Page ›").when(enabled, |button| {
-                button.on_click(cx.listener(|view, _, _, cx| view.page(1, cx)))
-            }))
+        read_controls = read_controls
+            .child(
+                button("memory-prev", "Previous page")
+                    .when(!enabled, dimmed)
+                    .when(enabled, |button| {
+                        button.on_click(cx.listener(|view, _, _, cx| view.page(-1, cx)))
+                    }),
+            )
+            .child(
+                button("memory-next", "Next page")
+                    .when(!enabled, dimmed)
+                    .when(enabled, |button| {
+                        button.on_click(cx.listener(|view, _, _, cx| view.page(1, cx)))
+                    }),
+            );
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .items_end()
+            .gap_2()
+            .p_3()
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
             .child(labelled("Find pattern", self.find.clone()))
             .child(
                 button(
@@ -808,29 +826,36 @@ impl Render for MemoryView {
                 })),
             )
             .child(
-                button("memory-find-next", "Find next").when(self.dump.is_some(), |button| {
-                    button.on_click(cx.listener(|view, _, _, cx| view.find_next(cx)))
-                }),
+                button("memory-find-next", "Find next")
+                    .when(self.dump.is_none(), dimmed)
+                    .when(self.dump.is_some(), |button| {
+                        button.on_click(cx.listener(|view, _, _, cx| view.find_next(cx)))
+                    }),
             )
             .child(
-                button("memory-copy-hex", "Copy hex").when(self.dump.is_some(), |button| {
-                    button.on_click(cx.listener(|view, _, _, cx| view.copy_hex(cx)))
-                }),
+                button("memory-copy-hex", "Copy hex")
+                    .when(self.dump.is_none(), dimmed)
+                    .when(self.dump.is_some(), |button| {
+                        button.on_click(cx.listener(|view, _, _, cx| view.copy_hex(cx)))
+                    }),
             )
             .child(
-                button("memory-snapshot", "Save snapshot").when(self.dump.is_some(), |button| {
-                    button.on_click(cx.listener(|view, _, _, cx| view.save_baseline(cx)))
-                }),
+                button("memory-snapshot", "Save snapshot")
+                    .when(self.dump.is_none(), dimmed)
+                    .when(self.dump.is_some(), |button| {
+                        button.on_click(cx.listener(|view, _, _, cx| view.save_baseline(cx)))
+                    }),
             )
             .child(
                 button(
                     "memory-compare",
-                    if self.compare_enabled {
+                    if self.compare_enabled && self.baseline.is_some() {
                         "Compare: on"
                     } else {
                         "Compare: off"
                     },
                 )
+                .when(self.baseline.is_none(), dimmed)
                 .when(self.baseline.is_some(), |button| {
                     button.on_click(cx.listener(|view, _, _, cx| {
                         view.compare_enabled = !view.compare_enabled;
@@ -839,9 +864,11 @@ impl Render for MemoryView {
                 }),
             )
             .child(
-                button("memory-export", "Export binary").when(self.dump.is_some(), |button| {
-                    button.on_click(cx.listener(|view, _, _, cx| view.export(cx)))
-                }),
+                button("memory-export", "Export binary")
+                    .when(self.dump.is_none(), dimmed)
+                    .when(self.dump.is_some(), |button| {
+                        button.on_click(cx.listener(|view, _, _, cx| view.export(cx)))
+                    }),
             )
             .child(labelled("Save address", self.bookmark_label.clone()))
             .child(
@@ -880,6 +907,7 @@ impl Render for MemoryView {
             .size_full()
             .p_4()
             .gap_3()
+            .child(read_controls)
             .child(controls);
         if let Some(dump) = &self.dump {
             let changed = self
@@ -1038,7 +1066,13 @@ impl Render for MemoryView {
             );
         }
         if self.dump.is_none() {
-            return content.child(empty_state("No bytes read yet"));
+            return content.child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(empty_state("Read a memory range to inspect its bytes")),
+            );
         }
         content.child(
             div()

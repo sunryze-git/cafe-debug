@@ -719,7 +719,10 @@ impl LogView {
                     .on_click(cx.listener(|view, _, _, cx| view.copy_visible(cx))),
             )
             .child(
-                button("clear-log", "Clear view")
+                button("clear-log", "Clear displayed logs")
+                    .tooltip(crate::widgets::tooltip(
+                        "Clears the current log buffer. Saved sessions are kept.",
+                    ))
                     .on_click(cx.listener(|view, _, _, cx| view.clear(cx))),
             )
             .child(
