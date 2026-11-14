@@ -1,8 +1,11 @@
 //! The connection to the agent. One thread owns the client, since the agent serves one client at a time;
 //! the interface sends it requests and receives updates through channels.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,6 +15,7 @@ use protocol::{Client, Error, Event};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const LED_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -20,6 +24,8 @@ pub enum State {
     /// The agent announced a crash since this connection began
     Crashed,
     Disconnected,
+    /// The user explicitly stopped automatic connection attempts.
+    Paused,
 }
 
 /// What the interface asks of the agent
@@ -28,9 +34,13 @@ pub enum Request {
     /// Connect to another console, as `host` or `host:port`
     SetAddress(String),
     ReadMemory {
+        id: u64,
         address: u32,
         length: u32,
     },
+    RefreshDiagnostics,
+    Disconnect,
+    Reconnect,
     Restart,
     /// Copy the console's fatal log archive into `directory`
     FetchArchive {
@@ -66,42 +76,103 @@ pub enum Update {
         text: String,
     },
     Memory {
+        id: u64,
         address: u32,
         result: Result<Vec<u8>, String>,
     },
+    Regions(Result<Vec<protocol::MemoryRegion>, String>),
+    Led(Result<protocol::LedStatus, String>),
     Restarting,
     Archive(ArchiveUpdate),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct TaggedUpdate {
+    pub generation: u64,
+    pub update: Update,
+}
+
+struct Envelope {
+    generation: u64,
+    request: Request,
+}
+
 #[derive(Clone)]
 pub struct Connection {
-    requests: Sender<Request>,
+    requests: Sender<Envelope>,
+    generation: Arc<AtomicU64>,
+    send_lock: Arc<Mutex<()>>,
 }
 
 impl Connection {
-    pub fn start(address: String) -> (Connection, UnboundedReceiver<Update>) {
+    pub fn start(address: String) -> (Connection, UnboundedReceiver<TaggedUpdate>) {
+        Self::start_with_state(address, false)
+    }
+
+    pub fn start_paused(address: String) -> (Connection, UnboundedReceiver<TaggedUpdate>) {
+        Self::start_with_state(address, true)
+    }
+
+    fn start_with_state(
+        address: String,
+        start_paused: bool,
+    ) -> (Connection, UnboundedReceiver<TaggedUpdate>) {
         let (requests, request_receiver) = mpsc::channel();
         let (update_sender, updates) = unbounded();
+        let generation = Arc::new(AtomicU64::new(0));
         thread::spawn(move || {
             Worker {
                 address,
                 requests: request_receiver,
                 updates: update_sender,
+                start_paused,
+                generation: 0,
             }
             .run()
         });
-        (Connection { requests }, updates)
+        (
+            Connection {
+                requests,
+                generation,
+                send_lock: Arc::new(Mutex::new(())),
+            },
+            updates,
+        )
     }
 
     pub fn send(&self, request: Request) {
-        // The thread only ends with the application
-        let _ = self.requests.send(request);
+        let _lock = self
+            .send_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let generation = if matches!(
+            &request,
+            Request::SetAddress(_) | Request::Disconnect | Request::Reconnect
+        ) {
+            self.generation.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            self.generation.load(Ordering::Acquire)
+        };
+        let _ = self.requests.send(Envelope {
+            generation,
+            request,
+        });
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 }
 
 /// `host` or `host:port`, with the agent's port when there is none
 fn target(address: &str) -> String {
     let address = address.trim();
+    if address.parse::<SocketAddr>().is_ok() {
+        return address.to_string();
+    }
+    if let Ok(IpAddr::V6(_)) = address.parse::<IpAddr>() {
+        return format!("[{address}]:{}", protocol::DEFAULT_PORT);
+    }
     match address.rsplit_once(':') {
         Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
             address.to_string()
@@ -116,19 +187,31 @@ enum Ended {
     AtOnce,
     /// Connect again after a pause
     Lost(String),
+    Paused,
     /// The interface is gone
     Quit,
 }
 
 struct Worker {
     address: String,
-    requests: Receiver<Request>,
-    updates: UnboundedSender<Update>,
+    requests: Receiver<Envelope>,
+    updates: UnboundedSender<TaggedUpdate>,
+    start_paused: bool,
+    generation: u64,
 }
 
 impl Worker {
     fn run(mut self) {
+        if self.start_paused {
+            self.send(Update::State(State::Paused, None));
+            if !self.wait_for_reconnect() {
+                return;
+            }
+        }
         loop {
+            if self.updates.is_closed() {
+                return;
+            }
             self.send(Update::State(State::Connecting, None));
             let ended = match Client::connect(target(&self.address).as_str(), CONNECT_TIMEOUT) {
                 Ok(client) => self.session(client),
@@ -136,6 +219,12 @@ impl Worker {
             };
             match ended {
                 Ended::Quit => return,
+                Ended::Paused => {
+                    self.send(Update::State(State::Paused, None));
+                    if !self.wait_for_reconnect() {
+                        return;
+                    }
+                }
                 Ended::AtOnce => {}
                 Ended::Lost(reason) => {
                     self.send(Update::State(State::Disconnected, Some(reason)));
@@ -148,45 +237,172 @@ impl Worker {
     }
 
     fn send(&self, update: Update) {
-        // The interface is gone when this fails, and the next request read ends the thread
-        let _ = self.updates.unbounded_send(update);
+        let _ = self.updates.unbounded_send(TaggedUpdate {
+            generation: self.generation,
+            update,
+        });
+    }
+
+    fn wait_for_reconnect(&mut self) -> bool {
+        loop {
+            if self.updates.is_closed() {
+                return false;
+            }
+            match self.requests.recv_timeout(POLL_INTERVAL) {
+                Ok(Envelope {
+                    generation,
+                    request: Request::Reconnect,
+                }) => {
+                    self.generation = generation;
+                    return true;
+                }
+                Ok(Envelope {
+                    generation,
+                    request: Request::SetAddress(address),
+                }) => {
+                    self.generation = generation;
+                    self.address = address;
+                    return true;
+                }
+                Ok(Envelope {
+                    generation: _,
+                    request: Request::ReadMemory { id, address, .. },
+                }) => self.send(Update::Memory {
+                    id,
+                    address,
+                    result: Err("not connected".to_string()),
+                }),
+                Ok(Envelope {
+                    request: Request::FetchArchive { .. },
+                    ..
+                }) => self.archive(ArchiveUpdate::Failed(
+                    "The console is not connected".to_string(),
+                )),
+                Ok(Envelope {
+                    generation,
+                    request: Request::Disconnect,
+                }) => {
+                    self.generation = generation;
+                    self.send(Update::State(State::Paused, None));
+                }
+                Ok(Envelope {
+                    request: Request::Restart | Request::RefreshDiagnostics,
+                    ..
+                }) => {}
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return false,
+            }
+        }
     }
 
     /// Waits before the next connection attempt; false when the interface is gone
     fn pause(&mut self) -> bool {
         let until = Instant::now() + RECONNECT_INTERVAL;
         loop {
-            match self
-                .requests
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-            {
-                Ok(Request::SetAddress(address)) => {
+            if self.updates.is_closed() {
+                return false;
+            }
+            match self.requests.recv_timeout(
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(POLL_INTERVAL),
+            ) {
+                Ok(Envelope {
+                    generation,
+                    request: Request::SetAddress(address),
+                }) => {
+                    self.generation = generation;
                     self.address = address;
                     return true;
                 }
-                Ok(Request::ReadMemory { address, .. }) => self.send(Update::Memory {
+                Ok(Envelope {
+                    request: Request::ReadMemory { id, address, .. },
+                    ..
+                }) => self.send(Update::Memory {
+                    id,
                     address,
                     result: Err("not connected".to_string()),
                 }),
-                Ok(Request::Restart) => {}
-                Ok(Request::FetchArchive { .. }) => self.archive(ArchiveUpdate::Failed(
+                Ok(Envelope {
+                    request: Request::Restart | Request::RefreshDiagnostics,
+                    ..
+                }) => {}
+                Ok(Envelope {
+                    generation,
+                    request: Request::Disconnect,
+                }) => {
+                    self.generation = generation;
+                    self.send(Update::State(State::Paused, None));
+                    return self.wait_for_reconnect();
+                }
+                Ok(Envelope {
+                    generation,
+                    request: Request::Reconnect,
+                }) => {
+                    self.generation = generation;
+                    return true;
+                }
+                Ok(Envelope {
+                    request: Request::FetchArchive { .. },
+                    ..
+                }) => self.archive(ArchiveUpdate::Failed(
                     "The console is not connected".to_string(),
                 )),
-                Err(RecvTimeoutError::Timeout) => return true,
+                Err(RecvTimeoutError::Timeout) if Instant::now() >= until => return true,
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return false,
             }
         }
     }
 
     fn session(&mut self, mut client: Client) -> Ended {
-        match self.open(&mut client) {
-            Ok(()) => {}
+        let mut led_poll;
+        let mut poll_led = match self.open(&mut client) {
+            Ok(poll_led) => poll_led,
             Err(error) => return Ended::Lost(error.to_string()),
-        }
+        };
+        led_poll = Instant::now() + LED_POLL_INTERVAL;
         loop {
+            if self.updates.is_closed() {
+                return Ended::Quit;
+            }
             loop {
                 match self.requests.try_recv() {
-                    Ok(request) => match self.handle(&mut client, request) {
+                    Ok(Envelope {
+                        generation,
+                        request: Request::Disconnect,
+                    }) => {
+                        self.generation = generation;
+                        return Ended::Paused;
+                    }
+                    Ok(Envelope {
+                        generation,
+                        request: Request::Reconnect,
+                    }) => {
+                        self.generation = generation;
+                        return Ended::AtOnce;
+                    }
+                    Ok(Envelope {
+                        generation,
+                        request: Request::SetAddress(address),
+                    }) => {
+                        self.generation = generation;
+                        self.address = address;
+                        return Ended::AtOnce;
+                    }
+                    Ok(Envelope {
+                        generation,
+                        request: Request::RefreshDiagnostics,
+                    }) => {
+                        self.generation = generation;
+                        self.refresh_regions(&mut client);
+                        poll_led = self.refresh_led(&mut client);
+                        led_poll = Instant::now() + LED_POLL_INTERVAL;
+                    }
+                    Ok(Envelope {
+                        generation,
+                        request,
+                    }) => match self.handle(&mut client, generation, request) {
                         Ok(None) => {}
                         Ok(Some(ended)) => return ended,
                         Err(error) => return Ended::Lost(error.to_string()),
@@ -205,18 +421,47 @@ impl Worker {
                 Ok(None) => {}
                 Err(error) => return Ended::Lost(error.to_string()),
             }
+            if poll_led && Instant::now() >= led_poll {
+                poll_led = self.refresh_led(&mut client);
+                led_poll = Instant::now() + LED_POLL_INTERVAL;
+            }
         }
     }
 
     /// Hello, then the last crash
-    fn open(&self, client: &mut Client) -> Result<(), Error> {
+    fn open(&self, client: &mut Client) -> Result<bool, Error> {
         let info = client.hello()?;
         self.send(Update::Agent {
             name: info.name,
             version: info.version,
         });
         self.send(Update::State(State::Connected, None));
-        self.report_crash(client)
+        self.refresh_regions(client);
+        let poll_led = self.refresh_led(client);
+        let report = client.crash_report()?;
+        let crashed = report.number > 0;
+        self.send(Update::Crash {
+            number: report.number,
+            text: report.text,
+        });
+        if crashed {
+            self.send(Update::State(State::Crashed, None));
+        }
+        Ok(poll_led)
+    }
+
+    fn refresh_regions(&self, client: &mut Client) {
+        let result = client.memory_regions().map_err(|error| error.to_string());
+        self.send(Update::Regions(result));
+    }
+
+    /// Returns whether periodic polling should continue.
+    fn refresh_led(&self, client: &mut Client) -> bool {
+        let status = client.led_status();
+        let unsupported = matches!(&status, Err(Error::Agent(protocol::ErrorCode::UnknownType)));
+        let result = status.map_err(|error| error.to_string());
+        self.send(Update::Led(result));
+        !unsupported
     }
 
     fn report_crash(&self, client: &mut Client) -> Result<(), Error> {
@@ -229,13 +474,18 @@ impl Worker {
     }
 
     /// An error ends the session; `Some` ends it on purpose
-    fn handle(&mut self, client: &mut Client, request: Request) -> Result<Option<Ended>, Error> {
+    fn handle(
+        &mut self,
+        client: &mut Client,
+        generation: u64,
+        request: Request,
+    ) -> Result<Option<Ended>, Error> {
         match request {
-            Request::SetAddress(address) => {
-                self.address = address;
-                return Ok(Some(Ended::AtOnce));
-            }
-            Request::ReadMemory { address, length } => {
+            Request::ReadMemory {
+                id,
+                address,
+                length,
+            } => {
                 let result = match client.read_memory(address, length) {
                     Ok(bytes) => Ok(bytes),
                     Err(
@@ -243,13 +493,23 @@ impl Worker {
                     ) => Err(error.to_string()),
                     Err(error) => return Err(error),
                 };
-                self.send(Update::Memory { address, result });
+                self.generation = generation;
+                self.send(Update::Memory {
+                    id,
+                    address,
+                    result,
+                });
             }
             Request::Restart => {
                 client.restart()?;
+                self.generation = generation;
                 self.send(Update::Restarting);
             }
             Request::FetchArchive { directory } => self.fetch_archive(client, &directory)?,
+            Request::SetAddress(_)
+            | Request::RefreshDiagnostics
+            | Request::Disconnect
+            | Request::Reconnect => unreachable!(),
         }
         Ok(None)
     }
@@ -343,7 +603,7 @@ mod tests {
         }
     }
 
-    fn serve(stream: &mut TcpStream, push_crash: bool, lists_refused: bool) {
+    fn serve(stream: &mut TcpStream, push_crash: bool, lists_refused: bool, unsupported: bool) {
         loop {
             let frame = match Frame::read_from(stream) {
                 Ok(frame) => frame,
@@ -364,6 +624,17 @@ mod tests {
                 }
                 Wire::ReadMemory { .. } => Message::ReadMemory(MemoryRead::Refused),
                 Wire::Restart => Message::Restarting,
+                Wire::MemoryRegions if unsupported => {
+                    Message::Error(protocol::ErrorCode::UnknownType)
+                }
+                Wire::MemoryRegions => Message::MemoryRegions(Vec::new()),
+                Wire::LedStatus if unsupported => Message::Error(protocol::ErrorCode::UnknownType),
+                Wire::LedStatus => Message::LedStatus(protocol::LedStatus {
+                    state: protocol::LedState::Waiting,
+                    last_error: 0,
+                    transitions: 0,
+                    value: 0,
+                }),
                 Wire::ListSystemLogs => {
                     let refused = lists_refused.then_some((REFUSED, &[][..]));
                     Message::SystemLogs(LogList::Files(
@@ -411,12 +682,17 @@ mod tests {
             for _ in 0..dropped_connections {
                 drop(listener.accept().unwrap());
             }
-            serve(&mut listener.accept().unwrap().0, push_crash, lists_refused);
+            serve(
+                &mut listener.accept().unwrap().0,
+                push_crash,
+                lists_refused,
+                false,
+            );
         });
         address
     }
 
-    fn next(updates: &mut UnboundedReceiver<Update>) -> Update {
+    fn next_tagged(updates: &mut UnboundedReceiver<TaggedUpdate>) -> TaggedUpdate {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             match updates.try_recv() {
@@ -430,7 +706,11 @@ mod tests {
         }
     }
 
-    fn connect_to(address: SocketAddr) -> (Connection, UnboundedReceiver<Update>) {
+    fn next(updates: &mut UnboundedReceiver<TaggedUpdate>) -> Update {
+        next_tagged(updates).update
+    }
+
+    fn connect_to(address: SocketAddr) -> (Connection, UnboundedReceiver<TaggedUpdate>) {
         let (connection, mut updates) = Connection::start(address.to_string());
         assert_eq!(next(&mut updates), Update::State(State::Connecting, None));
         (connection, updates)
@@ -447,6 +727,8 @@ mod tests {
             }
         );
         assert_eq!(next(&mut updates), Update::State(State::Connected, None));
+        assert_eq!(next(&mut updates), Update::Regions(Ok(Vec::new())));
+        assert!(matches!(next(&mut updates), Update::Led(Ok(_))));
         assert_eq!(
             next(&mut updates),
             Update::Crash {
@@ -457,30 +739,86 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_diagnostics_are_reported_without_dropping_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            serve(&mut listener.accept().unwrap().0, false, false, true);
+        });
+        let (connection, mut updates) = connect_to(address);
+        assert!(matches!(next(&mut updates), Update::Agent { .. }));
+        assert_eq!(next(&mut updates), Update::State(State::Connected, None));
+        assert!(matches!(next(&mut updates), Update::Regions(Err(_))));
+        assert!(matches!(next(&mut updates), Update::Led(Err(_))));
+        assert!(matches!(
+            next(&mut updates),
+            Update::Crash { number: 0, .. }
+        ));
+        connection.send(Request::ReadMemory {
+            id: 83,
+            address: 0x10,
+            length: 1,
+        });
+        assert_eq!(
+            next(&mut updates),
+            Update::Memory {
+                id: 83,
+                address: 0x10,
+                result: Ok(vec![7]),
+            }
+        );
+    }
+
+    #[test]
+    fn a_crash_already_present_on_connect_sets_crashed_state() {
+        let (_connection, mut updates) = connect_to(mock_agent(true, 0));
+        for _ in 0..4 {
+            next(&mut updates);
+        }
+        assert_eq!(
+            next(&mut updates),
+            Update::Crash {
+                number: 1,
+                text: "crash text".into(),
+            }
+        );
+        assert_eq!(next(&mut updates), Update::State(State::Crashed, None));
+    }
+
+    #[test]
     fn reads_are_answered_and_refusals_are_messages() {
         let (connection, mut updates) = connect_to(mock_agent(false, 0));
-        for _ in 0..3 {
+        for _ in 0..5 {
             next(&mut updates);
         }
         connection.send(Request::ReadMemory {
+            id: 41,
             address: 0x10,
             length: 4,
         });
         assert_eq!(
             next(&mut updates),
             Update::Memory {
+                id: 41,
                 address: 0x10,
                 result: Ok(vec![7; 4])
             }
         );
         connection.send(Request::ReadMemory {
+            id: 42,
             address: 0x200,
             length: 4,
         });
-        let Update::Memory { address, result } = next(&mut updates) else {
+        let Update::Memory {
+            id,
+            address,
+            result,
+        } = next(&mut updates)
+        else {
             panic!("not a memory update");
         };
         assert_eq!(address, 0x200);
+        assert_eq!(id, 42);
         assert!(result.unwrap_err().contains("0x00000200"));
     }
 
@@ -494,7 +832,7 @@ mod tests {
     /// The updates of one fetch, up to its end
     fn fetch(
         connection: &Connection,
-        updates: &mut UnboundedReceiver<Update>,
+        updates: &mut UnboundedReceiver<TaggedUpdate>,
         directory: &Path,
     ) -> Vec<ArchiveUpdate> {
         connection.send(Request::FetchArchive {
@@ -517,7 +855,7 @@ mod tests {
     fn a_fetch_reports_progress_and_changes_only_what_differs() {
         let directory = scratch_directory("fetch");
         let (connection, mut updates) = connect_to(mock_agent(false, 0));
-        for _ in 0..3 {
+        for _ in 0..5 {
             next(&mut updates);
         }
         let progress = |done| ArchiveUpdate::Progress { done, total: 2 };
@@ -563,7 +901,7 @@ mod tests {
     fn a_file_the_agent_refuses_ends_the_fetch_and_not_the_connection() {
         let directory = scratch_directory("refused");
         let (connection, mut updates) = connect_to(mock_agent_with(false, 0, true));
-        for _ in 0..3 {
+        for _ in 0..5 {
             next(&mut updates);
         }
         let Some(ArchiveUpdate::Failed(reason)) =
@@ -576,10 +914,11 @@ mod tests {
         assert!(!directory.join(REFUSED).exists());
 
         connection.send(Request::ReadMemory {
+            id: 44,
             address: 0x10,
             length: 1,
         });
-        assert!(matches!(next(&mut updates), Update::Memory { .. }));
+        assert!(matches!(next(&mut updates), Update::Memory { id: 44, .. }));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -588,7 +927,7 @@ mod tests {
         let directory = scratch_directory("unwritable");
         std::fs::write(&directory, "a file where the directory should be").unwrap();
         let (connection, mut updates) = connect_to(mock_agent(false, 0));
-        for _ in 0..3 {
+        for _ in 0..5 {
             next(&mut updates);
         }
         let Some(ArchiveUpdate::Failed(_)) = fetch(&connection, &mut updates, &directory).pop()
@@ -601,9 +940,18 @@ mod tests {
     #[test]
     fn a_pushed_crash_is_reported_and_read() {
         let (_connection, mut updates) = connect_to(mock_agent(true, 0));
-        for _ in 0..3 {
-            next(&mut updates);
-        }
+        assert!(matches!(next(&mut updates), Update::Agent { .. }));
+        assert_eq!(next(&mut updates), Update::State(State::Connected, None));
+        assert_eq!(next(&mut updates), Update::Regions(Ok(Vec::new())));
+        assert!(matches!(next(&mut updates), Update::Led(Ok(_))));
+        assert_eq!(
+            next(&mut updates),
+            Update::Crash {
+                number: 1,
+                text: "crash text".into(),
+            }
+        );
+        assert_eq!(next(&mut updates), Update::State(State::Crashed, None));
         assert_eq!(next(&mut updates), Update::State(State::Crashed, None));
         assert_eq!(
             next(&mut updates),
@@ -636,12 +984,14 @@ mod tests {
             Update::State(State::Disconnected, Some(_))
         ));
         connection.send(Request::ReadMemory {
+            id: 45,
             address: 0x10,
             length: 4,
         });
         assert_eq!(
             next(&mut updates),
             Update::Memory {
+                id: 45,
                 address: 0x10,
                 result: Err("not connected".into())
             }
@@ -649,9 +999,164 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_start_does_not_connect_until_reconnected() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (connection, mut updates) = Connection::start_paused(address.to_string());
+        let paused = next_tagged(&mut updates);
+        assert_eq!(paused.generation, 0);
+        assert_eq!(paused.update, Update::State(State::Paused, None));
+        thread::sleep(Duration::from_millis(100));
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+
+        connection.send(Request::Reconnect);
+        assert_eq!(connection.generation(), 1);
+        let (mut stream, _) = loop {
+            match listener.accept() {
+                Ok(accepted) => break accepted,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10))
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        thread::spawn(move || serve(&mut stream, false, false, false));
+        let connecting = next_tagged(&mut updates);
+        assert_eq!(connecting.generation, 1);
+        assert_eq!(connecting.update, Update::State(State::Connecting, None));
+        assert!(matches!(next(&mut updates), Update::Agent { .. }));
+    }
+
+    #[test]
+    fn disconnect_while_paused_acknowledges_each_generation_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (connection, mut updates) = Connection::start_paused(address.to_string());
+        assert_eq!(
+            next_tagged(&mut updates),
+            TaggedUpdate {
+                generation: 0,
+                update: Update::State(State::Paused, None),
+            }
+        );
+
+        for generation in 1..=2 {
+            connection.send(Request::Disconnect);
+            assert_eq!(connection.generation(), generation);
+            assert_eq!(
+                next_tagged(&mut updates),
+                TaggedUpdate {
+                    generation,
+                    update: Update::State(State::Paused, None),
+                }
+            );
+        }
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+    }
+
+    #[test]
+    fn disconnect_pauses_and_reconnect_resumes_the_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for _ in 0..2 {
+                serve(&mut listener.accept().unwrap().0, false, false, false);
+            }
+        });
+        let (connection, mut updates) = connect_to(address);
+        for _ in 0..5 {
+            next(&mut updates);
+        }
+        connection.send(Request::Disconnect);
+        let paused = next_tagged(&mut updates);
+        assert_eq!(paused.generation, 1);
+        assert_eq!(paused.update, Update::State(State::Paused, None));
+        connection.send(Request::ReadMemory {
+            id: 84,
+            address: 0x20,
+            length: 2,
+        });
+        assert_eq!(
+            next(&mut updates),
+            Update::Memory {
+                id: 84,
+                address: 0x20,
+                result: Err("not connected".into()),
+            }
+        );
+        connection.send(Request::Reconnect);
+        let connecting = next_tagged(&mut updates);
+        assert_eq!(connecting.generation, 2);
+        assert_eq!(connecting.update, Update::State(State::Connecting, None));
+        assert!(matches!(next(&mut updates), Update::Agent { .. }));
+    }
+
+    #[test]
+    fn updates_from_the_previous_target_keep_the_old_generation() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (crash_report_seen, wait_for_crash_report) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            loop {
+                let frame = Frame::read_from(&mut stream).unwrap();
+                let reply = match Wire::from_frame(&frame).unwrap() {
+                    Wire::Hello => Message::Hello {
+                        version: 1,
+                        name: "old agent".into(),
+                    },
+                    Wire::MemoryRegions => Message::MemoryRegions(Vec::new()),
+                    Wire::LedStatus => Message::LedStatus(protocol::LedStatus {
+                        state: protocol::LedState::Waiting,
+                        last_error: 0,
+                        transitions: 0,
+                        value: 0,
+                    }),
+                    Wire::CrashReport => {
+                        crash_report_seen.send(()).unwrap();
+                        thread::sleep(Duration::from_millis(100));
+                        Message::CrashReport {
+                            number: 0,
+                            text: "no crash".into(),
+                        }
+                    }
+                    _ => panic!("unexpected request"),
+                };
+                reply.to_frame().write_to(&mut stream).unwrap();
+            }
+        });
+
+        let (connection, mut updates) = Connection::start(address.to_string());
+        let initial = next_tagged(&mut updates);
+        assert_eq!(initial.generation, 0);
+        assert_eq!(initial.update, Update::State(State::Connecting, None));
+        wait_for_crash_report
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        connection.send(Request::SetAddress("127.0.0.1:1".into()));
+        assert_eq!(connection.generation(), 1);
+
+        let mut saw_old_update = false;
+        loop {
+            let update = next_tagged(&mut updates);
+            if update.generation == 1 {
+                assert_eq!(update.update, Update::State(State::Connecting, None));
+                break;
+            }
+            assert_eq!(update.generation, 0);
+            saw_old_update = true;
+        }
+        assert!(saw_old_update, "the mock agent sent no pre-switch updates");
+    }
+
+    #[test]
     fn target_adds_the_agents_port() {
         assert_eq!(target("192.168.1.20"), "192.168.1.20:7970");
         assert_eq!(target(" wiiu "), "wiiu:7970");
         assert_eq!(target("wiiu:99"), "wiiu:99");
+        assert_eq!(target("::1"), "[::1]:7970");
+        assert_eq!(target("[::1]:99"), "[::1]:99");
     }
 }

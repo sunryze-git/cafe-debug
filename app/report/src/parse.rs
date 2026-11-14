@@ -113,6 +113,40 @@ fn previous_text(lines: &[Line], before: usize) -> Option<usize> {
         .find(|&index| !lines[index].text.trim_end_matches(' ').is_empty())
 }
 
+/// Finds a nearby kernel cause without mistaking a previous thread's report for this one.
+fn cause_before_context(lines: &[Line], before: usize) -> Option<usize> {
+    let mut nearest = None;
+    let mut examined = 0;
+    for index in (0..before).rev() {
+        let text = lines[index].text.trim_end_matches(' ');
+        if text.starts_with("--Proc") || text.contains(MARKER) {
+            break;
+        }
+        if text.trim().is_empty() {
+            continue;
+        }
+        examined += 1;
+        nearest.get_or_insert(index);
+        if text.starts_with("OSPanic") || is_core_cause(text) {
+            return Some(index);
+        }
+        if examined == 16 {
+            break;
+        }
+    }
+    nearest
+}
+
+fn is_core_cause(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("Core") else {
+        return false;
+    };
+    let digits = rest
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(rest.len());
+    digits > 0 && rest[digits..].starts_with(':')
+}
+
 fn log_lines(lines: &[Line]) -> Vec<String> {
     let mut log: Vec<String> = lines
         .iter()
@@ -255,7 +289,7 @@ fn parse_stack_line(text: &str, first: bool, report: &mut Report) {
 }
 
 fn parse_context(lines: &[Line], context: usize, end: usize, report: &mut Report) {
-    match previous_text(lines, context) {
+    match cause_before_context(lines, context) {
         Some(cause) => parse_cause(lines, cause, report),
         None => report.kind = Kind::Exception,
     }
@@ -368,6 +402,42 @@ mod tests {
         assert_eq!(report.facts(), "safe.rpx, core 1, pid 15, uptime 00:00:47");
         assert_eq!(report.crash_count, None);
         assert!(report.log.is_empty());
+    }
+
+    #[test]
+    fn memory_cause_preceding_foreground_bucket_diagnostics_is_preserved() {
+        let text = stamped(&[
+            "00;00;47;100: Core1: Instruction at 0x01032314 (from SRR0) invalid access of 0xE2800000 (value from DAR)",
+            "00;00;47;100: ***",
+            "00;00;47;100: *** Illegal access of Foreground Bucket (0xE0000000 - 0xE4000000)",
+            "00;00;47;100: *** while current process is in Background.",
+            "00;00;47;100: ***",
+            "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 --------------------",
+            "00;00;47;100: SRR0  = 0x01032314 coreinit.rpl|$TEXT+0x32314",
+            "00:00:47:314: COS encountered unrecoverable error...",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Memory);
+        assert_eq!(report.address, 0xe280_0000);
+        assert!(report.message.starts_with("Core1: Instruction"));
+        assert_eq!(report.crash.as_ref().unwrap().module, "coreinit.rpl");
+    }
+
+    #[test]
+    fn a_cause_from_an_earlier_thread_or_crash_marker_is_not_reused() {
+        let text = stamped(&[
+            "00;00;46;000: Core1: Instruction at 0x01000000 (from SRR0) invalid access of 0xDEADBEEF (value from DAR)",
+            "00;00;46;001: --Proc14-Core1--------- OSContext 0x10000000 --------------------",
+            "00;00;46;002: prior report ended",
+            "00:00:46:003: COS encountered unrecoverable error...",
+            "00;00;47;100: Current thread diagnostics",
+            "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 --------------------",
+            "00;00;47;100: SRR0  = 0x01032314 coreinit.rpl|$TEXT+0x32314",
+            "00:00:47:314: COS encountered unrecoverable error...",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Exception);
+        assert_eq!(report.message, "Current thread diagnostics");
     }
 
     #[test]

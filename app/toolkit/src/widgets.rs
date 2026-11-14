@@ -50,10 +50,7 @@ pub fn dimmed(button: Stateful<Div>) -> Stateful<Div> {
 
 /// A button for what cannot be undone
 pub fn destructive(button: Stateful<Div>) -> Stateful<Div> {
-    button
-        .bg(theme::nose())
-        .text_color(theme::ink())
-        .hover(|style| style.opacity(0.85))
+    button.bg(theme::nose()).text_color(theme::ink())
 }
 
 /// A switch in a row of filters; `tint` colours the label while it is on
@@ -141,4 +138,14 @@ pub fn notice_bar(text: impl Into<SharedString>) -> Div {
         .bg(theme::panel())
         .child(div().text_color(theme::value()).child(text.into()))
         .child(div().flex_1())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destructive_button_can_be_constructed() {
+        let _ = destructive(button("remove-bookmark", "Remove"));
+    }
 }

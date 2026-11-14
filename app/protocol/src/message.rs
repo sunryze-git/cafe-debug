@@ -14,12 +14,16 @@ pub mod kind {
     pub const RESTART: u8 = 0x04;
     pub const LIST_SYSTEM_LOGS: u8 = 0x05;
     pub const READ_SYSTEM_LOG: u8 = 0x06;
+    pub const MEMORY_REGIONS: u8 = 0x07;
+    pub const LED_STATUS: u8 = 0x08;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
     pub const RESTART_REPLY: u8 = 0x84;
     pub const LIST_SYSTEM_LOGS_REPLY: u8 = 0x85;
     pub const READ_SYSTEM_LOG_REPLY: u8 = 0x86;
+    pub const MEMORY_REGIONS_REPLY: u8 = 0x87;
+    pub const LED_STATUS_REPLY: u8 = 0x88;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -32,6 +36,37 @@ const LOG_STATUS_REFUSED: u32 = 1;
 const READ_LOG_HEADER: usize = 9;
 /// u32 size, two 8-byte times, u8 name length
 const LOG_FILE_HEADER: usize = 21;
+const MEMORY_REGION_SIZE: usize = 12;
+const LED_STATUS_SIZE: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedState {
+    Waiting,
+    Starting,
+    Alternating,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedStatus {
+    pub state: LedState,
+    pub last_error: i32,
+    pub transitions: u32,
+    pub value: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadMethod {
+    KernelRead32,
+    McpLoads,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryRegion {
+    pub start: u32,
+    pub end_exclusive: u32,
+    pub method: ReadMethod,
+}
 
 /// What the PC asks of the agent
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +85,8 @@ pub enum Request {
         length: u32,
         name: String,
     },
+    MemoryRegions,
+    LedStatus,
 }
 
 /// A file of the console's log archive, with the time words of its directory entry as they are
@@ -101,6 +138,8 @@ pub enum Message {
     Restarting,
     SystemLogs(LogList),
     SystemLog(LogRead),
+    MemoryRegions(Vec<MemoryRegion>),
+    LedStatus(LedStatus),
     Crash { number: u32 },
     Error(ErrorCode),
 }
@@ -192,6 +231,53 @@ fn decode_log_list(payload: &[u8]) -> Option<Message> {
         .then_some(Message::SystemLogs(LogList::Files(files)))
 }
 
+fn encode_memory_regions(regions: &[MemoryRegion]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(4 + regions.len() * MEMORY_REGION_SIZE);
+    payload.extend_from_slice(&(regions.len() as u32).to_be_bytes());
+    for region in regions {
+        payload.extend_from_slice(&region.start.to_be_bytes());
+        payload.extend_from_slice(&region.end_exclusive.to_be_bytes());
+        payload.extend_from_slice(
+            &(match region.method {
+                ReadMethod::KernelRead32 => 0u32,
+                ReadMethod::McpLoads => 1u32,
+            })
+            .to_be_bytes(),
+        );
+    }
+    payload
+}
+
+fn decode_memory_regions(payload: &[u8]) -> Option<Vec<MemoryRegion>> {
+    if payload.len() < 4 {
+        return None;
+    }
+    let count = word(payload) as usize;
+    let expected = 4usize.checked_add(count.checked_mul(MEMORY_REGION_SIZE)?)?;
+    if payload.len() != expected {
+        return None;
+    }
+    let mut regions = Vec::with_capacity(count);
+    for entry in payload[4..].chunks_exact(MEMORY_REGION_SIZE) {
+        let start = word(entry);
+        let end_exclusive = word(&entry[4..]);
+        if end_exclusive <= start {
+            return None;
+        }
+        let method = match word(&entry[8..]) {
+            0 => ReadMethod::KernelRead32,
+            1 => ReadMethod::McpLoads,
+            _ => return None,
+        };
+        regions.push(MemoryRegion {
+            start,
+            end_exclusive,
+            method,
+        });
+    }
+    Some(regions)
+}
+
 impl Request {
     pub fn to_frame(&self) -> Frame {
         match self {
@@ -216,6 +302,8 @@ impl Request {
                 payload.extend_from_slice(name);
                 Frame::new(kind::READ_SYSTEM_LOG, payload)
             }
+            Request::MemoryRegions => Frame::new(kind::MEMORY_REGIONS, Vec::new()),
+            Request::LedStatus => Frame::new(kind::LED_STATUS, Vec::new()),
         }
     }
 
@@ -241,13 +329,17 @@ impl Request {
                     name: String::from_utf8_lossy(&frame.payload[READ_LOG_HEADER..]).into_owned(),
                 })
             }
+            (kind::MEMORY_REGIONS, 0) => Ok(Request::MemoryRegions),
+            (kind::LED_STATUS, 0) => Ok(Request::LedStatus),
             (
                 kind::HELLO
                 | kind::READ_MEMORY
                 | kind::CRASH_REPORT
                 | kind::RESTART
                 | kind::LIST_SYSTEM_LOGS
-                | kind::READ_SYSTEM_LOG,
+                | kind::READ_SYSTEM_LOG
+                | kind::MEMORY_REGIONS
+                | kind::LED_STATUS,
                 _,
             ) => Err(bad_payload(frame)),
             (other, _) => Err(Error::UnknownType(other)),
@@ -300,6 +392,23 @@ impl Message {
                 payload.extend_from_slice(bytes);
                 Frame::new(kind::READ_SYSTEM_LOG_REPLY, payload)
             }
+            Message::MemoryRegions(regions) => {
+                Frame::new(kind::MEMORY_REGIONS_REPLY, encode_memory_regions(regions))
+            }
+            Message::LedStatus(status) => {
+                let mut payload = match status.state {
+                    LedState::Waiting => 0u32,
+                    LedState::Starting => 1,
+                    LedState::Alternating => 2,
+                    LedState::Failed => 3,
+                }
+                .to_be_bytes()
+                .to_vec();
+                payload.extend_from_slice(&status.last_error.to_be_bytes());
+                payload.extend_from_slice(&status.transitions.to_be_bytes());
+                payload.extend_from_slice(&u32::from(status.value).to_be_bytes());
+                Frame::new(kind::LED_STATUS_REPLY, payload)
+            }
             Message::Crash { number } => Frame::new(kind::CRASH, number.to_be_bytes().to_vec()),
             Message::Error(code) => Frame::new(kind::ERROR, code.to_u32().to_be_bytes().to_vec()),
         }
@@ -336,6 +445,28 @@ impl Message {
                 status if payload.len() == 4 => Ok(Message::SystemLog(LogRead::Failed(status))),
                 _ => Err(bad_payload(frame)),
             },
+            kind::MEMORY_REGIONS_REPLY => decode_memory_regions(payload)
+                .map(Message::MemoryRegions)
+                .ok_or_else(|| bad_payload(frame)),
+            kind::LED_STATUS_REPLY if payload.len() == LED_STATUS_SIZE => {
+                let state = match word(payload) {
+                    0 => LedState::Waiting,
+                    1 => LedState::Starting,
+                    2 => LedState::Alternating,
+                    3 => LedState::Failed,
+                    _ => return Err(bad_payload(frame)),
+                };
+                let value = word(&payload[12..]);
+                if value > u32::from(u8::MAX) {
+                    return Err(bad_payload(frame));
+                }
+                Ok(Message::LedStatus(LedStatus {
+                    state,
+                    last_error: i32::from_be_bytes(payload[4..8].try_into().unwrap()),
+                    transitions: word(&payload[8..]),
+                    value: value as u8,
+                }))
+            }
             kind::CRASH if payload.len() == 4 => Ok(Message::Crash {
                 number: word(payload),
             }),
@@ -348,6 +479,7 @@ impl Message {
             | kind::RESTART_REPLY
             | kind::LIST_SYSTEM_LOGS_REPLY
             | kind::READ_SYSTEM_LOG_REPLY
+            | kind::LED_STATUS_REPLY
             | kind::CRASH
             | kind::ERROR => Err(bad_payload(frame)),
             other => Err(Error::UnknownType(other)),
@@ -388,6 +520,8 @@ mod tests {
             length: 0x10000,
             name: "87.log".into(),
         });
+        request_round_trip(Request::MemoryRegions);
+        request_round_trip(Request::LedStatus);
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {
@@ -412,6 +546,85 @@ mod tests {
         message_round_trip(Message::SystemLog(LogRead::Data(Vec::new())));
         message_round_trip(Message::SystemLog(LogRead::Refused));
         message_round_trip(Message::SystemLog(LogRead::Failed(0xfffc_ffe9)));
+    }
+
+    #[test]
+    fn memory_regions_round_trip_and_validate_wire_data() {
+        let regions = vec![
+            MemoryRegion {
+                start: 0,
+                end_exclusive: 0x0200_0000,
+                method: ReadMethod::KernelRead32,
+            },
+            MemoryRegion {
+                start: 0x5000_0000,
+                end_exclusive: 0x9000_0000,
+                method: ReadMethod::McpLoads,
+            },
+        ];
+        message_round_trip(Message::MemoryRegions(regions.clone()));
+        assert_eq!(
+            Request::MemoryRegions.to_frame(),
+            Frame::new(0x07, Vec::new())
+        );
+        assert_eq!(
+            Message::MemoryRegions(regions).to_frame(),
+            Frame::new(
+                0x87,
+                vec![
+                    0, 0, 0, 2, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0x50, 0, 0, 0, 0x90, 0, 0,
+                    0, 0, 0, 0, 1,
+                ]
+            )
+        );
+
+        for payload in [
+            vec![],
+            vec![0, 0, 0],
+            vec![0, 0, 0, 1],
+            vec![0, 0, 0, 0, 0],
+            vec![0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+            vec![0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0],
+            vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2],
+        ] {
+            assert!(matches!(
+                Message::from_frame(&Frame::new(kind::MEMORY_REGIONS_REPLY, payload.clone())),
+                Err(Error::BadPayload { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn led_status_has_exact_wire_encoding_and_strict_decoding() {
+        assert_eq!(Request::LedStatus.to_frame(), Frame::new(0x08, Vec::new()));
+        let status = LedStatus {
+            state: LedState::Alternating,
+            last_error: -5,
+            transitions: 0x1234_5678,
+            value: 0xa5,
+        };
+        let frame = Message::LedStatus(status).to_frame();
+        assert_eq!(frame.kind, 0x88);
+        assert_eq!(
+            frame.payload,
+            [
+                0, 0, 0, 2, 0xff, 0xff, 0xff, 0xfb, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0xa5
+            ]
+        );
+        assert_eq!(
+            Message::from_frame(&frame).unwrap(),
+            Message::LedStatus(status)
+        );
+
+        for payload in [
+            vec![],
+            vec![0; 15],
+            vec![0; 17],
+            [vec![0, 0, 0, 4], vec![0; 12]].concat(),
+            [vec![0, 0, 0, 0], vec![0; 8], vec![0, 0, 1, 0]].concat(),
+        ] {
+            assert!(Message::from_frame(&Frame::new(0x88, payload)).is_err());
+        }
     }
 
     #[test]

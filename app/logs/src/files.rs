@@ -49,6 +49,11 @@ impl Splitter {
         lines.retain(|line| !line.is_empty());
         lines
     }
+
+    pub fn finish(&mut self) -> Option<String> {
+        let line = std::mem::take(&mut self.partial);
+        (!line.is_empty()).then_some(line)
+    }
 }
 
 pub struct LogFile {
@@ -63,6 +68,15 @@ impl LogFile {
 
     pub fn write_line(&mut self, time: Time, line: &str) {
         self.write(&format!("{time} {line}\n"));
+    }
+
+    pub fn try_write_line(&mut self, time: Time, line: &str) -> std::io::Result<()> {
+        self.file.write_all(format!("{time} {line}\n").as_bytes())
+    }
+
+    pub fn try_write_note(&mut self, time: Time, note: &str) -> std::io::Result<()> {
+        self.file
+            .write_all(format!("{time} ==== {note} ====\n").as_bytes())
     }
 
     pub fn write_note(&mut self, time: Time, note: &str) {

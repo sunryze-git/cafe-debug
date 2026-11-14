@@ -6,6 +6,7 @@
 #include "net.h"
 #include "protocol.h"
 #include "shared.h"
+#include "led.h"
 
 #define AGENT_NAME "wiiu-debug iosu agent"
 #define LISTEN_BACKLOG 1
@@ -28,8 +29,8 @@
 #define LOG_CHUNK 0x1000
 
 typedef enum {
-	METHOD_KERNEL,
-	METHOD_LOADS,
+	METHOD_KERNEL = 0,
+	METHOD_LOADS = 1,
 } ReadMethod;
 
 typedef struct {
@@ -169,6 +170,22 @@ static int handle_hello (int client)
 	return net_send_all (client, name, sizeof name - 1);
 }
 
+static int handle_memory_regions (int client)
+{
+	uint32_t count = sizeof readable_ranges / sizeof readable_ranges[0];
+	if (send_with_word (client, REPLY_MEMORY_REGIONS, count, count * 12) < 0)
+		return -1;
+	for (uint32_t i = 0; i < count; i++) {
+		uint8_t entry[12];
+		put_u32 (entry, readable_ranges[i].start);
+		put_u32 (entry + 4, readable_ranges[i].end);
+		put_u32 (entry + 8, readable_ranges[i].method);
+		if (net_send_all (client, entry, sizeof entry) < 0)
+			return -1;
+	}
+	return 0;
+}
+
 static int handle_read_memory (int client, const uint8_t *payload)
 {
 	uint32_t address = get_u32 (payload);
@@ -189,6 +206,18 @@ static int handle_read_memory (int client, const uint8_t *payload)
 		length -= part;
 	}
 	return 0;
+}
+
+static int handle_led_status (int client)
+{
+	uint8_t payload[16];
+	put_u32 (payload, led_state);
+	put_u32 (payload + 4, (uint32_t) led_last_error);
+	put_u32 (payload + 8, led_transitions);
+	put_u32 (payload + 12, led_value);
+	if (send_header (client, REPLY_LED_STATUS, sizeof payload) < 0)
+		return -1;
+	return net_send_all (client, payload, sizeof payload);
 }
 
 /* The screen thread may be rewriting block.text: copy until it was not */
@@ -411,6 +440,10 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_list_system_logs (client);
 	case REQUEST_READ_SYSTEM_LOG:
 		return handle_read_system_log (client, payload, length);
+	case REQUEST_MEMORY_REGIONS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_memory_regions (client);
+	case REQUEST_LED_STATUS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_led_status (client);
 	default:
 		return send_error (client, ERROR_UNKNOWN_TYPE);
 	}

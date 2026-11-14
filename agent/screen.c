@@ -8,6 +8,7 @@
 #include "fonts_blob.h"
 #include "mcp.h"
 #include "server.h"
+#include "led.h"
 
 #define LT_GPUINDADDR 0x0d800620
 #define LT_GPUINDDATA 0x0d800624
@@ -160,6 +161,7 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 
 extern uint32_t __bss_start[], __bss_end[];
 extern char __server_stack_start[], __server_stack_end[];
+extern char __led_stack_start[], __led_stack_end[];
 
 static void start_server (void)
 {
@@ -169,6 +171,17 @@ static void start_server (void)
 		start_thread (thread);
 }
 
+static void start_led (void)
+{
+	int thread = create_thread (led_run, 0, __led_stack_end, __led_stack_end - __led_stack_start,
+		SERVER_PRIORITY, SERVER_FLAGS);
+	int result = thread < 0 ? thread : start_thread (thread);
+	if (result < 0) {
+		led_last_error = result;
+		led_state = LED_FAILED;
+	}
+}
+
 __attribute__ ((section (".text.entry"))) int run (void)
 {
 	for (uint32_t *word = __bss_start; word < __bss_end; word++)
@@ -176,6 +189,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 	const volatile SyslogRing *ring = *ACTIVE_SYSLOG;
 	uint32_t seen = ring->write_offset;
 	start_server ();
+	start_led ();
 	agent_ready = 1;
 	flush_dcache (&agent_ready, sizeof agent_ready);
 

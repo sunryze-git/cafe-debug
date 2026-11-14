@@ -24,7 +24,7 @@ The crash screen's colours, used by name everywhere; no other colours except the
 
 ## The cat
 
-The cat belongs to the crash screen only. The app shows the console's state as text in the top bar,
+The cat belongs to the crash screen only. The app shows the console's state as text in the sidebar,
 and empty views show one plain sentence ("No crash yet").
 
 ## Type
@@ -41,7 +41,7 @@ and empty views show one plain sentence ("No crash yet").
   address first.
 - Lists never cut content silently: long lines end in "..." with the full text on hover, long lists
   say how many more there are.
-- Motion only where it informs: a state change in the top bar, a new log line.
+- Motion only where it informs: a connection state change, a new log line.
 
 ## Words
 

@@ -3,18 +3,16 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use std::thread;
 
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, HighlightStyle, Hsla, Rgba, ScrollStrategy,
     ScrollWheelEvent, Stateful, StyledText, UniformListScrollHandle, Window, div, prelude::*, px,
     uniform_list,
 };
-use logs::{
-    AnsiColor, Filter, Level, LevelFilter, Line, Log, Origin, Receiver, Status, find_matches,
-};
+use logs::{AnsiColor, Filter, Level, LevelFilter, Line, Log, Origin, Status, find_matches};
 use report::Report;
 
+use crate::log_service::LogService;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
@@ -110,7 +108,7 @@ struct OpenedSession {
 }
 
 pub struct LogView {
-    receiver: Arc<Receiver>,
+    receiver: Arc<LogService>,
     status: Status,
     log: Log,
     filter: Filter,
@@ -122,6 +120,7 @@ pub struct LogView {
     session: Option<OpenedSession>,
     search: Entity<TextField>,
     command: Entity<TextField>,
+    command_error: Option<String>,
     scroll: UniformListScrollHandle,
     scrollbar: Scrollbar,
     following: bool,
@@ -133,7 +132,7 @@ pub struct LogView {
 }
 
 impl LogView {
-    pub fn new(receiver: Arc<Receiver>, cx: &mut Context<Self>) -> LogView {
+    pub fn new(receiver: Arc<LogService>, cx: &mut Context<Self>) -> LogView {
         let search = cx.new(|cx| TextField::new("", "Search", 260., false, cx));
         cx.subscribe(&search, |view, search, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Changed) {
@@ -147,8 +146,10 @@ impl LogView {
             if matches!(event, TextFieldEvent::Submitted) {
                 let line = command.read(cx).text().trim().to_string();
                 if !line.is_empty() && view.can_send() {
-                    view.send_command(line);
-                    command.update(cx, |field, cx| field.clear(cx));
+                    if view.send_command(&line) {
+                        command.update(cx, |field, cx| field.clear(cx));
+                    }
+                    cx.notify();
                 }
             }
         })
@@ -175,6 +176,7 @@ impl LogView {
             session: None,
             search,
             command,
+            command_error: None,
             scroll,
             scrollbar,
             following: content.following,
@@ -187,6 +189,30 @@ impl LogView {
     pub fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.log = Log::default();
+        self.visible.clear();
+        self.rows.clear();
+        self.visible_lines = 0;
+        self.expanded.clear();
+        self.crash_titles.clear();
+        self.session = None;
+        self.following = true;
+        cx.notify();
+    }
+
+    fn copy_visible(&self, cx: &mut Context<Self>) {
+        let text = self
+            .visible
+            .iter()
+            .filter_map(|row| self.log.entry(row.id))
+            .flat_map(|entry| entry.lines.iter())
+            .map(Line::syslog_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
     }
 
     /// Lines of the live log; while a session is open they wait for it to close
@@ -250,12 +276,16 @@ impl LogView {
 
     /// Commands go through this app's receiver, which another receiver may hold the ports of
     fn can_send(&self) -> bool {
-        self.session.is_none() && self.receiver.is_receiving()
+        self.session.is_none() && matches!(self.status, Status::Receiving { connected: true })
     }
 
-    fn send_command(&self, line: String) {
-        let receiver = self.receiver.clone();
-        thread::spawn(move || receiver.send_command(&line));
+    fn send_command(&mut self, line: &str) -> bool {
+        let sent = self.receiver.send_command(line);
+        self.command_error = (!sent).then(|| {
+            "Command was not queued. Check the system log connection and use at most 253 bytes."
+                .into()
+        });
+        sent
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
@@ -680,9 +710,18 @@ impl LogView {
         };
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_3()
             .child(self.search.clone())
+            .child(
+                button("copy-visible", "Copy filtered")
+                    .on_click(cx.listener(|view, _, _, cx| view.copy_visible(cx))),
+            )
+            .child(
+                button("clear-log", "Clear view")
+                    .on_click(cx.listener(|view, _, _, cx| view.clear(cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -783,8 +822,10 @@ impl LogView {
         let send = button("send-command", "Send").on_click(cx.listener(|view, _, _, cx| {
             let line = view.command.read(cx).text().trim().to_string();
             if !line.is_empty() {
-                view.send_command(line);
-                view.command.update(cx, |field, cx| field.clear(cx));
+                if view.send_command(&line) {
+                    view.command.update(cx, |field, cx| field.clear(cx));
+                }
+                cx.notify();
             }
         }));
         div()
@@ -942,7 +983,7 @@ fn style_runs(
 
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.viewport_width = f32::from(window.viewport_size().width);
+        self.viewport_width = (f32::from(window.viewport_size().width) - 236.).max(240.);
         if self.jumped {
             self.jumped = false;
         } else if !self.following && self.at_end() {
@@ -1038,6 +1079,9 @@ impl Render for LogView {
             )
             .child(body)
             .when(self.can_send(), |view| view.child(self.command_bar(cx)))
+            .when_some(self.command_error.clone(), |view, error| {
+                view.child(div().text_color(theme::nose()).child(error))
+            })
             .children(empty)
     }
 }

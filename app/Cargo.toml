@@ -1,5 +1,5 @@
 [workspace]
-members = ["protocol", "report", "logs", "history", "cli", "toolkit"]
+members = ["protocol", "report", "logs", "history", "runner", "cli", "toolkit"]
 resolver = "3"
 
 [workspace.package]

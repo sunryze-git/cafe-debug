@@ -8,6 +8,6 @@ pub use client::{AgentInfo, Client, CrashReport, DEFAULT_CONSOLE, DEFAULT_PORT, 
 pub use error::Error;
 pub use frame::{Frame, HEADER_LEN, MAGIC, MAX_PAYLOAD, VERSION};
 pub use message::{
-    ErrorCode, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead, Message, Request,
-    kind,
+    ErrorCode, LedState, LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead,
+    MemoryRegion, Message, ReadMethod, Request, kind,
 };

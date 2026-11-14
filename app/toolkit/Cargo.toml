@@ -15,3 +15,6 @@ logs = { path = "../logs" }
 protocol = { path = "../protocol" }
 report = { path = "../report" }
 futures = "=0.3.34"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+runner = { path = "../runner" }

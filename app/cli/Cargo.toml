@@ -11,3 +11,8 @@ path = "src/main.rs"
 [dependencies]
 protocol = { path = "../protocol" }
 report = { path = "../report" }
+logs = { path = "../logs" }
+runner = { path = "../runner" }
+
+[dev-dependencies]
+serde_json = "=1.0.154"

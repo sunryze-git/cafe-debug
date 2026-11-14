@@ -29,6 +29,12 @@ SECTIONS
 		. += 0x2000;
 		__server_stack_end = .;
 	}
+	.led_stack (NOLOAD) : {
+		. = ALIGN(8);
+		__led_stack_start = .;
+		. += 0x1000;
+		__led_stack_end = .;
+	}
 	/DISCARD/ : { *(*) }
 }
 ASSERT(. <= 0x05140000, "the agent does not fit the toolkit's region")

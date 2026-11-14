@@ -2,13 +2,14 @@ mod archive;
 mod args;
 mod dump;
 mod render;
+mod run;
 
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use args::{ArchiveCommand, Command, CrashOptions, USAGE};
+use args::{ArchiveCommand, Command, CrashOptions};
 use protocol::{Client, Event};
 use report::Report;
 use report::symbols::Symbols;
@@ -20,13 +21,22 @@ fn main() -> ExitCode {
     let options = match args::parse(std::env::args().skip(1), environment_console) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("wiiu-debug: {message}\n\n{USAGE}");
+            eprintln!("wiiu-debug: {message}\n\n{}", args::usage());
             return ExitCode::from(2);
         }
     };
     if options.command == Command::Help {
-        println!("{USAGE}");
+        println!("{}", args::usage());
         return ExitCode::SUCCESS;
+    }
+    if let Command::Run(run_options) = options.command {
+        return match run::run(&options.console, run_options) {
+            Ok(code) => ExitCode::from(code),
+            Err(message) => {
+                eprintln!("wiiu-debug: {message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     match run(&options.console, options.command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -48,6 +58,8 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         .map_err(|error| format!("cannot connect to {target}: {error}"))?;
     match command {
         Command::Info => info(&mut client),
+        Command::Regions => regions(&mut client),
+        Command::Led => led(&mut client),
         Command::Read {
             address,
             length,
@@ -61,7 +73,53 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         }
         Command::Watch => watch(&mut client),
         Command::Help => Ok(()),
+        Command::Run(_) => unreachable!("run is handled before the agent connection"),
     }
+}
+
+fn regions(client: &mut Client) -> Result<(), String> {
+    let regions = client.memory_regions().map_err(|error| match error {
+        protocol::Error::Agent(protocol::ErrorCode::UnknownType) => {
+            "memory regions: this agent needs an updated toolkit MochaPayload".to_string()
+        }
+        error => format!("memory regions: {error}"),
+    })?;
+    println!("Readable ranges in the IOSU address space (end exclusive):");
+    for region in regions {
+        let method = match region.method {
+            protocol::ReadMethod::KernelRead32 => "kernel read32",
+            protocol::ReadMethod::McpLoads => "MCP loads",
+        };
+        println!(
+            "{:#010x}..{:#010x}  {method}",
+            region.start, region.end_exclusive
+        );
+    }
+    println!("These are IOSU addresses, not Cafe OS effective addresses.");
+    Ok(())
+}
+
+fn led(client: &mut Client) -> Result<(), String> {
+    let status = client.led_status().map_err(|error| match error {
+        protocol::Error::Agent(protocol::ErrorCode::UnknownType) => {
+            "LED status: this agent needs an updated toolkit MochaPayload".to_string()
+        }
+        error => format!("LED status: {error}"),
+    })?;
+    let state = match status.state {
+        protocol::LedState::Waiting => "waiting",
+        protocol::LedState::Starting => "starting",
+        protocol::LedState::Alternating => "alternating",
+        protocol::LedState::Failed => "failed",
+    };
+    println!("state: {state}");
+    println!(
+        "last service error: {} ({:#010x})",
+        status.last_error, status.last_error as u32
+    );
+    println!("transitions: {}", status.transitions);
+    println!("last verified LED byte: {:#04x}", status.value);
+    Ok(())
 }
 
 fn info(client: &mut Client) -> Result<(), String> {

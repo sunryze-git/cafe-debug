@@ -1,12 +1,13 @@
 use std::collections::VecDeque;
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead, Message, Request,
+    LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead, MemoryRegion,
+    Message, Request,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -38,6 +39,7 @@ pub struct Client {
     stream: TcpStream,
     events: VecDeque<Event>,
     read_timeout: Option<Duration>,
+    deadline: Option<Instant>,
 }
 
 impl Client {
@@ -61,6 +63,7 @@ impl Client {
             stream,
             events: VecDeque::new(),
             read_timeout: Some(REQUEST_TIMEOUT),
+            deadline: None,
         })
     }
 
@@ -69,6 +72,12 @@ impl Client {
         self.stream.set_read_timeout(timeout)?;
         self.read_timeout = timeout;
         Ok(())
+    }
+
+    /// Set an absolute deadline for network I/O. `None` leaves I/O unbounded by a deadline.
+    /// Discard the connection after an I/O error, which can leave a partial frame.
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
     }
 
     pub fn hello(&mut self) -> Result<AgentInfo, Error> {
@@ -174,6 +183,20 @@ impl Client {
         }
     }
 
+    pub fn memory_regions(&mut self) -> Result<Vec<MemoryRegion>, Error> {
+        match self.request(Request::MemoryRegions)? {
+            Message::MemoryRegions(regions) => Ok(regions),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub fn led_status(&mut self) -> Result<LedStatus, Error> {
+        match self.request(Request::LedStatus)? {
+            Message::LedStatus(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Returns once the agent has answered; the console restarts after that
     pub fn restart(&mut self) -> Result<(), Error> {
         match self.request(Request::Restart)? {
@@ -199,7 +222,17 @@ impl Client {
         if let Some(event) = self.events.pop_front() {
             return Ok(Some(event));
         }
-        self.stream.set_read_timeout(Some(timeout))?;
+        let peek_timeout = match self.deadline {
+            Some(deadline) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+                }
+                timeout.min(remaining)
+            }
+            None => timeout,
+        };
+        self.stream.set_read_timeout(Some(peek_timeout))?;
         let arrived = self.stream.peek(&mut [0]);
         self.stream.set_read_timeout(self.read_timeout)?;
         match arrived {
@@ -211,7 +244,14 @@ impl Client {
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                Ok(None)
+                if self
+                    .deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline)
+                {
+                    Err(io::Error::from(io::ErrorKind::TimedOut).into())
+                } else {
+                    Ok(None)
+                }
             }
             Err(error) => Err(error.into()),
         }
@@ -225,11 +265,21 @@ impl Client {
     }
 
     fn read_message(&mut self) -> Result<Message, Error> {
-        Message::from_frame(&Frame::read_from(&mut self.stream)?)
+        if let Some(deadline) = self.deadline {
+            let mut io = DeadlineIo::new(&mut self.stream, deadline)?;
+            Message::from_frame(&Frame::read_from(&mut io)?)
+        } else {
+            Message::from_frame(&Frame::read_from(&mut self.stream)?)
+        }
     }
 
     fn request(&mut self, request: Request) -> Result<Message, Error> {
-        request.to_frame().write_to(&mut self.stream)?;
+        if let Some(deadline) = self.deadline {
+            let mut io = DeadlineIo::new(&mut self.stream, deadline)?;
+            request.to_frame().write_to(&mut io)?;
+        } else {
+            request.to_frame().write_to(&mut self.stream)?;
+        }
         loop {
             match self.read_message()? {
                 Message::Crash { number } => self.events.push_back(Event::Crash { number }),
@@ -237,6 +287,86 @@ impl Client {
                 reply => return Ok(reply),
             }
         }
+    }
+}
+
+struct DeadlineIo<'a> {
+    stream: &'a mut TcpStream,
+    deadline: Instant,
+    read_timeout: Option<Duration>,
+    write_timeout: Option<Duration>,
+}
+
+impl<'a> DeadlineIo<'a> {
+    fn new(stream: &'a mut TcpStream, deadline: Instant) -> io::Result<Self> {
+        Ok(Self {
+            read_timeout: stream.read_timeout()?,
+            write_timeout: stream.write_timeout()?,
+            stream,
+            deadline,
+        })
+    }
+
+    fn timeout(&self, existing: Option<Duration>) -> io::Result<Duration> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
+        Ok(existing.map_or(remaining, |timeout| timeout.min(remaining)))
+    }
+
+    fn deadline_limits(&self, existing: Option<Duration>) -> bool {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        existing.is_none_or(|timeout| remaining <= timeout)
+    }
+
+    fn map_io_result<T>(&self, result: io::Result<T>, deadline_limited: bool) -> io::Result<T> {
+        match result {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) && (deadline_limited || Instant::now() >= self.deadline) =>
+            {
+                Err(io::Error::from(io::ErrorKind::TimedOut))
+            }
+            other => other,
+        }
+    }
+}
+
+impl Read for DeadlineIo<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let deadline_limited = self.deadline_limits(self.read_timeout);
+        self.stream
+            .set_read_timeout(Some(self.timeout(self.read_timeout)?))?;
+        let result = self.stream.read(buffer);
+        self.map_io_result(result, deadline_limited)
+    }
+}
+
+impl Write for DeadlineIo<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let deadline_limited = self.deadline_limits(self.write_timeout);
+        self.stream
+            .set_write_timeout(Some(self.timeout(self.write_timeout)?))?;
+        let result = self.stream.write(buffer);
+        self.map_io_result(result, deadline_limited)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let deadline_limited = self.deadline_limits(self.write_timeout);
+        self.stream
+            .set_write_timeout(Some(self.timeout(self.write_timeout)?))?;
+        let result = self.stream.flush();
+        self.map_io_result(result, deadline_limited)
+    }
+}
+
+impl Drop for DeadlineIo<'_> {
+    fn drop(&mut self) {
+        let _ = self.stream.set_read_timeout(self.read_timeout);
+        let _ = self.stream.set_write_timeout(self.write_timeout);
     }
 }
 

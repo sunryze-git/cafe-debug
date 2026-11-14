@@ -1,13 +1,19 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
+use logs::Ports;
 use protocol::{DEFAULT_CONSOLE, DEFAULT_PORT};
+pub use runner::RunOptions;
 
-pub const USAGE: &str = "\
+pub fn usage() -> String {
+    format!("\
 usage: wiiu-debug [--console ADDR] <command>
 
 commands:
   info                           the agent's name, protocol version and crash count
+  regions                        readable IOSU address ranges and read methods
+  led                            the IOSU LED service state and last verified byte
   read <address> <length> [--out FILE]
                                  hex dump of console memory, or the raw bytes into FILE
   crash [--raw] [--elf FILE] [--file FILE]
@@ -20,13 +26,23 @@ commands:
   archive fetch <dir>            copy every file of the archive into <dir>, and print the console's
                                  lifetime count of fatal errors from meta.bin
   watch                         stay connected and print each crash as it happens
+  run PROGRAM --until TEXT --out DIR [options]
+                                launch PROGRAM with wiiload; --until matches literal program-log
+                                text (system and program logs are captured). Success means the
+                                marker appeared and the settle window had no crash. Timeout does
+                                not stop the program. Options: --timeout SECONDS --settle SECONDS
+                                         --wiiload PATH --elf FILE
+                                         --syslog-port N --program-port N --beacon-port N
 
-ADDR is a host or host:port, port 7970 by default. It defaults to $WIIU_CONSOLE, then 192.168.1.20.
-Numbers are decimal or 0x hexadecimal.";
+ADDR is a host or host:port, port {DEFAULT_PORT} by default. It defaults to $WIIU_CONSOLE, then {DEFAULT_CONSOLE}.
+Numbers are decimal or 0x hexadecimal.")
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Info,
+    Regions,
+    Led,
     Read {
         address: u32,
         length: u32,
@@ -36,6 +52,7 @@ pub enum Command {
     Restart,
     Archive(ArchiveCommand),
     Watch,
+    Run(RunOptions),
     Help,
 }
 
@@ -102,7 +119,25 @@ pub fn parse(
                     command: Command::Help,
                 });
             }
-            _ => words.push(argument),
+            _ => {
+                let takes_value = matches!(
+                    argument.as_str(),
+                    "--until"
+                        | "--timeout"
+                        | "--settle"
+                        | "--out"
+                        | "--wiiload"
+                        | "--elf"
+                        | "--file"
+                        | "--syslog-port"
+                        | "--program-port"
+                        | "--beacon-port"
+                );
+                words.push(argument);
+                if takes_value && let Some(value) = arguments.next() {
+                    words.push(value);
+                }
+            }
         }
     }
     let console = console
@@ -118,17 +153,133 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
     let rest: Vec<String> = words.collect();
     match (name.as_str(), rest.as_slice()) {
         ("info", []) => Ok(Command::Info),
+        ("regions", []) => Ok(Command::Regions),
+        ("led", []) => Ok(Command::Led),
         ("restart", []) => Ok(Command::Restart),
         ("watch", []) => Ok(Command::Watch),
         ("help", []) => Ok(Command::Help),
         ("read", rest) => parse_read(rest),
         ("crash", rest) => parse_crash(rest),
         ("archive", rest) => parse_archive(rest),
-        ("info" | "restart" | "watch" | "help", extra) => {
+        ("run", rest) => parse_run(rest),
+        ("info" | "regions" | "led" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
     }
+}
+
+fn parse_run(arguments: &[String]) -> Result<Command, String> {
+    let mut iterator = arguments.iter();
+    let program = iterator
+        .next()
+        .filter(|value| !value.starts_with("--"))
+        .ok_or("`run` needs a program")?;
+    let mut until = None;
+    let mut timeout = None;
+    let mut settle = None;
+    let mut out = None;
+    let mut wiiload = None;
+    let mut elf = None;
+    let mut ports = Ports::default();
+    let mut seen_syslog_port = false;
+    let mut seen_program_port = false;
+    let mut seen_beacon_port = false;
+
+    while let Some(option) = iterator.next() {
+        match option.as_str() {
+            "--until" => {
+                let value = iterator.next().ok_or("--until needs text")?;
+                if value.is_empty() {
+                    return Err("--until needs nonempty text".to_string());
+                }
+                if until.replace(value.clone()).is_some() {
+                    return Err("--until is given twice".to_string());
+                }
+            }
+            "--timeout" | "--settle" => {
+                let value = iterator
+                    .next()
+                    .ok_or_else(|| format!("{option} needs seconds"))?;
+                let duration = parse_seconds(value, option)?;
+                let slot = if option == "--timeout" {
+                    &mut timeout
+                } else {
+                    &mut settle
+                };
+                if slot.replace(duration).is_some() {
+                    return Err(format!("{option} is given twice"));
+                }
+            }
+            "--out" | "--wiiload" | "--elf" => {
+                let value = iterator
+                    .next()
+                    .ok_or_else(|| format!("{option} needs a path"))?;
+                if value.is_empty() {
+                    return Err(format!("{option} needs a nonempty path"));
+                }
+                let slot = match option.as_str() {
+                    "--out" => &mut out,
+                    "--wiiload" => &mut wiiload,
+                    _ => &mut elf,
+                };
+                if slot.replace(PathBuf::from(value)).is_some() {
+                    return Err(format!("{option} is given twice"));
+                }
+            }
+            "--syslog-port" | "--program-port" | "--beacon-port" => {
+                let value = iterator
+                    .next()
+                    .ok_or_else(|| format!("{option} needs a port"))?;
+                let port = value
+                    .parse::<u16>()
+                    .map_err(|_| format!("{option} must be a port from 0 to 65535"))?;
+                let (slot, seen) = match option.as_str() {
+                    "--syslog-port" => (&mut ports.syslog, &mut seen_syslog_port),
+                    "--program-port" => (&mut ports.program, &mut seen_program_port),
+                    _ => (&mut ports.beacon, &mut seen_beacon_port),
+                };
+                if *seen {
+                    return Err(format!("{option} is given twice"));
+                }
+                if option == "--beacon-port" && port == 0 {
+                    return Err("--beacon-port must be from 1 to 65535".to_string());
+                }
+                *slot = port;
+                *seen = true;
+            }
+            _ => return Err(format!("unknown option or extra argument `{option}`")),
+        }
+    }
+
+    let timeout = timeout.unwrap_or(Duration::from_secs(60));
+    let settle = settle.unwrap_or(Duration::from_secs(2));
+    if timeout.is_zero() || timeout > Duration::from_secs(86_400) {
+        return Err("--timeout must be greater than 0 and at most 86400 seconds".to_string());
+    }
+    if settle >= timeout {
+        return Err("--settle must be less than --timeout".to_string());
+    }
+    Ok(Command::Run(RunOptions {
+        program: PathBuf::from(program),
+        until: until.ok_or("`run` needs --until TEXT")?,
+        timeout,
+        settle,
+        out: out.ok_or("`run` needs --out DIR")?,
+        wiiload: wiiload.unwrap_or_else(|| PathBuf::from("wiiload")),
+        elf,
+        ports,
+    }))
+}
+
+fn parse_seconds(value: &str, option: &str) -> Result<Duration, String> {
+    let seconds = value
+        .parse::<f64>()
+        .map_err(|_| format!("{option} must be finite nonnegative seconds"))?;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(format!("{option} must be finite nonnegative seconds"));
+    }
+    Ok(Duration::try_from_secs_f64(seconds).map_err(|_| format!("invalid {option} duration"))?)
 }
 
 fn parse_archive(arguments: &[String]) -> Result<Command, String> {
@@ -213,6 +364,21 @@ mod tests {
     }
 
     #[test]
+    fn a_literal_run_marker_can_look_like_a_global_option() {
+        for marker in ["--help", "--console"] {
+            let options = parse(
+                ["run", "demo.wuhb", "--until", marker, "--out", "results"].map(String::from),
+                None,
+            )
+            .unwrap();
+            let Command::Run(run) = options.command else {
+                panic!("not a run")
+            };
+            assert_eq!(run.until, marker);
+        }
+    }
+
+    #[test]
     fn numbers() {
         assert_eq!(parse_number("16"), Ok(16));
         assert_eq!(parse_number("0x10"), Ok(16));
@@ -280,6 +446,11 @@ mod tests {
     #[test]
     fn commands() {
         assert_eq!(parse_words("info", None).unwrap().command, Command::Info);
+        assert_eq!(parse_words("led", None).unwrap().command, Command::Led);
+        assert_eq!(
+            parse_words("regions", None).unwrap().command,
+            Command::Regions
+        );
         assert_eq!(
             parse_words("restart", None).unwrap().command,
             Command::Restart
@@ -340,11 +511,179 @@ mod tests {
     }
 
     #[test]
+    fn run_options_and_defaults() {
+        let options = parse_words("run app.rpx --until ready --out logs", None).unwrap();
+        assert_eq!(
+            options.command,
+            Command::Run(RunOptions {
+                program: "app.rpx".into(),
+                until: "ready".into(),
+                timeout: Duration::from_secs(60),
+                settle: Duration::from_secs(2),
+                out: "logs".into(),
+                wiiload: "wiiload".into(),
+                elf: None,
+                ports: Ports::default(),
+            })
+        );
+
+        let options = parse(
+            [
+                "run",
+                "app.rpx",
+                "--until",
+                "--ready now",
+                "--out",
+                "logs",
+                "--timeout",
+                "1.25",
+                "--settle",
+                "0.5",
+                "--wiiload",
+                "/bin/wiiload",
+                "--elf",
+                "game.elf",
+                "--syslog-port",
+                "0",
+                "--program-port",
+                "0",
+                "--beacon-port",
+                "4446",
+            ]
+            .into_iter()
+            .map(String::from),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            options.command,
+            Command::Run(RunOptions {
+                program: "app.rpx".into(),
+                until: "--ready now".into(),
+                timeout: Duration::from_millis(1250),
+                settle: Duration::from_millis(500),
+                out: "logs".into(),
+                wiiload: "/bin/wiiload".into(),
+                elf: Some("game.elf".into()),
+                ports: Ports {
+                    syslog: 0,
+                    program: 0,
+                    beacon: 4446,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn run_rejects_missing_duplicate_and_invalid_arguments() {
+        for arguments in [
+            vec![],
+            vec!["app"],
+            vec!["app", "--until", "ready"],
+            vec!["app", "--out", "logs"],
+            vec!["app", "--until", "", "--out", "logs"],
+            vec![
+                "app", "--until", "ready", "--until", "again", "--out", "logs",
+            ],
+            vec!["app", "--until", "ready", "--out", "a", "--out", "b"],
+            vec!["app", "--until", "ready", "--out", "a", "--timeout"],
+            vec![
+                "app", "--until", "ready", "--out", "a", "--settle", "1", "--settle", "0",
+            ],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--timeout",
+                "3",
+                "--timeout",
+                "4",
+            ],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--wiiload",
+                "a",
+                "--wiiload",
+                "b",
+            ],
+            vec!["app", "--until", "ready", "--out", "a", "extra"],
+            vec!["app", "--until", "ready", "--out", "a", "--unknown"],
+            vec!["app", "--until", "ready", "--out", "a", "--timeout", "0"],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--timeout",
+                "86401",
+            ],
+            vec!["app", "--until", "ready", "--out", "a", "--timeout", "NaN"],
+            vec!["app", "--until", "ready", "--out", "a", "--timeout", "inf"],
+            vec!["app", "--until", "ready", "--out", "a", "--timeout", "-1"],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--timeout",
+                "1",
+                "--settle",
+                "1",
+            ],
+            vec![
+                "app", "--until", "ready", "--out", "a", "--elf", "x", "--elf", "y",
+            ],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--beacon-port",
+                "0",
+            ],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--program-port",
+                "1",
+                "--program-port",
+                "2",
+            ],
+            vec![
+                "app",
+                "--until",
+                "ready",
+                "--out",
+                "a",
+                "--syslog-port",
+                "65536",
+            ],
+        ] {
+            let mut words = vec!["run".to_string()];
+            words.extend(arguments.into_iter().map(String::from));
+            assert!(parse(words, None).is_err());
+        }
+    }
+
+    #[test]
     fn mistakes() {
         for line in [
             "",
             "frobnicate",
             "info extra",
+            "led extra",
             "--console",
             "read",
             "read 1",

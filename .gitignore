@@ -1,2 +1,5 @@
 build/
 app/target/
+
+__pycache__/
+*.py[cod]

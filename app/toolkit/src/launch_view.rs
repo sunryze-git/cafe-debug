@@ -1,0 +1,911 @@
+//! Launch a title with bounded log capture and wait for a matching program line.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use futures::StreamExt;
+use futures::channel::{mpsc, oneshot};
+use gpui::{
+    Context, Entity, EventEmitter, FontWeight, PathPromptOptions, ScrollHandle, Task, Window, div,
+    prelude::*, px,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::scrollbar::{Scrollbar, Scrolled};
+use crate::settings;
+use crate::text_field::{TextField, TextFieldEvent};
+use crate::theme;
+use crate::widgets::{button, labelled};
+
+const MAX_TIMEOUT_SECONDS: f64 = 24. * 60. * 60.;
+const PROGRESS_TEXT_LIMIT: usize = 180;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LaunchPreferences {
+    pub program: String,
+    pub until: String,
+    pub timeout: String,
+    pub settle: String,
+    pub wiiload: String,
+    pub output_root: PathBuf,
+}
+
+impl Default for LaunchPreferences {
+    fn default() -> Self {
+        Self {
+            program: String::new(),
+            until: "SUCCESS".to_string(),
+            timeout: "60".to_string(),
+            settle: "3".to_string(),
+            wiiload: "wiiload".to_string(),
+            output_root: settings::data_directory().join("runs"),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum LaunchEvent {
+    RequestStart,
+    CancelPreparation,
+    PreferencesChanged(LaunchPreferences),
+    Finished { directory: Option<PathBuf> },
+    OpenResults(PathBuf),
+}
+
+impl EventEmitter<LaunchEvent> for LaunchView {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Preparing,
+    Running(runner::Stage),
+}
+
+#[derive(Clone)]
+struct PreparedLaunch {
+    program: PathBuf,
+    until: String,
+    timeout: Duration,
+    settle: Duration,
+    output: PathBuf,
+    wiiload: PathBuf,
+}
+
+struct RunSummary {
+    directory: PathBuf,
+    outcome: String,
+    elapsed_ms: u64,
+    matched_line: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum PickerTarget {
+    Program,
+    OutputRoot,
+}
+
+pub struct LaunchView {
+    preferences: LaunchPreferences,
+    program: Entity<TextField>,
+    until: Entity<TextField>,
+    timeout: Entity<TextField>,
+    settle: Entity<TextField>,
+    wiiload: Entity<TextField>,
+    output_root: Entity<TextField>,
+    phase: Option<Phase>,
+    pending: Option<PreparedLaunch>,
+    validation_error: Option<String>,
+    status: Option<String>,
+    latest_match: Option<String>,
+    started_at: Option<Instant>,
+    run_generation: u64,
+    control: Option<runner::RunControl>,
+    shutdown_waiter: Option<oneshot::Receiver<()>>,
+    summary: Option<RunSummary>,
+    form_scroll: ScrollHandle,
+    form_scrollbar: Scrollbar,
+    status_scroll: ScrollHandle,
+    status_scrollbar: Scrollbar,
+}
+
+fn parse_seconds(field: &str, name: &str, minimum: f64, maximum: f64) -> Result<Duration, String> {
+    let seconds = field
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("{name} must be a number of seconds"))?;
+    if !seconds.is_finite() || seconds < minimum || seconds > maximum {
+        return Err(format!(
+            "{name} must be between {minimum} and {maximum} seconds"
+        ));
+    }
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+fn unique_output(root: &Path) -> Result<PathBuf, String> {
+    if root.as_os_str().is_empty() {
+        return Err("Choose a folder for run results".to_string());
+    }
+    let root = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("Cannot resolve the run results folder: {error}"))?
+            .join(root)
+    };
+    if root.exists() && !root.is_dir() {
+        return Err("The run results location is not a folder".to_string());
+    }
+    let mut ancestor = root.as_path();
+    while !ancestor.exists() {
+        ancestor = ancestor
+            .parent()
+            .ok_or_else(|| "The run results folder has no existing parent".to_string())?;
+    }
+    if !ancestor.is_dir() {
+        return Err("The run results folder must be inside a folder".to_string());
+    }
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let output = root.join(format!("run-{nanos}-{}", std::process::id()));
+    if output.exists() {
+        return Err("A run folder with this timestamp already exists; retry".to_string());
+    }
+    Ok(output)
+}
+
+fn validate_preferences(preferences: &LaunchPreferences) -> Result<PreparedLaunch, String> {
+    let program_text = preferences.program.trim();
+    if program_text.is_empty() {
+        return Err("Choose a .rpx or .wuhb program".to_string());
+    }
+    let program = PathBuf::from(program_text)
+        .canonicalize()
+        .map_err(|error| format!("Program could not be opened: {error}"))?;
+    if !program.is_file()
+        || !matches!(
+            program.extension().and_then(|extension| extension.to_str()),
+            Some(extension) if extension.eq_ignore_ascii_case("rpx") || extension.eq_ignore_ascii_case("wuhb")
+        )
+    {
+        return Err("Program must be a regular .rpx or .wuhb file".to_string());
+    }
+
+    let until = preferences.until.trim();
+    if until.is_empty() {
+        return Err("Enter the program log text to wait for".to_string());
+    }
+    let timeout = parse_seconds(&preferences.timeout, "Timeout", 1., MAX_TIMEOUT_SECONDS)?;
+    let settle = parse_seconds(
+        &preferences.settle,
+        "Settle time",
+        0.,
+        timeout.as_secs_f64(),
+    )?;
+    if settle >= timeout {
+        return Err("Settle time must be less than the timeout".to_string());
+    }
+    let output = unique_output(&preferences.output_root)?;
+    let wiiload = if preferences.wiiload.trim().is_empty() {
+        PathBuf::from("wiiload")
+    } else {
+        PathBuf::from(preferences.wiiload.trim())
+    };
+
+    Ok(PreparedLaunch {
+        program,
+        until: until.to_string(),
+        timeout,
+        settle,
+        output,
+        wiiload,
+    })
+}
+
+fn bounded_text(text: &str, limit: usize) -> String {
+    let mut chars = text.chars();
+    let mut output = chars.by_ref().take(limit).collect::<String>();
+    if chars.next().is_some() {
+        output.push('…');
+    }
+    output
+}
+
+fn stage_text(stage: runner::Stage) -> &'static str {
+    match stage {
+        runner::Stage::Resolving => "Resolving console",
+        runner::Stage::Connecting => "Connecting to agent",
+        runner::Stage::Capturing => "Starting log capture",
+        runner::Stage::Uploading => "Uploading program",
+        runner::Stage::Waiting => "Waiting for program output",
+    }
+}
+
+fn outcome_text(outcome: runner::Outcome) -> &'static str {
+    match outcome {
+        runner::Outcome::Matched => "Marker matched",
+        runner::Outcome::Crashed => "Program crashed",
+        runner::Outcome::Timeout => "Timed out",
+        runner::Outcome::UploadFailed => "Upload failed",
+        runner::Outcome::ConnectionLost => "Connection lost",
+        runner::Outcome::Failed => "Run failed",
+        runner::Outcome::Cancelled => "Capture cancelled",
+    }
+}
+
+fn elapsed_text(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    }
+}
+
+impl LaunchView {
+    pub fn new(preferences: LaunchPreferences, cx: &mut Context<Self>) -> Self {
+        let program = cx.new(|cx| {
+            TextField::new(
+                &preferences.program,
+                "Program .rpx or .wuhb",
+                420.,
+                true,
+                cx,
+            )
+            .stretched()
+            .sunken()
+        });
+        let until = cx.new(|cx| {
+            TextField::new(&preferences.until, "Log text", 260., false, cx)
+                .stretched()
+                .sunken()
+        });
+        let timeout =
+            cx.new(|cx| TextField::new(&preferences.timeout, "60", 100., true, cx).sunken());
+        let settle = cx.new(|cx| TextField::new(&preferences.settle, "3", 100., true, cx).sunken());
+        let wiiload = cx.new(|cx| {
+            TextField::new(&preferences.wiiload, "wiiload", 280., true, cx)
+                .stretched()
+                .sunken()
+        });
+        let output_root = cx.new(|cx| {
+            TextField::new(
+                &preferences.output_root.to_string_lossy(),
+                "Run results folder",
+                360.,
+                true,
+                cx,
+            )
+            .stretched()
+            .sunken()
+        });
+        for field in [&program, &until, &timeout, &settle, &wiiload, &output_root] {
+            cx.subscribe(field, |view, _, event: &TextFieldEvent, cx| {
+                if matches!(event, TextFieldEvent::Changed) && view.phase.is_none() {
+                    view.sync_preferences(cx);
+                }
+            })
+            .detach();
+        }
+
+        let form_scroll = ScrollHandle::new();
+        let status_scroll = ScrollHandle::new();
+        Self {
+            preferences,
+            program,
+            until,
+            timeout,
+            settle,
+            wiiload,
+            output_root,
+            phase: None,
+            pending: None,
+            validation_error: None,
+            status: None,
+            latest_match: None,
+            started_at: None,
+            run_generation: 0,
+            control: None,
+            shutdown_waiter: None,
+            summary: None,
+            form_scrollbar: Scrollbar::new(Scrolled::Area(form_scroll.clone())),
+            form_scroll,
+            status_scrollbar: Scrollbar::new(Scrolled::Area(status_scroll.clone())),
+            status_scroll,
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.phase.is_some()
+    }
+
+    fn read_preferences(&self, cx: &Context<Self>) -> LaunchPreferences {
+        LaunchPreferences {
+            program: self.program.read(cx).text().trim().to_string(),
+            until: self.until.read(cx).text().to_string(),
+            timeout: self.timeout.read(cx).text().to_string(),
+            settle: self.settle.read(cx).text().to_string(),
+            wiiload: self.wiiload.read(cx).text().trim().to_string(),
+            output_root: PathBuf::from(self.output_root.read(cx).text().trim()),
+        }
+    }
+
+    fn sync_preferences(&mut self, cx: &mut Context<Self>) {
+        let preferences = self.read_preferences(cx);
+        if preferences != self.preferences {
+            self.preferences = preferences.clone();
+            cx.emit(LaunchEvent::PreferencesChanged(preferences));
+        }
+    }
+
+    /// Validates and freezes the form before the parent pauses the console session.
+    pub fn prepare(&mut self, cx: &mut Context<Self>) {
+        if self.phase.is_some() {
+            return;
+        }
+        self.sync_preferences(cx);
+        self.summary = None;
+        self.status = None;
+        match validate_preferences(&self.preferences) {
+            Ok(prepared) => {
+                self.pending = Some(prepared);
+                self.phase = Some(Phase::Preparing);
+                self.validation_error = None;
+                self.status = Some("Waiting for the console session to pause".to_string());
+                self.latest_match = None;
+                self.summary = None;
+            }
+            Err(error) => {
+                self.validation_error = Some(error);
+                self.status = None;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Called when the parent cannot pause the console session in time.
+    pub fn preparation_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        if self.phase == Some(Phase::Preparing) {
+            self.phase = None;
+            self.pending = None;
+        }
+        self.summary = None;
+        self.status = Some(message);
+        cx.notify();
+    }
+
+    /// Starts the runner after the parent has disconnected the competing live session.
+    pub fn execute(&mut self, console: String, elf: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.phase != Some(Phase::Preparing) {
+            return;
+        }
+        let Some(prepared) = self.pending.take() else {
+            self.preparation_failed("The prepared run is no longer available".to_string(), cx);
+            return;
+        };
+
+        let (progress_sender, mut progress_receiver) = mpsc::unbounded();
+        let control = runner::RunControl::new(Arc::new(move |progress| {
+            let _ = progress_sender.unbounded_send(progress);
+        }));
+        let run_control = control.clone();
+        let (result_sender, result_receiver) = oneshot::channel();
+        let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+        self.shutdown_waiter = Some(shutdown_receiver);
+        self.control = Some(control);
+        self.phase = Some(Phase::Running(runner::Stage::Resolving));
+        self.started_at = Some(Instant::now());
+        self.run_generation = self.run_generation.wrapping_add(1);
+        let generation = self.run_generation;
+        self.status = Some("Starting bounded capture".to_string());
+        self.latest_match = None;
+        self.validation_error = None;
+        self.summary = None;
+
+        let options = runner::RunOptions {
+            program: prepared.program,
+            until: prepared.until,
+            timeout: prepared.timeout,
+            settle: prepared.settle,
+            out: prepared.output,
+            wiiload: prepared.wiiload,
+            elf,
+            ports: logs::Ports::default(),
+        };
+        let spawn_result = std::thread::Builder::new()
+            .name("wiiu-launch-runner".to_string())
+            .spawn(move || {
+                let result = runner::execute(&console, options, run_control);
+                let _ = shutdown_sender.send(());
+                let _ = result_sender.send(result);
+            });
+        if let Err(error) = spawn_result {
+            self.finish(Err(format!("Could not start runner thread: {error}")), cx);
+            return;
+        }
+
+        cx.spawn(async move |this, cx| {
+            while let Some(progress) = progress_receiver.next().await {
+                if this
+                    .update(cx, |view, cx| {
+                        if view.run_generation == generation {
+                            view.update_progress(progress, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let result = result_receiver
+                .await
+                .unwrap_or_else(|_| Err("Runner ended without a result".to_string()));
+            let _ = this.update(cx, |view, cx| {
+                if view.run_generation == generation {
+                    view.finish(result, cx);
+                }
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let keep_running = this
+                    .update(cx, |view, cx| {
+                        if view.run_generation == generation && view.started_at.is_some() {
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn update_progress(&mut self, progress: runner::Progress, cx: &mut Context<Self>) {
+        if !matches!(self.phase, Some(Phase::Running(_))) {
+            return;
+        }
+        self.phase = Some(Phase::Running(progress.stage));
+        if let Some(line) = progress.matched_line {
+            self.latest_match = Some(bounded_text(&line, PROGRESS_TEXT_LIMIT));
+        }
+        cx.notify();
+    }
+
+    fn finish(&mut self, result: Result<runner::RunResult, String>, cx: &mut Context<Self>) {
+        self.run_generation = self.run_generation.wrapping_add(1);
+        self.phase = None;
+        self.pending = None;
+        self.started_at = None;
+        self.control = None;
+        self.shutdown_waiter = None;
+        match result {
+            Ok(result) => {
+                let directory = result.out.clone();
+                let outcome = outcome_text(result.outcome).to_string();
+                self.status = Some(format!(
+                    "{outcome} after {}",
+                    elapsed_text(Duration::from_millis(result.elapsed_ms))
+                ));
+                self.summary = Some(RunSummary {
+                    directory: result.out,
+                    outcome,
+                    elapsed_ms: result.elapsed_ms,
+                    matched_line: result.matched_line,
+                    error: result.error,
+                });
+                cx.emit(LaunchEvent::Finished {
+                    directory: Some(directory),
+                });
+            }
+            Err(error) => {
+                self.status = Some(format!("Run could not start: {error}"));
+                self.summary = None;
+                cx.emit(LaunchEvent::Finished { directory: None });
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        match self.phase {
+            Some(Phase::Preparing) => {
+                self.phase = None;
+                self.pending = None;
+                self.status = Some("Run preparation cancelled".to_string());
+                cx.emit(LaunchEvent::CancelPreparation);
+            }
+            Some(Phase::Running(_)) => {
+                if let Some(control) = &self.control {
+                    control.cancel();
+                }
+                self.status = Some("Cancelling capture and uploader".to_string());
+            }
+            None => return,
+        }
+        cx.notify();
+    }
+
+    /// Cancels the host run and waits for its worker to drop capture and uploader resources.
+    pub fn shutdown(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.cancel(cx);
+        match self.shutdown_waiter.take() {
+            Some(receiver) => cx.background_executor().spawn(async move {
+                let _ = receiver.await;
+            }),
+            None => Task::ready(()),
+        }
+    }
+
+    fn choose_path(&mut self, target: PickerTarget, cx: &mut Context<Self>) {
+        let (files, directories, prompt) = match target {
+            PickerTarget::Program => (true, false, "Choose a .rpx or .wuhb program"),
+            PickerTarget::OutputRoot => (false, true, "Choose the run results folder"),
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |view, cx| {
+                        let display = path.to_string_lossy().into_owned();
+                        match target {
+                            PickerTarget::Program => view
+                                .program
+                                .update(cx, |field, cx| field.set_text(&display, cx)),
+                            PickerTarget::OutputRoot => view
+                                .output_root
+                                .update(cx, |field, cx| field.set_text(&display, cx)),
+                        };
+                        view.sync_preferences(cx);
+                        cx.notify();
+                    });
+                }
+            }
+            Ok(Err(error)) => {
+                let _ = this.update(cx, |view, cx| {
+                    view.validation_error = Some(format!("Path picker failed: {error}"));
+                    cx.notify();
+                });
+            }
+            _ => {}
+        })
+        .detach();
+    }
+
+    fn run_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        button("launch-run", "Run and wait")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RequestStart)))
+    }
+
+    fn form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.phase.is_some() {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .text_color(theme::muted())
+                        .child("Inputs are locked until this run finishes or is cancelled."),
+                )
+                .when(self.phase == Some(Phase::Preparing), |panel| {
+                    panel.child(
+                        button("launch-cancel-prepare", "Cancel")
+                            .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                    )
+                })
+                .when(matches!(self.phase, Some(Phase::Running(_))), |panel| {
+                    panel.child(
+                        button("launch-cancel-run", "Cancel capture")
+                            .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                    )
+                })
+                .into_any_element();
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(labelled("Program", self.program.clone()).flex_1().min_w_0())
+                    .child(button("launch-program-browse", "Browse").on_click(
+                        cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)),
+                    )),
+            )
+            .child(labelled("Wait for program log text", self.until.clone()))
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(labelled("Timeout seconds", self.timeout.clone()))
+                    .child(labelled("Settle seconds", self.settle.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                        labelled("Save run bundles under", self.output_root.clone())
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(
+                        button("launch-output-browse", "Choose folder").on_click(cx.listener(
+                            |view, _, _, cx| view.choose_path(PickerTarget::OutputRoot, cx),
+                        )),
+                    ),
+            )
+            .child(labelled("Uploader executable", self.wiiload.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(self.run_button(cx)),
+            )
+            .into_any_element()
+    }
+
+    fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let running = matches!(self.phase, Some(Phase::Running(_)));
+        let preparing = self.phase == Some(Phase::Preparing);
+        let stage = match self.phase {
+            Some(Phase::Preparing) => "Preparing run",
+            Some(Phase::Running(stage)) => stage_text(stage),
+            None => "Ready",
+        };
+        let elapsed = self
+            .started_at
+            .map(|started| elapsed_text(started.elapsed()))
+            .unwrap_or_else(|| "0s".to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
+            .p_4()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::heading())
+                    .child(if running || preparing {
+                        stage.to_string()
+                    } else if self.summary.is_some() {
+                        "Run complete".to_string()
+                    } else {
+                        "Capture status".to_string()
+                    }),
+            )
+            .when(running, |panel| {
+                panel.child(
+                    div()
+                        .text_color(theme::value())
+                        .child(format!("Elapsed {elapsed}")),
+                )
+            })
+            .when(self.summary.is_none(), |panel| {
+                panel.when_some(self.status.as_ref(), |panel, status| {
+                    panel.child(div().text_color(theme::text()).child(status.clone()))
+                })
+            })
+            .when(running, |panel| {
+                panel.when_some(self.latest_match.as_ref(), |panel, line| {
+                panel.child(
+                    div()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .bg(theme::panel_sunken())
+                        .p_2()
+                        .text_color(theme::mint())
+                        .child(format!("Matched: {line}")),
+                )
+                })
+            })
+            .when_some(self.validation_error.as_ref(), |panel, error| {
+                panel.child(
+                    div()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .bg(theme::panel_sunken())
+                        .p_2()
+                        .text_color(theme::nose())
+                        .child(error.clone()),
+                )
+            })
+            .when_some(self.summary.as_ref(), |panel, summary| {
+                panel
+                    .child(div().text_color(theme::muted()).child(format!(
+                        "{} · {}",
+                        summary.outcome,
+                        elapsed_text(Duration::from_millis(summary.elapsed_ms))
+                    )))
+                    .when_some(summary.matched_line.as_ref(), |panel, line| {
+                        panel.child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::mint())
+                                .child(bounded_text(line, PROGRESS_TEXT_LIMIT)),
+                        )
+                    })
+                    .when_some(summary.error.as_ref(), |panel, error| {
+                        panel.child(div().text_color(theme::nose()).child(error.clone()))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("launch-open-results", "Open results").on_click(
+                                cx.listener({
+                                    let path = summary.directory.clone();
+                                    move |_, _, _, cx| {
+                                        cx.emit(LaunchEvent::OpenResults(path.clone()))
+                                    }
+                                }),
+                            ))
+                            .child(button("launch-show-folder", "Show folder").on_click(
+                                cx.listener({
+                                    let path = summary.directory.clone();
+                                    move |_, _, _, cx| cx.reveal_path(&path)
+                                }),
+                            )),
+                    )
+            })
+            .when(!running && !preparing && self.summary.is_none(), |panel| {
+                panel.child(
+                    div()
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(theme::muted())
+                        .child(
+                            "Waits for the marker and settle window. A crash or deadline ends capture. Cancel stops host capture and the uploader. The console program can keep running.",
+                        ),
+                )
+            })
+    }
+}
+
+impl Render for LaunchView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().flex_1().min_h_0().min_w_0().child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .gap_3()
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .rounded(px(theme::PANEL_RADIUS))
+                        .bg(theme::panel())
+                        .child(
+                            div()
+                                .id("launch-form-scroll")
+                                .size_full()
+                                .track_scroll(&self.form_scroll)
+                                .overflow_y_scroll()
+                                .p_4()
+                                .child(self.form(cx)),
+                        )
+                        .child(self.form_scrollbar.element()),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(px(280.))
+                        .min_w(px(240.))
+                        .max_w(px(300.))
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .id("launch-status-scroll")
+                                .size_full()
+                                .track_scroll(&self.status_scroll)
+                                .overflow_y_scroll()
+                                .child(self.status_panel(cx)),
+                        )
+                        .child(self.status_scrollbar.element()),
+                ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LaunchPreferences, parse_seconds, unique_output, validate_preferences};
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn durations_reject_nan_bad_values_and_deadlines_beyond_day() {
+        assert!(parse_seconds("nan", "Timeout", 1., 86400.).is_err());
+        assert!(parse_seconds("0", "Timeout", 1., 86400.).is_err());
+        assert!(parse_seconds("86401", "Timeout", 1., 86400.).is_err());
+        assert!(parse_seconds("3.5", "Settle", 0., 60.).is_ok());
+    }
+
+    #[test]
+    fn preparation_requires_a_program_marker_and_valid_duration_order() {
+        let temporary = std::env::temp_dir().join(format!(
+            "wiiu-launch-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temporary).unwrap();
+        let program = temporary.join("sample.rpx");
+        fs::write(&program, b"rpx").unwrap();
+        let mut preferences = LaunchPreferences {
+            program: program.to_string_lossy().into_owned(),
+            output_root: temporary.join("runs"),
+            ..LaunchPreferences::default()
+        };
+        assert!(validate_preferences(&preferences).is_ok());
+        preferences.until.clear();
+        assert!(validate_preferences(&preferences).is_err());
+        preferences.until = "READY".to_string();
+        preferences.timeout = "2".to_string();
+        preferences.settle = "3".to_string();
+        assert!(validate_preferences(&preferences).is_err());
+        fs::remove_dir_all(temporary).unwrap();
+    }
+
+    #[test]
+    fn output_names_are_unique_and_existing_files_are_rejected_as_roots() {
+        let temporary = std::env::temp_dir().join(format!(
+            "wiiu-launch-output-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temporary).unwrap();
+        let first = unique_output(&temporary).unwrap();
+        let second = unique_output(&temporary).unwrap();
+        assert_ne!(first, second);
+        assert!(
+            unique_output(Path::new("relative-run-root"))
+                .unwrap()
+                .is_absolute()
+        );
+        let file = temporary.join("file");
+        fs::write(&file, b"x").unwrap();
+        assert!(unique_output(&file).is_err());
+        fs::remove_dir_all(temporary).unwrap();
+    }
+}

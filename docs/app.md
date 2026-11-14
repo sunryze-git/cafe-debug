@@ -12,10 +12,81 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | `report` | `app/report` | The crash text parsed into a `Report` (same rules and wording as the crash screen), the demangler, and source lines from a program's ELF (`report::symbols`) |
 | `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
 | `history` | `app/history` | The recorder that writes what the receiver gets into sessions, and the store that reads them back (`History`) |
-| `wiiu-debug` | `app/cli` | Command line: `info`, `read`, `crash`, `restart`, `archive`, `watch` |
+| `runner` | `app/runner` | Shared upload, log capture, marker/settle handling and host cancellation |
+| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `read`, `crash`, `restart`, `archive`, `watch`, `run` |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
 Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
+
+## Desktop workspace
+
+The native GPUI app has seven views in its left sidebar. Ctrl+1 through Ctrl+7 switch views.
+
+| View | Controls and data |
+|---|---|
+| Console | Connection state, agent version, crash count, crash LED diagnostics, permitted IOSU memory ranges, capture activity and program ELF selection |
+| Live log | Search, severity and origin filters, copy filtered lines, clear the visible buffer, follow the latest entry and inspect grouped crashes |
+| Crash report | Stack, registers and source locations from the selected ELF; import a raw crash log, copy or save the readable report or raw crash text |
+| Memory | Range presets, saved addresses, bounded page reads, hex/text search, typed byte inspection, snapshot comparisons, copy hex and export binary |
+| History | Recorded sessions and crashes, plus the console's fatal log archive |
+| Run results | Browse saved bundles, filter outcomes including cancellation, inspect logs and uploader output, and open saved crashes |
+| Run and wait | Choose a WUHB/RPX, marker and deadline, upload through WIILOAD, monitor capture, cancel host work and open the saved result |
+
+The top bar connects or disconnects the selected `host` or `host:port`. Disconnect stops automatic
+reconnection and releases the log receiver's ports, allowing the CLI runner to use them. An unexpected
+connection loss keeps automatic reconnection enabled. Restart retains a separate confirmation control.
+The app requests memory permissions on connection and polls crash LED diagnostics every two seconds.
+Older agents can reject these optional diagnostics without losing their connection.
+
+Preferences are stored in `$XDG_CONFIG_HOME/wiiu-debug/toolkit.json`, defaulting to
+`~/.config/wiiu-debug/toolkit.json`. They retain the console, ELF, active view, run directory and whether
+to reconnect on startup. Launch fields and saved memory addresses are retained too. `WIIU_CONSOLE` overrides the saved console. ELF and run paths can be typed or
+selected with native file dialogs. Text fields support selection, clipboard shortcuts and Unicode edits.
+
+Desktop capture uses `logs::capture` and stores per-console files under the toolkit's data directory.
+A busy log port is reported in Console. It does not silently follow another receiver's files.
+Commands are available while the system log TCP connection is active. They are queued without
+blocking the UI, reject embedded line breaks and are limited to 253 bytes.
+
+Run results load from a selected bundle or up to 500 immediate child folders of a selected directory.
+Result JSON is limited to 1 MiB and displayed artifacts to 512 KiB, with a truncation notice. Only recognized artifact
+names inside the bundle are read. Scanning and artifact reads run off the UI thread. The run browser
+reads saved results from both the desktop launcher and CLI runner.
+
+### Desktop runs
+
+Run and wait uses the same `runner::execute` engine as the CLI. Select a program and enter a literal
+program-log marker, timeout and settle interval. The selected Program ELF is used for saved crash
+symbolization. Each run creates a new child directory under the chosen results folder.
+
+Before execution, the desktop stops its log receiver and waits for the agent connection to acknowledge
+that it has paused. Connection, restart and inspection requests stay unavailable while the run owns
+the console connection. The capture status shows progress, the latest matched line and the result.
+Open results displays the bundle in Run results. The desktop stays disconnected after completion;
+Connect resumes ordinary inspection.
+
+Cancel stops the host capture and uploader process group and saves a `cancelled` result. It does not
+stop or restart the program already running on the console. Closing the desktop also requests host
+cancellation and waits for runner cleanup. DNS waiting is cancellable, although the operating system's
+resolver thread can finish later. The engine refuses to upload when the agent reports an existing crash.
+
+### Memory values and saved addresses
+
+Click a byte to interpret the available bytes starting there as unsigned/signed 8-, 16- and 32-bit
+integers, or 32- and 64-bit floating-point values. Big endian is the default; Little endian changes
+interpretation without reading more memory. Values that need bytes beyond the current dump are omitted.
+Hex search accepts byte pairs. Text search matches literal UTF-8 bytes.
+
+Save address retains a label, IOSU address and size, up to 32 entries. Selecting one fills the fields;
+Read performs the request. Saved addresses remain subject to the connected agent's permission table.
+They do not establish that a mapping is accessible or that captured values are coherent across cores.
+
+### Opening crash files
+
+Open crash log accepts a regular UTF-8 raw Wii U crash log up to 1 MiB, such as a saved `crash.txt`.
+The log must contain the unrecoverable-error marker. It opens as a recorded report with its filename,
+using the selected ELF for source locations. Back to live restores the live report. Readable report
+exports are intended for reading and are not raw import files.
 
 ## Connection
 
@@ -45,6 +116,8 @@ Requests from the PC, and the agent's replies:
 | `0x04` Restart | none | `0x84` | none; the agent then restarts the console with `IOS_Shutdown(1)` |
 | `0x05` ListSystemLogs | none | `0x85` | u32 status (0 listed, else the file system's status), u32 count, then per file: u32 size, the 8-byte created and the 8-byte modified words of the directory entry's stat (offsets `0x28` and `0x30`) as read, u8 name length, the name. At most 256 files |
 | `0x06` ReadSystemLog | u32 offset, u32 length (at most 0x10000), u8 name length, the name | `0x86` | u32 status (0 read, 1 refused name, else the file system's status), then the bytes read, fewer than asked at the end of the file |
+| `0x07` MemoryRegions | none | `0x87` | u32 count, then per range: u32 start, u32 end exclusive, u32 read method (0 kernel read32, 1 MCP loads) |
+| `0x08` LEDStatus | none | `0x88` | u32 state (0 waiting, 1 starting, 2 alternating, 3 failed), i32 last error, u32 verified transitions, u32 last verified LED byte (0..255) |
 
 Messages the agent sends on its own:
 
@@ -66,6 +139,17 @@ makes IOSU panic (`research.md`), which would lose the state the read is meant t
 
 A read must lie inside one range; one that crosses a boundary is refused. A length of 0 inside a range
 is read as nothing.
+
+`MemoryRegions` returns the agent's read-permission table without reading the ranges. It uses the same
+table as `ReadMemory`; it does not probe mappings or guarantee that every address remains accessible.
+The client rejects truncated replies, incorrect counts, empty or reversed ranges, and unknown methods.
+Older agents answer this additive request with error 1 (unknown type); other commands still work.
+
+Addresses belong to IOSU's address space. To inspect an application's buffer, obtain its physical
+address with `OSEffectiveToPhysical` on the PowerPC and flush its data with `DCFlushRange` before
+reading through IOSU. Do not pass the application's Cafe OS effective address directly. See the
+measured address-space and cache behavior in [research.md](research.md), and the
+[memory-layout reference](architecture/memory-layout.md). Live reads are not an atomic snapshot.
 
 ### System logs
 
@@ -113,14 +197,143 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | Command | Does |
 |---|---|
 | `info` | Prints the agent's name, protocol version and the crash count |
+| `regions` | Prints the agent's permitted IOSU address ranges, exclusive ends and read methods; requires an agent with `MemoryRegions` support |
+| `led` | Prints the crash LED worker's state, last error, verified transition count and last verified byte; requires an updated agent |
 | `read <address> <length> [--out FILE]` | Prints a hex dump, or writes the raw bytes to `FILE`; reads over 0x10000 bytes take several requests |
 | `crash [--raw] [--elf FILE] [--file FILE]` | Prints the last crash as the crash screen shows it: title, detail, where, facts, the stack trace, the registers and MCP's crash count. `--raw` prints the crash number and the syslog text instead, `--elf` adds source lines from the program's ELF, `--file` reads the syslog text from `FILE` and does not connect |
 | `restart` | Restarts the console |
 | `archive list` | Prints the files of the console's fatal log archive: name, size, and the created and modified time words in hexadecimal |
 | `archive fetch <dir>` | Copies every listed file into `<dir>` (created when missing), reading each in requests of 0x10000 bytes, and prints the lifetime count of fatal errors from `meta.bin` |
 | `watch` | Stays connected and prints each crash with its syslog text, until the connection is lost |
+| `run PROGRAM --until TEXT --out DIR [options]` | Uploads a `.wuhb` or `.rpx`, records logs, and waits for a literal program-log marker followed by a crash-free settle window |
 
 The client's tests run against a mock agent in `app/protocol/tests/client.rs`; none needs a console.
+
+### Run and wait
+
+Inside `nix develop ~/flake#wiiu`, from the repository root:
+
+```sh
+app/target/debug/wiiu-debug run build/runner-target/runner-target.wuhb \
+    --until 'runner-target: done' --timeout 25 --settle 3 --out build/runs/example
+```
+
+`--until` and a new `--out` directory are required. The timeout defaults to 60 seconds and the
+settle window to 2 seconds. Fractional seconds are accepted. The timeout covers address resolution,
+agent preflight, upload and observation; cleanup can add a short delay. The uploader process group
+is killed and the direct child reaped when an incomplete run ends. A timeout does not stop or
+restart the console program. An interrupted upload can require console recovery; the runner does
+not issue a reboot automatically.
+
+The runner binds program UDP 4405 and syslog TCP 7965 before uploading and accepts only the selected
+console's IP. Existing log receivers and agent clients must be closed first; it refuses capture
+port conflicts instead of following another receiver's history. `--wiiload PATH` selects another
+uploader executable. `--syslog-port`, `--program-port` and `--beacon-port` override the usual
+7965/4405/4445 ports, mainly for host tests. No shell command is constructed from these arguments.
+
+A match is a literal substring in parsed program-log text received after the upload starts.
+Markers received while upload is in progress are retained, but success requires the uploader to
+exit successfully and the settle window to finish after both upload completion and the marker.
+System logs are recorded but cannot satisfy the marker. UDP logs do not identify the originating
+title, so choose a marker specific to the intended program. Success records that marker/window
+condition; it does not certify process exit or rule out a later crash.
+
+The agent's crash events and a final crash-count check override a pending match. A detected crash
+saves `crash.txt` and `crash-report.txt`; `--elf FILE` adds source locations to the readable report.
+These are the report bytes available when the crash is detected; later MCP additions may not yet
+be present. Screenshots and saved thread contexts are not collected by this command.
+
+Runtime outcomes produce `result.json` (schema version 1). `aroma.log` and `game.log` are created
+when capture starts; uploader stdout/stderr logs are created when that phase starts. Early preflight
+failures can therefore have no log files. The JSON records the condition,
+timing, upload completion, matched line, crash number, errors and available artifacts. Existing
+output directories are refused. A crash-artifact write error is retained in the result if the
+result file can still be written.
+
+| Exit | Result |
+|---|---|
+| 0 | Marker received, upload successful, settle window completed without a reported crash |
+| 1 | Crash, upload failure, lost connection or another operational failure |
+| 2 | Invalid command-line arguments |
+| 124 | Overall deadline reached |
+
+The finite log-capture API is `logs::capture(Config, Sink)`. It reports write failures and releases
+its sockets/thread on stop or drop. Bounded socket draining keeps shutdown and heartbeats running
+under a log flood. `Client::set_deadline` recomputes the remaining time for each frame read/write,
+including partial responses, rather than restarting a timeout for each fragment.
+
+`samples/runner-target` is a small clean-exit target for this command:
+
+```sh
+powerpc-eabi-cmake -S samples/runner-target -B build/runner-target -G Ninja
+cmake --build build/runner-target
+```
+
+### Crash LED
+
+After the crash screen reports a PowerPC crash, a separate IOSU thread alternates the power LED
+between blue and red every 500 ms through BSP's `SMC/NotificationLED` attribute. It reads back each
+write before counting the transition. The screen and TCP server run independently of that thread.
+
+The worker leaves the LED alone before a crash. Its `waiting` status has zero transitions and a
+placeholder byte of zero, not a hardware measurement. A BSP error or readback mismatch (`-1001`)
+stops the pattern after one attempt to restore the saved original byte. It makes no retry loop.
+The byte and transition count are diagnostics from the worker, not an atomic register snapshot.
+A console restart starts a new waiting worker.
+
+`samples/toolkit-maintenance` builds two WIILOAD bundles. `toolkit-maintenance.wuhb` runs a
+six-second LED test and restores/verifies the original byte. `toolkit-install.wuhb` installs the
+embedded module at SD `/wiiu/environments/aroma/modules/setup/00_mocha.rpx`. The installer verifies
+a `.before-led-<CRC32>.bak` backup before replacement, verifies the new bytes, and attempts rollback
+on an ordinary write/readback failure. An interrupted write still requires restoring that SD backup.
+The two bundles avoid relying on application arguments, which were not delivered as expected in
+the tested WIILOAD/Aroma path. Neither bundle reboots the console.
+
+Build inside the shared development shell, after building the toolkit module:
+
+```sh
+powerpc-eabi-cmake -S samples/toolkit-maintenance -B build/toolkit-maintenance -G Ninja \
+    -DLIBMOCHA_DIR="$PWD/build/deps/libmocha" \
+    -DMODULE_FILE="$PWD/build/mochapayload/00_mocha.rpx"
+cmake --build build/toolkit-maintenance
+```
+
+### Memory sample and hardware check
+
+`samples/memory-target` publishes a 65,600-byte buffer with a known pattern for 120 seconds, then
+requests the menu if it is still running. If ProcUI already requested exit, it shuts down without
+another launch request. It logs both Cafe OS effective and physical addresses over UDP 4405. It flushes
+the buffer and sets `SetPanicBehavior(1)` before announcing it. It requires Mocha and the toolkit's
+installed agent. It does not install or replace the agent.
+
+From the repository root, inside `nix develop ~/flake#wiiu`:
+
+```sh
+powerpc-eabi-cmake -S samples/memory-target -B build/memory-target -G Ninja \
+    -DLIBMOCHA_DIR="$PWD/build/deps/libmocha"
+cmake --build build/memory-target
+cargo build --manifest-path app/Cargo.toml -p cli --offline
+python3 scripts/test-memory-target.py --console 192.168.1.20
+```
+
+The libmocha checkout above is the pinned dependency acquired by `scripts/build-mochapayload.sh`.
+The test binds UDP 4405 before sending the sample through WIILOAD. Close other UDP log receivers first.
+It verifies aligned and unaligned bytes, a read larger than the protocol's 64 KiB limit, the end of
+the buffer, and refusal of an excluded address. It monitors the agent's crash count until 135 seconds
+after the ready announcement, covering the sample's exit and a 15-second grace period. A changed
+count fails the test and prints the crash report. It works with the older agent as well.
+`--cli` and `--sample` select other built artifacts.
+
+The agent's host check exercises the actual range lookup and emitted region frame without making
+IOSU calls:
+
+```sh
+mkdir -p build/toolkit-checks
+gcc -std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    agent/server-test.c -o build/toolkit-checks/server-test
+build/toolkit-checks/server-test
+```
 
 ## Crash report
 
@@ -129,7 +342,8 @@ lines ending at `\r`, `\n` or where the next uptime prefix (`00;00;57;992: `) be
 
 - Kind: invalid memory access (`invalid access of 0x...`), illegal instruction, abort (the `OSPanic` line; the
   message is the line above it), exception (any other crash with a thread context) and fatal error (no thread
-  context; the last lines before it are kept as the log).
+  context; the last lines before it are kept as the log). Cause lookup scans up to 16 nonempty lines before
+  the context so kernel diagnostic banners do not hide the cause. It stops at an earlier context or crash marker.
 - Detail: `Address 0x000003a4 (null + 0x3a4)` below 0x10000, `("itn=")` for four printable bytes, `Address
   0x...` for an illegal instruction, the message for the rest.
 - Frames: SRR0 first, then the stack trace without frames of address 0 and without the first stack line when it
@@ -212,7 +426,10 @@ Receive times have a resolution of a second, so a wall time is exact to about th
   and a search that ignores case and looks in the origin tag, the subsystem and the message of every line of an
   entry.
 
-### Receiver
+### Legacy receiver
+
+This section describes `logs::start`, retained for existing callers. The desktop uses the finite
+capture API described above.
 
 `logs::start` replaces `console_logs.py` and writes the same files in the same format, so other tools keep
 working: `aroma.log` and `game.log` in `~/workspace/celeste-wiiu/build/console` (all paths, ports and the
@@ -225,7 +442,7 @@ command FIFO in `app/logs/src/paths.rs`), one line each as `HH:MM:SS <line>` and
   Text is cut at `\r` and `\n`, NULs are removed.
 - The program's log arrives on UDP 4405 and is cut at `\n`.
 - The command FIFO (`commands.fifo`) is created when it is missing. Each line written to it, and each command typed
-  in the Log tab, goes to the console as the first 253 bytes and `\r\n`; a note says whether it was sent or dropped
+  through this legacy receiver, goes to the console as the first 253 bytes and `\r\n`; a note says whether it was sent or dropped
   because no console was connected. The files keep `console_logs.py`'s wording (`connected from ADDRESS`,
   `command sent: LINE`); the view shows each note as a short phrase ("Connected from ADDRESS", "Command LINE sent").
 - When the syslog port or the program port is taken, which is the case while `console_logs.py` runs, nothing is
@@ -341,4 +558,4 @@ console has them.
   Every scrollable area has one over its right edge while its content is taller than it: a thumb in `muted` at low
   opacity, wider on hover, that can be dragged, and a click in the track moves it there. Dragging the Log tab's
   thumb stops following the end.
-- The top bar shows the console's state as text, and "Crash #286" under it when the last report has MCP's count.
+- The sidebar shows connection state. Console shows agent diagnostics and both boot and lifetime crash counts when available.

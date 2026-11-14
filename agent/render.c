@@ -1018,13 +1018,40 @@ static void parse_cause (const char *text, const char *line, uint32_t length, Cr
 	}
 }
 
+static int is_cause (const char *line, uint32_t length)
+{
+	if (starts_with (line, length, "OSPanic"))
+		return 1;
+	if (!starts_with (line, length, "Core") || length < 6 || !is_digit (line[4]))
+		return 0;
+	uint32_t i = 4;
+	while (i < length && is_digit (line[i]))
+		i++;
+	return i < length && line[i] == ':';
+}
+
 static void parse_context (const char *text, uint32_t context, uint32_t end, CrashReport *report)
 {
 	const char *line;
 	uint32_t n;
-	if (line_before (text, context, &line, &n))
+	if (line_before (text, context, &line, &n)) {
+		const char *candidate = line;
+		uint32_t candidate_length = n;
+		/* The kernel can insert diagnostic banners between the cause and context. */
+		for (uint32_t checked = 0; checked < 16; checked++) {
+			if (starts_with (candidate, candidate_length, "--Proc")
+				|| find_after (candidate, candidate_length, "COS encountered unrecoverable") >= 0)
+				break;
+			if (is_cause (candidate, candidate_length)) {
+				line = candidate;
+				n = candidate_length;
+				break;
+			}
+			if (!line_before (text, candidate - text, &candidate, &candidate_length))
+				break;
+		}
 		parse_cause (text, line, n, report);
-	else
+	} else
 		report->kind = REPORT_CRASHED;
 
 	Lines lines = { text, end, context };

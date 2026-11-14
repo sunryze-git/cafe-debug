@@ -2,11 +2,11 @@
 use std::io::{ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::{
-    Client, Error, ErrorCode, Event, Frame, LogFile, LogList, LogRead, MAX_READ, MemoryRead,
-    Message, Request,
+    Client, Error, ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead,
+    MAX_READ, MemoryRead, MemoryRegion, Message, ReadMethod, Request,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -64,6 +64,75 @@ fn hello() {
     )]);
     let info = mock.client().hello().unwrap();
     assert_eq!((info.version, info.name.as_str()), (1, "mock agent"));
+    mock.finish();
+}
+
+#[test]
+fn request_deadline_expires_during_a_trickled_reply() {
+    let mock = Mock::spawn(|mut stream| {
+        receive(&mut stream);
+        let bytes = Message::Hello {
+            version: 1,
+            name: "slow agent".into(),
+        }
+        .to_frame()
+        .encode()
+        .unwrap();
+        stream.write_all(&bytes[..2]).unwrap();
+        thread::sleep(Duration::from_millis(70));
+        for byte in &bytes[2..] {
+            if stream.write_all(&[*byte]).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let mut client = mock.client();
+    client.set_deadline(Some(Instant::now() + Duration::from_millis(220)));
+    let started = Instant::now();
+    match client.hello() {
+        Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::TimedOut),
+        other => panic!("{other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_millis(600));
+    mock.finish();
+}
+
+#[test]
+fn expired_deadline_does_not_send_a_request() {
+    let mock = Mock::spawn(|mut stream| {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let mut byte = [0];
+        let error = std::io::Read::read(&mut stream, &mut byte).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+    });
+    let mut client = mock.client();
+    client.set_deadline(Some(Instant::now() - Duration::from_millis(1)));
+    match client.hello() {
+        Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::TimedOut),
+        other => panic!("{other:?}"),
+    }
+    mock.finish();
+}
+
+#[test]
+fn request_and_event_complete_before_deadline() {
+    let mock = script(vec![(
+        Request::Hello,
+        vec![
+            Message::Crash { number: 7 },
+            Message::Hello {
+                version: 1,
+                name: "agent".into(),
+            },
+        ],
+    )]);
+    let mut client = mock.client();
+    client.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
+    assert_eq!(client.hello().unwrap().name, "agent");
+    assert_eq!(client.next_event().unwrap(), Event::Crash { number: 7 });
     mock.finish();
 }
 
@@ -209,6 +278,77 @@ fn list_system_logs() {
         vec![Message::SystemLogs(LogList::Files(files.clone()))],
     )]);
     assert_eq!(mock.client().list_system_logs().unwrap(), files);
+    mock.finish();
+}
+
+#[test]
+fn memory_regions_preserve_events_arriving_before_the_reply() {
+    let regions = vec![
+        MemoryRegion {
+            start: 0,
+            end_exclusive: 0x0200_0000,
+            method: ReadMethod::KernelRead32,
+        },
+        MemoryRegion {
+            start: 0x5000_0000,
+            end_exclusive: 0x9000_0000,
+            method: ReadMethod::McpLoads,
+        },
+    ];
+    let mock = script(vec![(
+        Request::MemoryRegions,
+        vec![
+            Message::Crash { number: 4 },
+            Message::MemoryRegions(regions.clone()),
+        ],
+    )]);
+    let mut client = mock.client();
+    assert_eq!(client.memory_regions().unwrap(), regions);
+    assert_eq!(client.next_event().unwrap(), Event::Crash { number: 4 });
+    mock.finish();
+}
+
+#[test]
+fn older_agents_report_memory_regions_as_an_unknown_request() {
+    let mock = script(vec![(
+        Request::MemoryRegions,
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().memory_regions(),
+        Err(Error::Agent(ErrorCode::UnknownType))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn led_status_preserves_events_before_reply() {
+    let expected = LedStatus {
+        state: LedState::Alternating,
+        last_error: -5,
+        transitions: 17,
+        value: 0xa5,
+    };
+    let mock = script(vec![(
+        Request::LedStatus,
+        vec![Message::Crash { number: 8 }, Message::LedStatus(expected)],
+    )]);
+    let mut client = mock.client();
+    assert_eq!(client.led_status().unwrap(), expected);
+    assert_eq!(client.next_event().unwrap(), Event::Crash { number: 8 });
+    mock.finish();
+}
+
+#[test]
+fn older_agents_report_led_status_as_an_unknown_request() {
+    let mock = script(vec![(
+        Request::LedStatus,
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().led_status(),
+        Err(Error::Agent(ErrorCode::UnknownType))
+    ));
     mock.finish();
 }
 

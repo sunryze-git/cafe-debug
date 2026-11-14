@@ -1,6 +1,7 @@
 //! The console's logs: parsing, grouping into entries, filters, and the receiver that writes the log files
 //! (`docs/app.md`). The syslog's formats are described in `docs/app.md` and `parse.rs`.
 
+mod capture;
 mod clock;
 mod files;
 mod filter;
@@ -12,6 +13,7 @@ mod receiver;
 mod tail;
 mod time;
 
+pub use capture::{Capture, capture};
 pub use filter::{Filter, LevelFilter, find_matches};
 pub use line::{AnsiColor, Level, Line, Origin, Span};
 pub use log::{Change, Entry, Log};

@@ -61,7 +61,7 @@ build_agent() {
     bin2h "$agent_work/fonts.bin" "$agent_work/fonts_blob.h" fonts_blob
     arm-none-eabi-gcc -mbig-endian -mcpu=arm926ej-s -marm -msoft-float -mfloat-abi=soft -Os -std=gnu11 \
         -Wall -Wextra -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -nostartfiles \
-        -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" -o "$agent_work/agent.elf" "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/render.c" "$agent/demangle.c"
+        -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" -o "$agent_work/agent.elf" "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/led.c" "$agent/render.c" "$agent/demangle.c"
     arm-none-eabi-objcopy -O binary "$agent_work/agent.elf" "$agent_work/agent.bin"
     bin2h "$agent_work/agent.bin" "$agent_work/agent_blob.h" agent_blob
     write_agent_layout

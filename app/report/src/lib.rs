@@ -3,8 +3,10 @@
 mod demangle;
 mod lines;
 mod parse;
+pub mod render;
 mod report;
 pub mod symbols;
 
 pub use demangle::demangle;
+pub use render::format_report;
 pub use report::{Frame, Kind, Report};
