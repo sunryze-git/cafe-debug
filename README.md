@@ -9,6 +9,13 @@ with an IOSU agent and companion PC tools. `docs/vision.md` describes what it is
 `docs/roadmap.md` its implementation progress, and `docs/research.md` the existing findings and open
 questions.
 
+Current references:
+
+- [Boot chain](docs/architecture/boot-chain.md): boot0 through IOSU and Cafe OS,
+  alternate paths, handoffs and the remaining instruction-coverage gaps.
+- [Repository state](docs/repository-state.md): research coverage, implemented
+  toolkit features, current checks and unfinished work.
+
 ## Debug toolkit goals
 
 - **Crash information** for every kind of failure: CPU exceptions in a program, aborts (`OSFatal`,
@@ -31,12 +38,12 @@ questions.
 - `docs/`: the vision, the tools the toolkit could offer, the roadmap, the application, the research,
   and recovery.
 - `experiments/`: one console experiment each, as `research.md` describes them.
-- `agent/`: the toolkit's IOSU code, built into MochaPayload by the same script; `scripts/preview-crash-screen.sh`
+- `agent/`: the toolkit's IOSU code, built into MochaPayload by `scripts/build-mochapayload.sh`; `scripts/preview-crash-screen.sh`
   renders its crash screen on the PC.
 - `app/`: the toolkit's PC side, a cargo workspace: the `protocol`, `report`, `logs` and `history` crates (`history` records the logs and crashes into sessions under `~/.local/share/wiiu-debug/sessions/`), the `wiiu-debug`
   command line and the GPUI desktop application (`docs/app.md`).
-- `mochapayload/`: MochaPayload, the IOSU payload Aroma loads, imported unchanged to be altered for
-  the toolkit. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
+- `mochapayload/`: the MochaPayload fork with toolkit integration, loaded through the homebrew
+  environment. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
   `nix develop ~/flake#wiiu`.
 
 Shared Wii U facts are in `~/workspace/wiiu-dev/platform.md`.
