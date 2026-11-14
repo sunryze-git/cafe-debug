@@ -22,6 +22,10 @@
 
 #include "module_blob.h"
 
+#ifndef TOOLKIT_INSTALL_BUILD_ID
+#define TOOLKIT_INSTALL_BUILD_ID ""
+#endif
+
 #ifndef TOOLKIT_DEFAULT_INSTALL
 #define TOOLKIT_DEFAULT_INSTALL 0
 #endif
@@ -375,7 +379,7 @@ int main(int argc, char **argv)
     bool ok = mocha_initialized;
     if (!mocha_initialized)
         Log("maintenance: Mocha initialization failed");
-    if (ok && !ResetOnPanic())
+    if (ok && strcmp(mode, "led-test") == 0 && !ResetOnPanic())
         ok = false;
     if (ok) {
         if (strcmp(mode, "install") == 0)
@@ -383,9 +387,12 @@ int main(int argc, char **argv)
         else
             ok = RunLedTest();
     }
-    if (strcmp(mode, "install") == 0)
-        Log(ok ? "RESULT: install success" : "RESULT: install failure");
-    else
+    if (strcmp(mode, "install") == 0) {
+        if (ok && TOOLKIT_INSTALL_BUILD_ID[0])
+            Log("RESULT: install success build:" TOOLKIT_INSTALL_BUILD_ID);
+        else
+            Log(ok ? "RESULT: install success" : "RESULT: install failure");
+    } else
         Log(ok ? "RESULT: led-test success" : "RESULT: led-test failure");
     if (mocha_initialized)
         Mocha_DeInitLibrary();

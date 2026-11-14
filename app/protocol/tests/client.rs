@@ -5,8 +5,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use protocol::{
-    Client, Error, ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead,
-    MAX_READ, MemoryRead, MemoryRegion, Message, ReadMethod, Request,
+    BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, Error, ErrorCode, Event, Frame,
+    LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ, MemoryRead, MemoryRegion, Message,
+    ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -64,6 +65,133 @@ fn hello() {
     )]);
     let info = mock.client().hello().unwrap();
     assert_eq!((info.version, info.name.as_str()), (1, "mock agent"));
+    mock.finish();
+}
+
+#[test]
+fn bsp_client_checks_attribute_size_status_and_led_requests() {
+    let mock = script(vec![
+        (
+            Request::ReadBsp {
+                id: BspAttribute::BoardRevision.id(),
+            },
+            vec![Message::BspRead {
+                status: 0,
+                bytes: vec![1, 2],
+            }],
+        ),
+        (
+            Request::ReadBsp {
+                id: BspAttribute::CpuUtil.id(),
+            },
+            vec![Message::BspRead {
+                status: -7,
+                bytes: vec![],
+            }],
+        ),
+        (
+            Request::PulseLed {
+                color: BSP_LED_BLUE,
+                duration_ms: 250,
+            },
+            vec![Message::LedPulse {
+                status: 0,
+                ticket: 11,
+            }],
+        ),
+        (
+            Request::BspLedStatus,
+            vec![Message::BspLedStatus(BspLedStatus {
+                ticket: 11,
+                state: BspLedState::Queued,
+                error: 0,
+                color: BSP_LED_BLUE,
+                original: 8,
+                duration_ms: 250,
+            })],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(
+        client.read_bsp(BspAttribute::BoardRevision).unwrap(),
+        [1, 2]
+    );
+    assert!(matches!(
+        client.read_bsp(BspAttribute::CpuUtil),
+        Err(Error::BspStatus { status: -7 })
+    ));
+    assert_eq!(client.pulse_led(BSP_LED_BLUE, 250).unwrap(), 11);
+    assert_eq!(client.bsp_led_status().unwrap().state, BspLedState::Queued);
+    mock.finish();
+
+    let mock = script(vec![(
+        Request::ReadBsp {
+            id: BspAttribute::BoardRevision.id(),
+        },
+        vec![Message::BspRead {
+            status: 0,
+            bytes: vec![1],
+        }],
+    )]);
+    assert!(matches!(
+        mock.client().read_bsp(BspAttribute::BoardRevision),
+        Err(Error::BadPayload { .. })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn bsp_client_reads_new_telemetry_as_raw_bytes() {
+    let mock = script(vec![
+        (
+            Request::ReadBsp { id: 17 },
+            vec![Message::BspRead {
+                status: 0,
+                bytes: vec![1; 8],
+            }],
+        ),
+        (
+            Request::ReadBsp { id: 18 },
+            vec![Message::BspRead {
+                status: 0,
+                bytes: vec![2; 4],
+            }],
+        ),
+        (
+            Request::ReadBsp { id: 19 },
+            vec![Message::BspRead {
+                status: 0,
+                bytes: vec![3; 4],
+            }],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(
+        client.read_bsp(BspAttribute::SystemClock).unwrap(),
+        vec![1; 8]
+    );
+    assert_eq!(client.read_bsp(BspAttribute::FanMode).unwrap(), vec![2; 4]);
+    assert_eq!(client.read_bsp(BspAttribute::FanPower).unwrap(), vec![3; 4]);
+    mock.finish();
+}
+
+#[test]
+fn invalid_led_pulse_is_rejected_without_sending() {
+    let mock = Mock::spawn(|mut stream| {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let mut byte = [0];
+        match std::io::Read::read(&mut stream, &mut byte) {
+            Ok(0) => {}
+            Err(error) => assert_eq!(error.kind(), ErrorKind::WouldBlock),
+            Ok(count) => panic!("unexpectedly received {count} request bytes"),
+        }
+    });
+    assert!(matches!(
+        mock.client().pulse_led(0x10, 1000),
+        Err(Error::InvalidBspPulse { .. })
+    ));
     mock.finish();
 }
 
@@ -147,6 +275,99 @@ fn read_memory() {
         vec![Message::ReadMemory(MemoryRead::Data(data.clone()))],
     )]);
     assert_eq!(mock.client().read_memory(0x80, 4).unwrap(), data);
+    mock.finish();
+}
+
+#[test]
+fn sd_listing_accepts_a_full_page_and_checks_progress() {
+    let entries = (0..SD_LIST_LIMIT)
+        .map(|index| SdEntry {
+            name: format!("file{index}"),
+            size: index as u32,
+            directory: false,
+        })
+        .collect::<Vec<_>>();
+    let mock = script(vec![(
+        Request::ListSd {
+            path: "/vol/external01".into(),
+            offset: 0,
+        },
+        vec![Message::SdList(SdList::Entries {
+            next_offset: Some(u32::from(SD_LIST_LIMIT)),
+            entries: entries.clone(),
+        })],
+    )]);
+    assert_eq!(
+        mock.client().list_sd("/vol/external01", 0).unwrap(),
+        SdList::Entries {
+            next_offset: Some(u32::from(SD_LIST_LIMIT)),
+            entries,
+        }
+    );
+    mock.finish();
+
+    let mock = script(vec![(
+        Request::ListSd {
+            path: "/vol/external01".into(),
+            offset: 0,
+        },
+        vec![Message::SdList(SdList::Entries {
+            next_offset: Some(0),
+            entries: (0..SD_LIST_LIMIT)
+                .map(|index| SdEntry {
+                    name: format!("file{index}"),
+                    size: 0,
+                    directory: false,
+                })
+                .collect(),
+        })],
+    )]);
+    assert!(matches!(
+        mock.client().list_sd("/vol/external01", 0),
+        Err(Error::BadPayload { .. })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn sd_read_returns_a_bounded_chunk_and_rejects_wrong_sizes() {
+    let mock = script(vec![(
+        Request::ReadSd {
+            path: "/vol/external01/test.bin".into(),
+            offset: 4,
+            length: 4,
+        },
+        vec![Message::SdRead(SdRead::Data {
+            size: 6,
+            bytes: vec![5, 6],
+        })],
+    )]);
+    assert_eq!(
+        mock.client()
+            .read_sd("/vol/external01/test.bin", 4, 4)
+            .unwrap(),
+        SdRead::Data {
+            size: 6,
+            bytes: vec![5, 6],
+        }
+    );
+    mock.finish();
+
+    let mock = script(vec![(
+        Request::ReadSd {
+            path: "/vol/external01/test.bin".into(),
+            offset: 4,
+            length: 4,
+        },
+        vec![Message::SdRead(SdRead::Data {
+            size: 6,
+            bytes: vec![5, 6, 7],
+        })],
+    )]);
+    assert!(matches!(
+        mock.client().read_sd("/vol/external01/test.bin", 4, 4),
+        Err(Error::BadPayload { .. })
+    ));
     mock.finish();
 }
 
@@ -502,6 +723,26 @@ fn crash_report() {
 fn restart() {
     let mock = script(vec![(Request::Restart, vec![Message::Restarting])]);
     mock.client().restart().unwrap();
+    mock.finish();
+}
+
+#[test]
+fn power_off() {
+    let mock = script(vec![(Request::PowerOff, vec![Message::PoweringOff])]);
+    mock.client().power_off().unwrap();
+    mock.finish();
+}
+
+#[test]
+fn old_agent_rejection_does_not_fall_back_to_restart() {
+    let mock = script(vec![(
+        Request::PowerOff,
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().power_off(),
+        Err(Error::Agent(ErrorCode::UnknownType))
+    ));
     mock.finish();
 }
 

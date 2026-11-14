@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use logs::Ports;
-use protocol::{DEFAULT_CONSOLE, DEFAULT_PORT};
+use protocol::{
+    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, DEFAULT_CONSOLE, DEFAULT_PORT,
+};
 pub use runner::RunOptions;
 
 pub fn usage() -> String {
@@ -25,13 +27,21 @@ commands:
                                  words of the directory entry
   archive fetch <dir>            copy every file of the archive into <dir>, and print the console's
                                  lifetime count of fatal errors from meta.bin
+  sd list [path]                 list an SD card directory (default /vol/external01)
+  sd get <path> <file>           read an SD card file into a new local file
+  bsp list                       show the fixed BSP attribute catalog (offline)
+  bsp read <name>                read one BSP attribute as raw bytes
+  bsp led pulse <color> [ms]     queue a blue, red or purple LED pulse (default 1000 ms)
+  bsp led status                 show the last LED pulse state
+  launch PROGRAM [--timeout SECONDS]
+                                 upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
   run PROGRAM --until TEXT --out DIR [options]
-                                launch PROGRAM with wiiload; --until matches literal program-log
+                                launch PROGRAM with the built-in uploader; --until matches literal program-log
                                 text (system and program logs are captured). Success means the
                                 marker appeared and the settle window had no crash. Timeout does
                                 not stop the program. Options: --timeout SECONDS --settle SECONDS
-                                         --wiiload PATH --elf FILE
+                                         --wiiload PATH selects an external uploader; --elf FILE
                                          --syslog-port N --program-port N --beacon-port N
 
 ADDR is a host or host:port, port {DEFAULT_PORT} by default. It defaults to $WIIU_CONSOLE, then {DEFAULT_CONSOLE}.
@@ -51,6 +61,12 @@ pub enum Command {
     Crash(CrashOptions),
     Restart,
     Archive(ArchiveCommand),
+    Sd(SdCommand),
+    Bsp(BspCommand),
+    Launch {
+        program: PathBuf,
+        timeout: Duration,
+    },
     Watch,
     Run(RunOptions),
     Help,
@@ -60,6 +76,20 @@ pub enum Command {
 pub enum ArchiveCommand {
     List,
     Fetch { directory: PathBuf },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SdCommand {
+    List { path: String },
+    Get { remote: String, local: PathBuf },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BspCommand {
+    List,
+    Read { attribute: BspAttribute },
+    LedPulse { color: u32, duration_ms: u32 },
+    LedStatus,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -161,11 +191,57 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("read", rest) => parse_read(rest),
         ("crash", rest) => parse_crash(rest),
         ("archive", rest) => parse_archive(rest),
+        ("sd", rest) => parse_sd(rest),
+        ("bsp", rest) => parse_bsp(rest),
+        ("launch", rest) => parse_launch(rest),
         ("run", rest) => parse_run(rest),
         ("info" | "regions" | "led" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
+    }
+}
+
+fn parse_bsp(arguments: &[String]) -> Result<Command, String> {
+    match arguments {
+        [action] if action == "list" => Ok(Command::Bsp(BspCommand::List)),
+        [action, name] if action == "read" => BspAttribute::from_name(name)
+            .map(|attribute| Command::Bsp(BspCommand::Read { attribute }))
+            .ok_or_else(|| format!("unknown BSP attribute `{name}`; use `bsp list`")),
+        [led, action] if led == "led" && action == "status" => {
+            Ok(Command::Bsp(BspCommand::LedStatus))
+        }
+        [led, action, color] if led == "led" && action == "pulse" => {
+            parse_bsp_color(color).map(|color| {
+                Command::Bsp(BspCommand::LedPulse {
+                    color,
+                    duration_ms: 1000,
+                })
+            })
+        }
+        [led, action, color, duration] if led == "led" && action == "pulse" => {
+            let color = parse_bsp_color(color)?;
+            let duration_ms = duration
+                .parse::<u32>()
+                .map_err(|_| "pulse duration must be an integer from 100 to 5000 ms")?;
+            if !(100..=5000).contains(&duration_ms) {
+                return Err("pulse duration must be from 100 to 5000 ms".into());
+            }
+            Ok(Command::Bsp(BspCommand::LedPulse { color, duration_ms }))
+        }
+        _ => Err(
+            "expected `bsp list`, `bsp read NAME`, `bsp led pulse COLOR [MS]`, or `bsp led status`"
+                .into(),
+        ),
+    }
+}
+
+fn parse_bsp_color(color: &str) -> Result<u32, String> {
+    match color {
+        "blue" => Ok(BSP_LED_BLUE),
+        "red" => Ok(BSP_LED_RED),
+        "purple" => Ok(BSP_LED_PURPLE),
+        _ => Err("LED pulse color must be blue, red, or purple".into()),
     }
 }
 
@@ -266,7 +342,7 @@ fn parse_run(arguments: &[String]) -> Result<Command, String> {
         timeout,
         settle,
         out: out.ok_or("`run` needs --out DIR")?,
-        wiiload: wiiload.unwrap_or_else(|| PathBuf::from("wiiload")),
+        wiiload: wiiload.unwrap_or_else(|| PathBuf::from("builtin")),
         elf,
         ports,
     }))
@@ -299,6 +375,57 @@ fn parse_archive(arguments: &[String]) -> Result<Command, String> {
         [action, ..] => Err(format!("unknown archive command `{action}`")),
         [] => Err("`archive` needs `list` or `fetch <dir>`".to_string()),
     }
+}
+
+fn parse_sd(arguments: &[String]) -> Result<Command, String> {
+    match arguments {
+        [action] if action == "list" => Ok(Command::Sd(SdCommand::List {
+            path: "/vol/external01".into(),
+        })),
+        [action, path] if action == "list" => {
+            Ok(Command::Sd(SdCommand::List { path: path.clone() }))
+        }
+        [action, remote, local] if action == "get" => Ok(Command::Sd(SdCommand::Get {
+            remote: remote.clone(),
+            local: PathBuf::from(local),
+        })),
+        [action, ..] if action == "list" || action == "get" => {
+            Err(format!("`sd {action}` has invalid arguments"))
+        }
+        [action, ..] => Err(format!("unknown sd command `{action}`")),
+        [] => Err("`sd` needs `list [path]` or `get <path> <file>`".into()),
+    }
+}
+
+fn parse_launch(arguments: &[String]) -> Result<Command, String> {
+    let mut iterator = arguments.iter();
+    let program = iterator
+        .next()
+        .filter(|value| !value.starts_with("--"))
+        .ok_or("`launch` needs a program")?;
+    let mut timeout = None;
+    while let Some(option) = iterator.next() {
+        match option.as_str() {
+            "--timeout" => {
+                let value = iterator.next().ok_or("--timeout needs seconds")?;
+                if timeout
+                    .replace(parse_seconds(value, "--timeout")?)
+                    .is_some()
+                {
+                    return Err("--timeout is given twice".into());
+                }
+            }
+            _ => return Err(format!("unknown option or extra argument `{option}`")),
+        }
+    }
+    let timeout = timeout.unwrap_or(Duration::from_secs(60));
+    if timeout.is_zero() || timeout > Duration::from_secs(600) {
+        return Err("--timeout must be greater than 0 and at most 600 seconds".into());
+    }
+    Ok(Command::Launch {
+        program: PathBuf::from(program),
+        timeout,
+    })
 }
 
 fn parse_crash(arguments: &[String]) -> Result<Command, String> {
@@ -511,6 +638,139 @@ mod tests {
     }
 
     #[test]
+    fn sd_commands() {
+        assert_eq!(
+            parse_words("sd list", None).unwrap().command,
+            Command::Sd(SdCommand::List {
+                path: "/vol/external01".into()
+            })
+        );
+        assert_eq!(
+            parse_words("sd list /vol/external01/apps", None)
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::List {
+                path: "/vol/external01/apps".into()
+            })
+        );
+        assert_eq!(
+            parse_words("sd get /vol/external01/apps/a.rpx a.rpx", None)
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::Get {
+                remote: "/vol/external01/apps/a.rpx".into(),
+                local: "a.rpx".into()
+            })
+        );
+        for line in ["sd", "sd list a b", "sd get", "sd get remote", "sd other"] {
+            assert!(parse_words(line, None).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn bsp_commands_and_validation() {
+        assert_eq!(
+            parse_words("bsp list", None).unwrap().command,
+            Command::Bsp(BspCommand::List)
+        );
+        assert_eq!(
+            parse_words("bsp read os_version", None).unwrap().command,
+            Command::Bsp(BspCommand::Read {
+                attribute: BspAttribute::OsVersion
+            })
+        );
+        assert_eq!(
+            parse_words("bsp read Sys/osVer", None).unwrap().command,
+            Command::Bsp(BspCommand::Read {
+                attribute: BspAttribute::OsVersion
+            })
+        );
+        assert_eq!(
+            parse_words("bsp read system_clock", None).unwrap().command,
+            Command::Bsp(BspCommand::Read {
+                attribute: BspAttribute::SystemClock
+            })
+        );
+        assert_eq!(
+            parse_words("bsp read fan_mode", None).unwrap().command,
+            Command::Bsp(BspCommand::Read {
+                attribute: BspAttribute::FanMode
+            })
+        );
+        assert_eq!(
+            parse_words("bsp read fan_power", None).unwrap().command,
+            Command::Bsp(BspCommand::Read {
+                attribute: BspAttribute::FanPower
+            })
+        );
+        assert_eq!(
+            parse_words("bsp led pulse blue", None).unwrap().command,
+            Command::Bsp(BspCommand::LedPulse {
+                color: BSP_LED_BLUE,
+                duration_ms: 1000
+            })
+        );
+        assert_eq!(
+            parse_words("bsp led pulse purple 5000", None)
+                .unwrap()
+                .command,
+            Command::Bsp(BspCommand::LedPulse {
+                color: BSP_LED_PURPLE,
+                duration_ms: 5000
+            })
+        );
+        assert_eq!(
+            parse_words("bsp led status", None).unwrap().command,
+            Command::Bsp(BspCommand::LedStatus)
+        );
+        for line in [
+            "bsp read unknown",
+            "bsp led pulse green",
+            "bsp led pulse red 99",
+            "bsp led pulse red 5001",
+            "bsp led pulse red nope",
+            "bsp led pulse",
+            "bsp led status extra",
+            "bsp",
+        ] {
+            assert!(parse_words(line, None).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn launch_command_and_timeout_validation() {
+        assert_eq!(
+            parse_words("launch game.wuhb", None).unwrap().command,
+            Command::Launch {
+                program: "game.wuhb".into(),
+                timeout: Duration::from_secs(60),
+            }
+        );
+        assert_eq!(
+            parse_words("launch game.rpx --timeout 12.5", None)
+                .unwrap()
+                .command,
+            Command::Launch {
+                program: "game.rpx".into(),
+                timeout: Duration::from_millis(12_500),
+            }
+        );
+        for line in [
+            "launch",
+            "launch --timeout 2",
+            "launch game.rpx --timeout",
+            "launch game.rpx --timeout 0",
+            "launch game.rpx --timeout -1",
+            "launch game.rpx --timeout NaN",
+            "launch game.rpx --timeout 600.1",
+            "launch game.rpx --timeout 2 --timeout 3",
+            "launch game.rpx extra",
+        ] {
+            assert!(parse_words(line, None).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
     fn run_options_and_defaults() {
         let options = parse_words("run app.rpx --until ready --out logs", None).unwrap();
         assert_eq!(
@@ -521,7 +781,7 @@ mod tests {
                 timeout: Duration::from_secs(60),
                 settle: Duration::from_secs(2),
                 out: "logs".into(),
-                wiiload: "wiiload".into(),
+                wiiload: "builtin".into(),
                 elf: None,
                 ports: Ports::default(),
             })

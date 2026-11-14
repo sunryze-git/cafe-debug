@@ -1,0 +1,61 @@
+use protocol::{BspAttribute, BspLedState, BspLedStatus, Client};
+
+pub fn list() -> Result<(), String> {
+    println!("BSP attributes (fixed catalog; values are raw bytes):");
+    for attribute in BspAttribute::ALL {
+        println!(
+            "{:2}  {:24} {:3} bytes  {}",
+            attribute.id(),
+            attribute.name(),
+            attribute.size(),
+            attribute.entity()
+        );
+    }
+    Ok(())
+}
+
+pub fn read(client: &mut Client, attribute: BspAttribute) -> Result<(), String> {
+    let bytes = client
+        .read_bsp(attribute)
+        .map_err(|error| format!("BSP read {}: {error}", attribute.name()))?;
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    println!("{} ({} bytes): {}", attribute.entity(), bytes.len(), hex);
+    Ok(())
+}
+
+pub fn pulse(client: &mut Client, color: u32, duration_ms: u32) -> Result<(), String> {
+    let ticket = client
+        .pulse_led(color, duration_ms)
+        .map_err(|error| format!("LED pulse: {error}"))?;
+    println!("LED pulse queued with ticket {ticket}; check `bsp led status` for progress.");
+    Ok(())
+}
+
+pub fn status(client: &mut Client) -> Result<(), String> {
+    let status = client
+        .bsp_led_status()
+        .map_err(|error| format!("LED pulse status: {error}"))?;
+    print_status(status);
+    Ok(())
+}
+
+fn print_status(status: BspLedStatus) {
+    let state = match status.state {
+        BspLedState::Idle => "idle",
+        BspLedState::Queued => "queued",
+        BspLedState::Active => "active",
+        BspLedState::Restored => "restored",
+        BspLedState::Failed => "failed",
+        BspLedState::Cancelled => "cancelled",
+    };
+    println!("ticket: {}", status.ticket);
+    println!("state: {state}");
+    println!("error: {} ({:#010x})", status.error, status.error as u32);
+    println!("color: {:#010x}", status.color);
+    println!("original: {:#010x}", status.original);
+    println!("duration: {} ms", status.duration_ms);
+}

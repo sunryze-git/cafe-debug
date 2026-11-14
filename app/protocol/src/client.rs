@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead, MemoryRegion,
-    Message, Request,
+    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, BspLedStatus, LedStatus, LogFile,
+    LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH, MemoryRead, MemoryRegion, Message,
+    Request, SD_LIST_LIMIT, SdList, SdRead,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -197,10 +198,109 @@ impl Client {
         }
     }
 
+    pub fn read_bsp(&mut self, attribute: BspAttribute) -> Result<Vec<u8>, Error> {
+        match self.request(Request::ReadBsp { id: attribute.id() })? {
+            Message::BspRead { status: 0, bytes } if bytes.len() == attribute.size() => Ok(bytes),
+            Message::BspRead { status: 0, bytes } => Err(Error::BadPayload {
+                kind: crate::message::kind::READ_BSP_REPLY,
+                length: bytes.len(),
+            }),
+            Message::BspRead { status, .. } => Err(Error::BspStatus { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub fn pulse_led(&mut self, color: u32, duration_ms: u32) -> Result<u32, Error> {
+        if !matches!(color, BSP_LED_BLUE | BSP_LED_RED | BSP_LED_PURPLE)
+            || !(100..=5000).contains(&duration_ms)
+        {
+            return Err(Error::InvalidBspPulse { color, duration_ms });
+        }
+        match self.request(Request::PulseLed { color, duration_ms })? {
+            Message::LedPulse { status: 0, ticket } => Ok(ticket),
+            Message::LedPulse { status, .. } => Err(Error::BspStatus { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub fn bsp_led_status(&mut self) -> Result<BspLedStatus, Error> {
+        match self.request(Request::BspLedStatus)? {
+            Message::BspLedStatus(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Lists one page of an allowed storage mount. Paths must be canonical.
+    pub fn list_sd(&mut self, path: &str, offset: u32) -> Result<SdList, Error> {
+        validate_sd_path(path)?;
+        match self.request(Request::ListSd {
+            path: path.to_owned(),
+            offset,
+        })? {
+            Message::SdList(SdList::Entries {
+                next_offset,
+                entries,
+            }) => {
+                let expected_next = offset.checked_add(entries.len() as u32);
+                if entries.len() > usize::from(SD_LIST_LIMIT)
+                    || next_offset.is_some_and(|next| {
+                        entries.len() != usize::from(SD_LIST_LIMIT)
+                            || Some(next) != expected_next
+                            || next <= offset
+                    })
+                {
+                    return Err(Error::BadPayload {
+                        kind: crate::message::kind::LIST_SD_REPLY,
+                        length: entries.len(),
+                    });
+                }
+                Ok(SdList::Entries {
+                    next_offset,
+                    entries,
+                })
+            }
+            Message::SdList(page @ SdList::Failed(_)) => Ok(page),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Reads at most one protocol chunk from an SD file.
+    pub fn read_sd(&mut self, path: &str, offset: u32, length: u32) -> Result<SdRead, Error> {
+        validate_sd_path(path)?;
+        if length > MAX_READ {
+            return Err(Error::ReadTooLong(length));
+        }
+        match self.request(Request::ReadSd {
+            path: path.to_owned(),
+            offset,
+            length,
+        })? {
+            Message::SdRead(SdRead::Data { size, bytes })
+                if bytes.len() == size.saturating_sub(offset).min(length) as usize =>
+            {
+                Ok(SdRead::Data { size, bytes })
+            }
+            Message::SdRead(SdRead::Data { bytes, .. }) => Err(Error::BadPayload {
+                kind: crate::message::kind::READ_SD_REPLY,
+                length: bytes.len(),
+            }),
+            Message::SdRead(read) => Ok(read),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Returns once the agent has answered; the console restarts after that
     pub fn restart(&mut self) -> Result<(), Error> {
         match self.request(Request::Restart)? {
             Message::Restarting => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Asks the console to power off after acknowledging the request.
+    pub fn power_off(&mut self) -> Result<(), Error> {
+        match self.request(Request::PowerOff)? {
+            Message::PoweringOff => Ok(()),
             other => Err(unexpected(&other)),
         }
     }
@@ -286,6 +386,82 @@ impl Client {
                 Message::Error(code) => return Err(Error::Agent(code)),
                 reply => return Ok(reply),
             }
+        }
+    }
+}
+
+fn validate_sd_path(path: &str) -> Result<(), Error> {
+    let bytes = path.as_bytes();
+    let roots = [
+        "/vol/external01",
+        "/vol/storage_mlc01",
+        "/vol/storage_usb01",
+        "/vol/system",
+        "/vol/system_slc",
+        "/vol/storage_slccmpt01",
+    ];
+    let prefix = roots
+        .iter()
+        .find(|root| {
+            path == **root
+                || path
+                    .strip_prefix(**root)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        })
+        .ok_or_else(|| Error::SdPathRefused(path.to_owned()))?
+        .as_bytes();
+    if bytes.len() > MAX_SD_PATH
+        || bytes.len() < prefix.len()
+        || !bytes.starts_with(prefix)
+        || (bytes.len() > prefix.len() && bytes[prefix.len()] != b'/')
+        || !bytes.is_ascii()
+        || bytes
+            .iter()
+            .any(|byte| !(0x20..=0x7e).contains(byte) || *byte == b'\\')
+    {
+        return Err(Error::SdPathRefused(path.to_owned()));
+    }
+    if bytes.len() == prefix.len() {
+        return Ok(());
+    }
+    let suffix = &bytes[prefix.len() + 1..];
+    if suffix.is_empty()
+        || suffix
+            .split(|byte| *byte == b'/')
+            .any(|part| part.is_empty() || part == b"." || part == b"..")
+    {
+        return Err(Error::SdPathRefused(path.to_owned()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod sd_path_tests {
+    use super::*;
+
+    #[test]
+    fn sd_paths_are_confined_and_canonical() {
+        for path in [
+            "/vol/external01",
+            "/vol/system",
+            "/vol/storage_mlc01/usr",
+            "/vol/storage_usb01",
+            "/vol/external01/apps",
+            "/vol/external01/a b/test.rpx",
+        ] {
+            assert!(validate_sd_path(path).is_ok(), "{path}");
+        }
+        for path in [
+            "/vol/system_other",
+            "/vol/external010/x",
+            "/vol/external01/../system",
+            "/vol/external01/a//b",
+            "/vol/external01/./a",
+            "/vol/external01/a/",
+            "/vol/external01/a\\b",
+            "/vol/external01/é",
+        ] {
+            assert!(validate_sd_path(path).is_err(), "{path}");
         }
     }
 }

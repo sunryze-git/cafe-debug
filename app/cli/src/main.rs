@@ -1,15 +1,17 @@
 mod archive;
 mod args;
+mod bsp;
 mod dump;
 mod render;
 mod run;
+mod sd;
 
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use args::{ArchiveCommand, Command, CrashOptions};
+use args::{ArchiveCommand, BspCommand, Command, CrashOptions, SdCommand};
 use protocol::{Client, Event};
 use report::Report;
 use report::symbols::Symbols;
@@ -32,6 +34,42 @@ fn main() -> ExitCode {
     if let Command::Run(run_options) = options.command {
         return match run::run(&options.console, run_options) {
             Ok(code) => ExitCode::from(code),
+            Err(message) => {
+                eprintln!("wiiu-debug: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Command::Launch { program, timeout } = options.command {
+        return match runner::launch(
+            &options.console,
+            &program,
+            timeout,
+            runner::RunControl::default(),
+        ) {
+            Ok(receipt) => {
+                println!(
+                    "upload complete: {} bytes from {} in {} ms",
+                    receipt.bytes,
+                    receipt.program.display(),
+                    receipt.elapsed_ms
+                );
+                if receipt.execution_confirmed {
+                    println!("program execution confirmed");
+                } else {
+                    println!("program execution was not confirmed");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("wiiu-debug: launch: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if options.command == Command::Bsp(BspCommand::List) {
+        return match bsp::list() {
+            Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("wiiu-debug: {message}");
                 ExitCode::FAILURE
@@ -71,9 +109,18 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Archive(ArchiveCommand::Fetch { directory }) => {
             archive::fetch(&mut client, &directory)
         }
+        Command::Sd(SdCommand::List { path }) => sd::list(&mut client, &path),
+        Command::Sd(SdCommand::Get { remote, local }) => sd::get(&mut client, &remote, &local),
+        Command::Bsp(BspCommand::List) => unreachable!("BSP catalog is printed offline"),
+        Command::Bsp(BspCommand::Read { attribute }) => bsp::read(&mut client, attribute),
+        Command::Bsp(BspCommand::LedPulse { color, duration_ms }) => {
+            bsp::pulse(&mut client, color, duration_ms)
+        }
+        Command::Bsp(BspCommand::LedStatus) => bsp::status(&mut client),
         Command::Watch => watch(&mut client),
         Command::Help => Ok(()),
         Command::Run(_) => unreachable!("run is handled before the agent connection"),
+        Command::Launch { .. } => unreachable!("launch is handled before the agent connection"),
     }
 }
 

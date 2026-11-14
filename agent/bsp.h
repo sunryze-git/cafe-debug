@@ -1,0 +1,31 @@
+/* Fixed, read-only views of IOS-BSP attributes. */
+#pragma once
+#include <stdint.h>
+
+#define BSP_READ_MAX 148
+#define BSP_READ_REFUSED (-1002)
+
+typedef enum {
+	BSP_BOARD_REVISION = 1,
+	BSP_ASIC_REVISION = 2,
+	BSP_DEVICE_PRESENCE = 3,
+	BSP_POWER_MODE = 4,
+	BSP_IOP_CLOCK = 5,
+	BSP_CPU_UTILIZATION = 6,
+	BSP_SMC_REVISION = 7,
+	BSP_NOTIFICATION_LED = 8,
+	BSP_RTC_REVISION = 9,
+	BSP_RTC_COUNTER = 10,
+	BSP_RTC_LOW_BATTERY = 11,
+	BSP_PPC_SUMMARY = 12,
+	BSP_PPC_CORE0 = 13,
+	BSP_PPC_CORE1 = 14,
+	BSP_PPC_CORE2 = 15,
+	BSP_OS_VERSION = 16,
+	BSP_CLOCK_INFO = 17,
+	BSP_FAN_SPEED_MODE = 18,
+	BSP_FAN_POWER = 19,
+} BspAttribute;
+
+/* out has BSP_READ_MAX bytes. length is written only on success. */
+int bsp_read (uint32_t id, uint8_t *out, uint32_t *length);

@@ -8,6 +8,8 @@ pub use client::{AgentInfo, Client, CrashReport, DEFAULT_CONSOLE, DEFAULT_PORT, 
 pub use error::Error;
 pub use frame::{Frame, HEADER_LEN, MAGIC, MAX_PAYLOAD, VERSION};
 pub use message::{
-    ErrorCode, LedState, LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MemoryRead,
-    MemoryRegion, Message, ReadMethod, Request, kind,
+    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, BspLedState, BspLedStatus, ErrorCode,
+    LedState, LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH,
+    MemoryRead, MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead,
+    kind,
 };

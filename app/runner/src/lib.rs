@@ -1,3 +1,5 @@
+mod upload;
+
 use std::fs::{self, File, OpenOptions};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::os::unix::process::CommandExt;
@@ -137,12 +139,12 @@ struct ResultRecord {
     artifacts: Vec<String>,
 }
 
-struct Upload {
+struct ExternalUpload {
     child: Child,
     completed: Option<ExitStatus>,
 }
 
-impl Upload {
+impl ExternalUpload {
     fn start(options: &RunOptions, program: &Path, console: SocketAddr) -> Result<Self, Stop> {
         let stdout = new_file(&options.out.join("wiiload.stdout.log")).map_err(Stop::Failed)?;
         let stderr = new_file(&options.out.join("wiiload.stderr.log")).map_err(Stop::Failed)?;
@@ -199,7 +201,7 @@ impl Upload {
     }
 }
 
-impl Drop for Upload {
+impl Drop for ExternalUpload {
     fn drop(&mut self) {
         // WNOWAIT keeps the group leader's PID reserved until this kill and reap.
         // SAFETY: process_group(0) made this child the leader of its own group.
@@ -208,6 +210,43 @@ impl Drop for Upload {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+enum Upload {
+    External(ExternalUpload),
+    Native(upload::NativeUpload),
+}
+
+impl Upload {
+    fn start(
+        options: &RunOptions,
+        program: &Path,
+        console: SocketAddr,
+        deadline: Instant,
+    ) -> Result<Self, Stop> {
+        if options.wiiload == Path::new("builtin") {
+            let target = SocketAddr::new(console.ip(), 4299);
+            let native = upload::NativeUpload::start(
+                program,
+                target,
+                remaining(deadline)?.min(Duration::from_secs(2)),
+            )
+            .map_err(|error| Stop::UploadFailed(format!("built-in uploader: {error}")))?;
+            Ok(Self::Native(native))
+        } else {
+            ExternalUpload::start(options, program, console).map(Self::External)
+        }
+    }
+
+    fn poll(&mut self) -> Result<Option<ExitStatus>, Stop> {
+        match self {
+            Self::External(upload) => upload.poll(),
+            Self::Native(upload) => upload
+                .poll()
+                .map(|done| done.then(|| ExitStatus::from_raw(0)))
+                .map_err(|error| Stop::UploadFailed(format!("built-in uploader: {error}"))),
+        }
     }
 }
 
@@ -388,7 +427,7 @@ fn execute_inner(
     cancelled(control)?;
     remaining(deadline)?;
     let upload_started = Instant::now();
-    let mut upload = Upload::start(options, program, address)?;
+    let mut upload = Upload::start(options, program, address, deadline)?;
     let mut uploaded_at = None;
     let mut matched_at = None;
     control.report(Stage::Waiting, None);
@@ -471,6 +510,121 @@ fn execute_inner(
         return Err(Stop::Failed(format!("finishing log capture: {error}")));
     }
     Ok(stop)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LaunchReceipt {
+    pub program: PathBuf,
+    pub bytes: u64,
+    pub elapsed_ms: u64,
+    pub execution_confirmed: bool,
+}
+
+/// Transfers a program to Aroma without requiring a log marker or taking the log ports.
+/// Completion confirms the transfer only; use `execute` to observe program output.
+pub fn launch(
+    console: &str,
+    program: &Path,
+    timeout: Duration,
+    control: RunControl,
+) -> Result<LaunchReceipt, String> {
+    launch_to_port(console, program, timeout, control, 4299)
+}
+
+fn launch_to_port(
+    console: &str,
+    program: &Path,
+    timeout: Duration,
+    control: RunControl,
+    port: u16,
+) -> Result<LaunchReceipt, String> {
+    if console.trim().is_empty() || timeout.is_zero() || timeout > Duration::from_secs(600) {
+        return Err(
+            "launch needs a console and a timeout greater than 0 and at most 600 seconds".into(),
+        );
+    }
+    let program = program
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", program.display()))?;
+    let metadata = program.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file()
+        || metadata.len() == 0
+        || metadata.len() > u64::from(u32::MAX)
+        || !program
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rpx") || ext.eq_ignore_ascii_case("wuhb"))
+    {
+        return Err("launch needs a nonempty regular .rpx or .wuhb file smaller than 4 GiB".into());
+    }
+    let start = Instant::now();
+    let deadline = start + timeout;
+    let operation = || -> Result<(), Stop> {
+        control.report(Stage::Resolving, None);
+        let address = resolve(console, deadline, &control)?;
+        cancelled(&control)?;
+        control.report(Stage::Connecting, None);
+        cancelled(&control)?;
+        let mut client = Client::connect(address, remaining(deadline)?.min(Duration::from_secs(5)))
+            .map_err(|error| connection_error(error, deadline))?;
+        cancelled(&control)?;
+        client.set_deadline(Some(deadline.min(Instant::now() + Duration::from_secs(5))));
+        client
+            .hello()
+            .map_err(|error| connection_error(error, deadline))?;
+        cancelled(&control)?;
+        let report = client
+            .crash_report()
+            .map_err(|error| connection_error(error, deadline))?;
+        if report.number != 0 {
+            return Err(Stop::Failed(
+                "the console is already crashed; recover it before uploading".into(),
+            ));
+        }
+        cancelled(&control)?;
+        client.set_deadline(Some(deadline));
+        control.report(Stage::Uploading, None);
+        cancelled(&control)?;
+        let target = SocketAddr::new(address.ip(), port);
+        let mut upload = upload::NativeUpload::start(
+            &program,
+            target,
+            remaining(deadline)?.min(Duration::from_secs(2)),
+        )
+        .map_err(|error| Stop::UploadFailed(error.to_string()))?;
+        loop {
+            cancelled(&control)?;
+            remaining(deadline)?;
+            if upload
+                .poll()
+                .map_err(|error| Stop::UploadFailed(error.to_string()))?
+            {
+                cancelled(&control)?;
+                remaining(deadline)?;
+                return Ok(());
+            }
+            match client.wait_event(POLL.min(remaining(deadline)?)) {
+                Ok(Some(Event::Crash { number })) => {
+                    return Err(Stop::Failed(format!("crash #{number} during upload")));
+                }
+                Ok(None) => {}
+                Err(error) => return Err(connection_error(error, deadline)),
+            }
+        }
+    };
+    operation().map_err(|stop| match stop {
+        Stop::Timeout => "Upload timed out. The console receiver may still be waiting".into(),
+        Stop::Cancelled => "Upload cancelled. The console receiver may still be waiting".into(),
+        Stop::UploadFailed(error) | Stop::Failed(error) | Stop::ConnectionLost(error) => error,
+        Stop::Crashed { number, .. } => format!("crash #{number} during upload"),
+        Stop::Matched => unreachable!(),
+    })?;
+    Ok(LaunchReceipt {
+        program,
+        bytes: metadata.len(),
+        elapsed_ms: start.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
+        execution_confirmed: false,
+    })
 }
 
 /// Runs one upload without restarting the console when the operation ends.
@@ -741,6 +895,95 @@ mod tests {
         stat.rsplit_once(") ")
             .and_then(|(_, rest)| rest.split_whitespace().next())
             .is_some_and(|state| state != "Z")
+    }
+
+    #[test]
+    fn launch_only_transfers_without_a_marker_or_result_bundle() {
+        let root = temporary_directory();
+        let options = options(&root);
+        let (console, agent) = fake_console();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let receiver = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        let receipt = launch_to_port(
+            &console,
+            &options.program,
+            Duration::from_secs(5),
+            RunControl::default(),
+            port,
+        )
+        .unwrap();
+        assert_eq!(receipt.bytes, 7);
+        assert!(!receipt.execution_confirmed);
+        assert!(!options.out.exists());
+        let bytes = receiver.join().unwrap();
+        assert_eq!(&bytes[12..19], b"program");
+        assert_eq!(&bytes[19..], b"demo.rpx\0\0");
+        agent.join().unwrap();
+    }
+
+    #[test]
+    fn launch_only_checks_preexisting_crash_before_opening_uploader() {
+        let root = temporary_directory();
+        let options = options(&root);
+        let agent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let console = agent.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = agent.accept().unwrap();
+            for reply in [
+                Message::Hello {
+                    version: 1,
+                    name: "crashed agent".into(),
+                },
+                Message::CrashReport {
+                    number: 4,
+                    text: String::new(),
+                },
+            ] {
+                Frame::read_from(&mut stream).unwrap();
+                reply.to_frame().write_to(&mut stream).unwrap();
+            }
+        });
+        let uploader = TcpListener::bind("127.0.0.1:0").unwrap();
+        uploader.set_nonblocking(true).unwrap();
+        let error = launch_to_port(
+            &console,
+            &options.program,
+            Duration::from_secs(5),
+            RunControl::default(),
+            uploader.local_addr().unwrap().port(),
+        )
+        .unwrap_err();
+        assert!(error.contains("already crashed"));
+        assert_eq!(
+            uploader.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cancelled_launch_only_does_not_connect() {
+        let root = temporary_directory();
+        let options = options(&root);
+        let control = RunControl::default();
+        control.cancel();
+        let error = launch(
+            "127.0.0.1:1",
+            &options.program,
+            Duration::from_secs(1),
+            control,
+        )
+        .unwrap_err();
+        assert!(error.contains("cancelled"));
     }
 
     #[test]

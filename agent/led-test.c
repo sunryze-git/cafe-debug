@@ -43,9 +43,13 @@ static int mismatch_read_at;
 static int fail_write_at;
 static int fail_restore;
 static int in_crash_test;
+static int in_manual_test, fail_allocation, crash_on_read, finish_publication;
+static uint32_t pulse_sleeps, pulse_sleep_us, crash_after_pulse_sleep;
 
 void *shared_alloc (uint32_t size)
 {
+	if (fail_allocation)
+		return 0;
 	void *memory = aligned_alloc (64, (size + 63) & ~63u);
 	if (memory)
 		alloc_count++;
@@ -100,6 +104,8 @@ int led_test_ioctl (int device, uint32_t command, const void *input, uint32_t in
 		assert (((uintptr_t) output & 63) == 0);
 		assert (output == (const void *) (bytes + BSP_OUTPUT_OFFSET));
 		read_count++;
+		if (read_count == (uint32_t) crash_on_read)
+			crash_number = 1;
 		*(uint8_t *) output = registers[0x44] ^ (read_count == (uint32_t) mismatch_read_at);
 		if ((int) read_count == fail_read_at)
 			return -88;
@@ -117,12 +123,31 @@ int led_test_ioctl (int device, uint32_t command, const void *input, uint32_t in
 
 void led_test_usleep (uint32_t duration)
 {
-	if (in_crash_test && duration == POLL_US) {
-		crash_number = 1;
+	if (finish_publication && duration == STATUS_RETRY_US) {
+		finish_publication = 0;
+		pulse_revision++;
 		return;
 	}
 	if (duration == ERROR_SLEEP_US)
 		longjmp (stopped, 1);
+	if (in_manual_test && led_state == LED_WAITING) {
+		if (pulse_status.state == LED_PULSE_RESTORED)
+			longjmp (stopped, 2);
+		assert (pulse_status.state == LED_PULSE_ACTIVE);
+		assert (duration > 0 && duration <= POLL_US);
+		uint32_t ticket = 0x1234;
+		assert (led_pulse (LED_RED, 100, &ticket) == LED_PULSE_BUSY);
+		assert (ticket == 0x1234);
+		pulse_sleeps++;
+		pulse_sleep_us += duration;
+		if (pulse_sleeps == crash_after_pulse_sleep)
+			crash_number = 1;
+		return;
+	}
+	if (in_crash_test && duration == POLL_US) {
+		crash_number = 1;
+		return;
+	}
 	assert (duration == PHASE_US);
 	phase_count++;
 }
@@ -134,11 +159,165 @@ static void reset (void)
 	write_count = alloc_count = free_count = close_count = phase_count = read_count = 0;
 	open_status = 0;
 	read_status = fail_read_at = mismatch_read_at = fail_write_at = fail_restore = in_crash_test = 0;
+	in_manual_test = fail_allocation = crash_on_read = finish_publication = 0;
+	pulse_sleeps = pulse_sleep_us = crash_after_pulse_sleep = 0;
+	LedPulseStatus idle = { 0 };
+	pulse_revision = 0;
+	publish_pulse (&idle);
 	crash_number = 0;
 	led_last_error = 0;
 	led_state = LED_WAITING;
 	led_transitions = 0;
 	led_value = 0;
+}
+
+static LedPulseStatus status (void)
+{
+	LedPulseStatus value;
+	led_pulse_status (&value);
+	return value;
+}
+
+static void manual_checks (void)
+{
+	static const uint32_t colors[] = { LED_BLUE, LED_RED, LED_PURPLE };
+	for (uint32_t i = 0; i < sizeof colors / sizeof colors[0]; i++) {
+		reset ();
+		registers[0x44] = 0xa5;
+		uint32_t ticket = 77;
+		assert (led_pulse (colors[i], 150, &ticket) == 0 && ticket == 1);
+		LedPulseStatus queued = status ();
+		assert (queued.state == LED_PULSE_QUEUED && queued.color == colors[i]);
+		assert (queued.duration_ms == 150 && queued.error == 0);
+		assert (led_pulse (LED_RED, 500, &ticket) == LED_PULSE_BUSY && ticket == 1);
+		in_manual_test = 1;
+		if (setjmp (stopped) == 0)
+			led_run (0);
+		LedPulseStatus done = status ();
+		assert (done.ticket == 1 && done.state == LED_PULSE_RESTORED && done.error == 0);
+		assert (done.color == colors[i] && done.original == 0xa5 && done.duration_ms == 150);
+		assert (pulse_sleeps == 3 && pulse_sleep_us == 150000);
+		assert (write_count == 2 && writes[0] == colors[i] && writes[1] == 0xa5);
+		assert (led_state == LED_WAITING && led_transitions == 0 && led_value == 0xa5);
+		assert (alloc_count == 1 && free_count == 1 && close_count == 1);
+		assert (led_pulse (LED_RED, 100, &ticket) == 0 && ticket == 2);
+	}
+
+	reset ();
+	uint32_t ticket = 77;
+	assert (led_pulse (0, 100, &ticket) == LED_PULSE_INVALID);
+	assert (led_pulse (0x3c, 100, &ticket) == LED_PULSE_INVALID);
+	assert (led_pulse (LED_BLUE, 99, &ticket) == LED_PULSE_INVALID);
+	assert (led_pulse (LED_BLUE, 5001, &ticket) == LED_PULSE_INVALID);
+	assert (led_pulse (LED_BLUE, 100, 0) == LED_PULSE_INVALID);
+	assert (ticket == 77 && status ().state == LED_PULSE_IDLE && alloc_count == 0);
+	crash_number = 1;
+	assert (led_pulse (LED_BLUE, 100, &ticket) == LED_PULSE_UNAVAILABLE);
+	crash_number = 0;
+	led_state = LED_FAILED;
+	assert (led_pulse (LED_BLUE, 100, &ticket) == LED_PULSE_UNAVAILABLE);
+	assert (ticket == 77 && status ().state == LED_PULSE_IDLE);
+
+	reset ();
+	pulse_status.ticket = 0xffffffffu;
+	assert (led_pulse (LED_BLUE, 5000, &ticket) == 0 && ticket == 1);
+	assert (status ().duration_ms == 5000);
+	pulse_revision++;
+	finish_publication = 1;
+	LedPulseStatus stable = status ();
+	assert (!finish_publication && stable.ticket == 1 && stable.state == LED_PULSE_QUEUED);
+
+	reset ();
+	assert (led_pulse (LED_BLUE, 100, &ticket) == 0);
+	in_manual_test = fail_allocation = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_FAILED && status ().error == -1);
+	assert (led_state == LED_FAILED && write_count == 0 && alloc_count == 0);
+	assert (led_pulse (LED_RED, 100, &ticket) == LED_PULSE_UNAVAILABLE);
+
+	reset ();
+	assert (led_pulse (LED_BLUE, 100, &ticket) == 0);
+	in_manual_test = 1;
+	open_status = -9;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_FAILED && status ().error == -9);
+	assert (write_count == 0 && alloc_count == free_count && close_count == 0);
+
+	reset ();
+	assert (led_pulse (LED_BLUE, 100, &ticket) == 0);
+	in_manual_test = 1;
+	read_status = -12;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_FAILED && status ().error == -12);
+	assert (write_count == 0 && alloc_count == free_count && close_count == 1);
+
+	for (volatile int failure = 0; failure < 4; failure++) {
+		reset ();
+		registers[0x44] = 0x66;
+		assert (led_pulse (LED_BLUE, 100, &ticket) == 0);
+		in_manual_test = 1;
+		if (failure == 0) fail_write_at = 1;
+		if (failure == 1) mismatch_read_at = 2;
+		if (failure == 2) fail_read_at = 2;
+		if (failure == 3) { fail_write_at = 1; fail_restore = 1; }
+		if (setjmp (stopped) == 0)
+			led_run (0);
+		assert (status ().state == LED_PULSE_FAILED && status ().error != 0);
+		assert (status ().original == 0x66 && status ().color == LED_BLUE);
+		assert (write_count == 2 && writes[0] == LED_BLUE && writes[1] == 0x66);
+		assert (led_state == LED_FAILED && led_transitions == 0);
+		assert (alloc_count == free_count && close_count == 1);
+	}
+
+	reset ();
+	registers[0x44] = 0x66;
+	assert (led_pulse (LED_BLUE, 100, &ticket) == 0);
+	in_manual_test = 1;
+	fail_write_at = 2;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_FAILED && status ().error == -77);
+	assert (write_count == 2 && writes[1] == 0x66 && led_value == LED_BLUE);
+	assert (alloc_count == free_count && close_count == 1);
+
+	reset ();
+	registers[0x44] = 0x66;
+	assert (led_pulse (LED_RED, 5000, &ticket) == 0);
+	in_manual_test = 1;
+	crash_after_pulse_sleep = 1;
+	fail_write_at = 4;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_CANCELLED && status ().original == 0x66);
+	assert (pulse_sleeps == 1 && pulse_sleep_us == POLL_US);
+	assert (write_count == 5 && writes[0] == LED_RED && writes[1] == 0x66);
+	assert (writes[2] == LED_BLUE && writes[3] == LED_RED && writes[4] == 0x66);
+	assert (led_transitions == 1 && alloc_count == free_count && close_count == 2);
+
+	reset ();
+	registers[0x44] = 0x66;
+	assert (led_pulse (LED_RED, 100, &ticket) == 0);
+	crash_number = 1;
+	fail_write_at = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_CANCELLED && write_count == 2);
+	assert (writes[0] == LED_BLUE && writes[1] == 0x66);
+	assert (alloc_count == free_count && close_count == 1);
+
+	reset ();
+	registers[0x44] = 0x66;
+	assert (led_pulse (LED_RED, 100, &ticket) == 0);
+	crash_on_read = 1;
+	fail_write_at = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (status ().state == LED_PULSE_CANCELLED && status ().original == 0x66);
+	assert (write_count == 2 && writes[0] == LED_BLUE && writes[1] == 0x66);
+	assert (alloc_count == free_count && close_count == 2);
 }
 
 int main (void)
@@ -236,6 +415,7 @@ int main (void)
 	assert (led_state == LED_FAILED && led_transitions == 0 && led_value == 0x66);
 	assert (alloc_count == free_count && close_count == 1);
 
-	puts ("BSP NotificationLED protocol and recovery checks passed");
+	manual_checks ();
+	puts ("BSP NotificationLED protocol, timed pulse and recovery checks passed");
 	return 0;
 }

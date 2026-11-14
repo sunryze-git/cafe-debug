@@ -25,5 +25,31 @@ int led_read (Led *led, uint8_t *value);
 int led_write (Led *led, uint8_t value);
 void led_close (Led *led);
 
-/* IOS-MCP thread entry: wait for a crash, then alternate blue/red until a BSP error or restart. */
+typedef enum {
+	LED_PULSE_IDLE = 0,
+	LED_PULSE_QUEUED = 1,
+	LED_PULSE_ACTIVE = 2,
+	LED_PULSE_RESTORED = 3,
+	LED_PULSE_FAILED = 4,
+	LED_PULSE_CANCELLED = 5,
+} LedPulseState;
+
+#define LED_PULSE_BUSY (-1003)
+#define LED_PULSE_INVALID (-1004)
+#define LED_PULSE_UNAVAILABLE (-1005)
+
+typedef struct {
+	uint32_t ticket;
+	uint32_t state;
+	int32_t error;
+	uint32_t color;
+	uint32_t original; /* Previous LED byte once the request has reached ACTIVE. */
+	uint32_t duration_ms;
+} LedPulseStatus;
+
+/* One server producer queues a blue/red/purple pulse for 100..5000 ms. */
+int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket);
+void led_pulse_status (LedPulseStatus *status);
+
+/* Sole LED writer: handles queued pulses, then crash alternation until a BSP error or restart. */
 int led_run (void *argument);

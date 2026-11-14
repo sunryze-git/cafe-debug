@@ -10,6 +10,7 @@ prefix=$deps/prefix/wut/usr
 agent=$root/agent
 agent_work=$root/build/agent
 work=$root/build/mochapayload
+agent_build_id=$(python3 -I "$root/scripts/agent-build-id.py")
 
 LIBMOCHA_URL=https://github.com/wiiu-env/libmocha.git
 LIBMOCHA_REV=50fefdf8307a875c63bdbdcf6c973779d4ddac92
@@ -61,7 +62,9 @@ build_agent() {
     bin2h "$agent_work/fonts.bin" "$agent_work/fonts_blob.h" fonts_blob
     arm-none-eabi-gcc -mbig-endian -mcpu=arm926ej-s -marm -msoft-float -mfloat-abi=soft -Os -std=gnu11 \
         -Wall -Wextra -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -nostartfiles \
-        -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" -o "$agent_work/agent.elf" "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/led.c" "$agent/render.c" "$agent/demangle.c"
+        -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" \
+        "-DAGENT_BUILD_ID=\"$agent_build_id\"" -o "$agent_work/agent.elf" \
+        "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/bsp.c" "$agent/led.c" "$agent/render.c" "$agent/demangle.c"
     arm-none-eabi-objcopy -O binary "$agent_work/agent.elf" "$agent_work/agent.bin"
     bin2h "$agent_work/agent.bin" "$agent_work/agent_blob.h" agent_blob
     write_agent_layout
@@ -84,3 +87,9 @@ cp "$agent_work/agent_blob.h" "$agent_work/agent_layout.h" "$work/source/"
 bwrap --tmpfs / --dev /dev --proc /proc --ro-bind /nix /nix --ro-bind /etc /etc --ro-bind /run /run \
     --ro-bind /bin /bin --ro-bind /usr /usr --bind /tmp /tmp --bind /home /home --bind "$work" /project \
     make -C /project LIBDIRS="\$(PORTLIBS) \$(WUT_ROOT) $prefix"
+
+if [ "$(python3 -I "$root/scripts/agent-build-id.py")" != "$agent_build_id" ]; then
+    echo "agent source changed during build; refusing to write build ID" >&2
+    exit 1
+fi
+printf '%s\n' "$agent_build_id" > "$agent_work/build-id.txt"

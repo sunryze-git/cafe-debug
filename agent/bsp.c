@@ -1,0 +1,86 @@
+#include "bsp.h"
+#include "mcp.h"
+#include "shared.h"
+
+#define BSP_DEVICE "/dev/bsp"
+#define BSP_GET_DEFAULT 4
+#define BSP_READ_ATTRIBUTE 5
+#define BSP_INPUT_SIZE 0x48
+#define BSP_OUTPUT_OFFSET 0x80
+#define BSP_BUFFER_CAPACITY 0x140
+
+typedef struct {
+	const char *entity;
+	const char *attribute;
+	uint32_t instance;
+	uint32_t size;
+	uint32_t command;
+} Attribute;
+
+/* Sizes and operations follow the captured BSP descriptor tables and bsp-policy.md. */
+static const Attribute attributes[] = {
+	{ "Sys", "BoardRevision", 0, 2, BSP_READ_ATTRIBUTE },
+	{ "Sys", "ASICRevision", 0, 8, BSP_READ_ATTRIBUTE },
+	{ "Sys", "devicePresence", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "Sys", "powerMode", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "Sys", "iopClock", 0, 8, BSP_READ_ATTRIBUTE },
+	{ "Sys", "cpuUtil", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "SMC", "ProgramRevision", 0, 1, BSP_READ_ATTRIBUTE },
+	{ "SMC", "NotificationLED", 0, 1, BSP_READ_ATTRIBUTE },
+	{ "RTC", "RTC_REVISION", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "RTC", "RTC_COUNTER", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "RTC", "LOW_BATT", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "PPC", "Summary", 0, 16, BSP_GET_DEFAULT },
+	{ "PPC", "CoreProperties", 0, 21, BSP_GET_DEFAULT },
+	{ "PPC", "CoreProperties", 1, 21, BSP_GET_DEFAULT },
+	{ "PPC", "CoreProperties", 2, 21, BSP_GET_DEFAULT },
+	{ "Sys", "osVer", 0, 148, BSP_READ_ATTRIBUTE },
+	{ "Sys", "ClockInfo", 0, 8, BSP_READ_ATTRIBUTE },
+	{ "GPIO", "FanSpeed", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "GPIO", "FanPower", 0, 4, BSP_READ_ATTRIBUTE },
+};
+
+static void put_word (uint8_t *bytes, uint32_t word)
+{
+	bytes[0] = word >> 24;
+	bytes[1] = word >> 16;
+	bytes[2] = word >> 8;
+	bytes[3] = word;
+}
+
+static void put_name (uint8_t *bytes, const char *name)
+{
+	for (uint32_t i = 0; name[i]; i++)
+		bytes[i] = name[i];
+}
+
+int bsp_read (uint32_t id, uint8_t *out, uint32_t *length)
+{
+	if (!id || id > sizeof attributes / sizeof attributes[0] || !out || !length)
+		return BSP_READ_REFUSED;
+	const Attribute *attribute = &attributes[id - 1];
+	uint8_t *buffer = shared_alloc (BSP_BUFFER_CAPACITY);
+	if (!buffer)
+		return -1;
+	for (uint32_t i = 0; i < BSP_BUFFER_CAPACITY; i++)
+		buffer[i] = 0;
+	put_name (buffer, attribute->entity);
+	put_word (buffer + 0x20, attribute->instance);
+	put_name (buffer + 0x24, attribute->attribute);
+	put_word (buffer + 0x44, attribute->size);
+	int device = open_device (BSP_DEVICE, 0);
+	if (device < 0) {
+		shared_free (buffer);
+		return device;
+	}
+	int result = ioctl (device, attribute->command, buffer, BSP_INPUT_SIZE,
+		buffer + BSP_OUTPUT_OFFSET, attribute->size);
+	if (!result) {
+		for (uint32_t i = 0; i < attribute->size; i++)
+			out[i] = buffer[BSP_OUTPUT_OFFSET + i];
+		*length = attribute->size;
+	}
+	close_device (device);
+	shared_free (buffer);
+	return result;
+}

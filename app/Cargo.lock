@@ -3122,6 +3122,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcp"
+version = "0.1.0"
+dependencies = [
+ "logs",
+ "protocol",
+ "runner",
+ "serde_json",
+]
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5670,12 +5680,14 @@ dependencies = [
  "futures",
  "gpui",
  "history",
+ "image",
  "logs",
  "protocol",
  "report",
  "runner",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

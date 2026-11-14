@@ -3,6 +3,7 @@ project(toolkit-maintenance C CXX)
 
 set(LIBMOCHA_DIR "" CACHE PATH "libmocha source checkout")
 set(MODULE_FILE "" CACHE FILEPATH "RPX embedded by the install mode")
+set(TOOLKIT_INSTALL_BUILD_ID "" CACHE STRING "Agent build installed by this package")
 if(NOT MODULE_FILE OR NOT EXISTS "${MODULE_FILE}")
   message(FATAL_ERROR "Set MODULE_FILE to the RPX that install mode should deploy")
 endif()
@@ -25,7 +26,8 @@ function(add_maintenance target install_default display_name)
     "${LIBMOCHA_DIR}/include"
     "${LIBMOCHA_DIR}/source"
     "${CMAKE_CURRENT_BINARY_DIR}")
-  target_compile_definitions(${target} PRIVATE TOOLKIT_DEFAULT_INSTALL=${install_default})
+  target_compile_definitions(${target} PRIVATE TOOLKIT_DEFAULT_INSTALL=${install_default}
+    TOOLKIT_INSTALL_BUILD_ID="${TOOLKIT_INSTALL_BUILD_ID}")
   target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(${target} PRIVATE stdc++)
   wut_create_rpx(${target})

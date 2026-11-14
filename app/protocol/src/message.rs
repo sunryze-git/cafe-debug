@@ -16,6 +16,12 @@ pub mod kind {
     pub const READ_SYSTEM_LOG: u8 = 0x06;
     pub const MEMORY_REGIONS: u8 = 0x07;
     pub const LED_STATUS: u8 = 0x08;
+    pub const LIST_SD: u8 = 0x09;
+    pub const READ_SD: u8 = 0x0a;
+    pub const READ_BSP: u8 = 0x0b;
+    pub const PULSE_LED: u8 = 0x0c;
+    pub const BSP_LED_STATUS: u8 = 0x0d;
+    pub const POWER_OFF: u8 = 0x0e;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -24,6 +30,12 @@ pub mod kind {
     pub const READ_SYSTEM_LOG_REPLY: u8 = 0x86;
     pub const MEMORY_REGIONS_REPLY: u8 = 0x87;
     pub const LED_STATUS_REPLY: u8 = 0x88;
+    pub const LIST_SD_REPLY: u8 = 0x89;
+    pub const READ_SD_REPLY: u8 = 0x8a;
+    pub const READ_BSP_REPLY: u8 = 0x8b;
+    pub const PULSE_LED_REPLY: u8 = 0x8c;
+    pub const BSP_LED_STATUS_REPLY: u8 = 0x8d;
+    pub const POWERING_OFF_REPLY: u8 = 0x8e;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -38,6 +50,161 @@ const READ_LOG_HEADER: usize = 9;
 const LOG_FILE_HEADER: usize = 21;
 const MEMORY_REGION_SIZE: usize = 12;
 const LED_STATUS_SIZE: usize = 16;
+pub const MAX_SD_PATH: usize = 255;
+pub const SD_LIST_LIMIT: u16 = 16;
+const SD_LIST_HEADER: usize = 7;
+const SD_READ_HEADER: usize = 9;
+const BSP_LED_STATUS_SIZE: usize = 24;
+
+pub const BSP_LED_BLUE: u32 = 0x20;
+pub const BSP_LED_RED: u32 = 0x08;
+pub const BSP_LED_PURPLE: u32 = 0x28;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum BspAttribute {
+    BoardRevision = 1,
+    AsicRevision = 2,
+    DevicePresence = 3,
+    PowerMode = 4,
+    IopClock = 5,
+    CpuUtil = 6,
+    SmcRevision = 7,
+    NotificationLed = 8,
+    RtcRevision = 9,
+    RtcCounter = 10,
+    RtcLowBattery = 11,
+    PpcSummary = 12,
+    PpcCore0Properties = 13,
+    PpcCore1Properties = 14,
+    PpcCore2Properties = 15,
+    OsVersion = 16,
+    SystemClock = 17,
+    FanMode = 18,
+    FanPower = 19,
+}
+
+impl BspAttribute {
+    pub const ALL: [Self; 19] = [
+        Self::BoardRevision,
+        Self::AsicRevision,
+        Self::DevicePresence,
+        Self::PowerMode,
+        Self::IopClock,
+        Self::CpuUtil,
+        Self::SmcRevision,
+        Self::NotificationLed,
+        Self::RtcRevision,
+        Self::RtcCounter,
+        Self::RtcLowBattery,
+        Self::PpcSummary,
+        Self::PpcCore0Properties,
+        Self::PpcCore1Properties,
+        Self::PpcCore2Properties,
+        Self::OsVersion,
+        Self::SystemClock,
+        Self::FanMode,
+        Self::FanPower,
+    ];
+
+    pub const fn id(self) -> u32 {
+        self as u32
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::BoardRevision => "board_revision",
+            Self::AsicRevision => "asic_revision",
+            Self::DevicePresence => "device_presence",
+            Self::PowerMode => "power_mode",
+            Self::IopClock => "iop_clock",
+            Self::CpuUtil => "cpu_util",
+            Self::SmcRevision => "smc_revision",
+            Self::NotificationLed => "notification_led",
+            Self::RtcRevision => "rtc_revision",
+            Self::RtcCounter => "rtc_counter",
+            Self::RtcLowBattery => "rtc_low_battery",
+            Self::PpcSummary => "ppc_summary",
+            Self::PpcCore0Properties => "ppc_core0_properties",
+            Self::PpcCore1Properties => "ppc_core1_properties",
+            Self::PpcCore2Properties => "ppc_core2_properties",
+            Self::OsVersion => "os_version",
+            Self::SystemClock => "system_clock",
+            Self::FanMode => "fan_mode",
+            Self::FanPower => "fan_power",
+        }
+    }
+
+    pub const fn entity(self) -> &'static str {
+        match self {
+            Self::BoardRevision => "Sys/BoardRevision",
+            Self::AsicRevision => "Sys/ASICRevision",
+            Self::DevicePresence => "Sys/devicePresence",
+            Self::PowerMode => "Sys/powerMode",
+            Self::IopClock => "Sys/iopClock",
+            Self::CpuUtil => "Sys/cpuUtil",
+            Self::SmcRevision => "SMC/ProgramRevision",
+            Self::NotificationLed => "SMC/NotificationLED",
+            Self::RtcRevision => "RTC/RTC_REVISION",
+            Self::RtcCounter => "RTC/RTC_COUNTER",
+            Self::RtcLowBattery => "RTC/LOW_BATT",
+            Self::PpcSummary => "PPC[0]/Summary",
+            Self::PpcCore0Properties => "PPC[0]/CoreProperties",
+            Self::PpcCore1Properties => "PPC[1]/CoreProperties",
+            Self::PpcCore2Properties => "PPC[2]/CoreProperties",
+            Self::OsVersion => "Sys/osVer",
+            Self::SystemClock => "Sys/ClockInfo",
+            Self::FanMode => "GPIO/FanSpeed",
+            Self::FanPower => "GPIO/FanPower",
+        }
+    }
+
+    pub const fn size(self) -> usize {
+        match self {
+            Self::BoardRevision => 2,
+            Self::AsicRevision => 8,
+            Self::DevicePresence
+            | Self::PowerMode
+            | Self::CpuUtil
+            | Self::RtcRevision
+            | Self::RtcCounter
+            | Self::RtcLowBattery => 4,
+            Self::IopClock => 8,
+            Self::SmcRevision | Self::NotificationLed => 1,
+            Self::PpcSummary => 16,
+            Self::PpcCore0Properties | Self::PpcCore1Properties | Self::PpcCore2Properties => 21,
+            Self::OsVersion => 148,
+            Self::SystemClock => 8,
+            Self::FanMode | Self::FanPower => 4,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|attribute| {
+            attribute.name() == name || attribute.entity().eq_ignore_ascii_case(name)
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BspLedState {
+    Idle,
+    Queued,
+    Active,
+    Restored,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BspLedStatus {
+    pub ticket: u32,
+    pub state: BspLedState,
+    pub error: i32,
+    pub color: u32,
+    pub original: u32,
+    pub duration_ms: u32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LedState {
@@ -78,6 +245,7 @@ pub enum Request {
     },
     CrashReport,
     Restart,
+    PowerOff,
     ListSystemLogs,
     /// Bytes of a file in the console's log archive; `name` is at most 255 bytes
     ReadSystemLog {
@@ -87,6 +255,46 @@ pub enum Request {
     },
     MemoryRegions,
     LedStatus,
+    ListSd {
+        path: String,
+        offset: u32,
+    },
+    ReadSd {
+        path: String,
+        offset: u32,
+        length: u32,
+    },
+    ReadBsp {
+        id: u32,
+    },
+    PulseLed {
+        color: u32,
+        duration_ms: u32,
+    },
+    BspLedStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SdEntry {
+    pub name: String,
+    pub size: u32,
+    pub directory: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SdList {
+    Entries {
+        next_offset: Option<u32>,
+        entries: Vec<SdEntry>,
+    },
+    Failed(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SdRead {
+    Data { size: u32, bytes: Vec<u8> },
+    Refused,
+    Failed(u32),
 }
 
 /// A file of the console's log archive, with the time words of its directory entry as they are
@@ -136,10 +344,16 @@ pub enum Message {
     ReadMemory(MemoryRead),
     CrashReport { number: u32, text: String },
     Restarting,
+    PoweringOff,
     SystemLogs(LogList),
     SystemLog(LogRead),
     MemoryRegions(Vec<MemoryRegion>),
     LedStatus(LedStatus),
+    SdList(SdList),
+    SdRead(SdRead),
+    BspRead { status: i32, bytes: Vec<u8> },
+    LedPulse { status: i32, ticket: u32 },
+    BspLedStatus(BspLedStatus),
     Crash { number: u32 },
     Error(ErrorCode),
 }
@@ -289,6 +503,7 @@ impl Request {
             }
             Request::CrashReport => Frame::new(kind::CRASH_REPORT, Vec::new()),
             Request::Restart => Frame::new(kind::RESTART, Vec::new()),
+            Request::PowerOff => Frame::new(kind::POWER_OFF, Vec::new()),
             Request::ListSystemLogs => Frame::new(kind::LIST_SYSTEM_LOGS, Vec::new()),
             Request::ReadSystemLog {
                 offset,
@@ -304,6 +519,31 @@ impl Request {
             }
             Request::MemoryRegions => Frame::new(kind::MEMORY_REGIONS, Vec::new()),
             Request::LedStatus => Frame::new(kind::LED_STATUS, Vec::new()),
+            Request::ListSd { path, offset } => {
+                let mut payload = offset.to_be_bytes().to_vec();
+                payload.extend_from_slice(&SD_LIST_LIMIT.to_be_bytes());
+                payload.push(path.len().min(MAX_SD_PATH) as u8);
+                payload.extend_from_slice(&path.as_bytes()[..path.len().min(MAX_SD_PATH)]);
+                Frame::new(kind::LIST_SD, payload)
+            }
+            Request::ReadSd {
+                path,
+                offset,
+                length,
+            } => {
+                let mut payload = offset.to_be_bytes().to_vec();
+                payload.extend_from_slice(&length.to_be_bytes());
+                payload.push(path.len().min(MAX_SD_PATH) as u8);
+                payload.extend_from_slice(&path.as_bytes()[..path.len().min(MAX_SD_PATH)]);
+                Frame::new(kind::READ_SD, payload)
+            }
+            Request::ReadBsp { id } => Frame::new(kind::READ_BSP, id.to_be_bytes().to_vec()),
+            Request::PulseLed { color, duration_ms } => {
+                let mut payload = color.to_be_bytes().to_vec();
+                payload.extend_from_slice(&duration_ms.to_be_bytes());
+                Frame::new(kind::PULSE_LED, payload)
+            }
+            Request::BspLedStatus => Frame::new(kind::BSP_LED_STATUS, Vec::new()),
         }
     }
 
@@ -317,6 +557,7 @@ impl Request {
             }),
             (kind::CRASH_REPORT, 0) => Ok(Request::CrashReport),
             (kind::RESTART, 0) => Ok(Request::Restart),
+            (kind::POWER_OFF, 0) => Ok(Request::PowerOff),
             (kind::LIST_SYSTEM_LOGS, 0) => Ok(Request::ListSystemLogs),
             (kind::READ_SYSTEM_LOG, length)
                 if length >= READ_LOG_HEADER
@@ -331,6 +572,41 @@ impl Request {
             }
             (kind::MEMORY_REGIONS, 0) => Ok(Request::MemoryRegions),
             (kind::LED_STATUS, 0) => Ok(Request::LedStatus),
+            (kind::LIST_SD, length)
+                if length >= SD_LIST_HEADER
+                    && length == SD_LIST_HEADER + usize::from(frame.payload[6])
+                    && u16::from_be_bytes([frame.payload[4], frame.payload[5]])
+                        == SD_LIST_LIMIT =>
+            {
+                let path = std::str::from_utf8(&frame.payload[SD_LIST_HEADER..])
+                    .map_err(|_| bad_payload(frame))?
+                    .to_owned();
+                Ok(Request::ListSd {
+                    path,
+                    offset: word(&frame.payload),
+                })
+            }
+            (kind::READ_SD, length)
+                if length >= SD_READ_HEADER
+                    && length == SD_READ_HEADER + usize::from(frame.payload[8]) =>
+            {
+                let path = std::str::from_utf8(&frame.payload[SD_READ_HEADER..])
+                    .map_err(|_| bad_payload(frame))?
+                    .to_owned();
+                Ok(Request::ReadSd {
+                    path,
+                    offset: word(&frame.payload),
+                    length: word(&frame.payload[4..]),
+                })
+            }
+            (kind::READ_BSP, 4) => Ok(Request::ReadBsp {
+                id: word(&frame.payload),
+            }),
+            (kind::PULSE_LED, 8) => Ok(Request::PulseLed {
+                color: word(&frame.payload),
+                duration_ms: word(&frame.payload[4..]),
+            }),
+            (kind::BSP_LED_STATUS, 0) => Ok(Request::BspLedStatus),
             (
                 kind::HELLO
                 | kind::READ_MEMORY
@@ -339,9 +615,12 @@ impl Request {
                 | kind::LIST_SYSTEM_LOGS
                 | kind::READ_SYSTEM_LOG
                 | kind::MEMORY_REGIONS
-                | kind::LED_STATUS,
+                | kind::LED_STATUS
+                | kind::POWER_OFF,
                 _,
             ) => Err(bad_payload(frame)),
+            (kind::LIST_SD | kind::READ_SD, _) => Err(bad_payload(frame)),
+            (kind::READ_BSP | kind::PULSE_LED | kind::BSP_LED_STATUS, _) => Err(bad_payload(frame)),
             (other, _) => Err(Error::UnknownType(other)),
         }
     }
@@ -371,6 +650,7 @@ impl Message {
                 Frame::new(kind::CRASH_REPORT_REPLY, payload)
             }
             Message::Restarting => Frame::new(kind::RESTART_REPLY, Vec::new()),
+            Message::PoweringOff => Frame::new(kind::POWERING_OFF_REPLY, Vec::new()),
             Message::SystemLogs(list) => Frame::new(
                 kind::LIST_SYSTEM_LOGS_REPLY,
                 match list {
@@ -409,6 +689,71 @@ impl Message {
                 payload.extend_from_slice(&u32::from(status.value).to_be_bytes());
                 Frame::new(kind::LED_STATUS_REPLY, payload)
             }
+            Message::SdList(SdList::Entries {
+                next_offset,
+                entries,
+            }) => {
+                let mut payload = Vec::new();
+                payload.extend_from_slice(&LOG_STATUS_OK.to_be_bytes());
+                payload.extend_from_slice(&next_offset.unwrap_or(u32::MAX).to_be_bytes());
+                payload.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+                for entry in entries {
+                    let name = entry.name.as_bytes();
+                    payload.extend_from_slice(&entry.size.to_be_bytes());
+                    payload.extend_from_slice(&(entry.directory as u32).to_be_bytes());
+                    payload.push(name.len().min(MAX_SD_PATH) as u8);
+                    payload.extend_from_slice(&name[..name.len().min(MAX_SD_PATH)]);
+                }
+                Frame::new(kind::LIST_SD_REPLY, payload)
+            }
+            Message::SdList(SdList::Failed(status)) => {
+                let mut payload = status.to_be_bytes().to_vec();
+                payload.extend_from_slice(&u32::MAX.to_be_bytes());
+                payload.extend_from_slice(&0u32.to_be_bytes());
+                Frame::new(kind::LIST_SD_REPLY, payload)
+            }
+            Message::SdRead(read) => {
+                let mut payload = Vec::new();
+                match read {
+                    SdRead::Data { size, bytes } => {
+                        payload.extend_from_slice(&LOG_STATUS_OK.to_be_bytes());
+                        payload.extend_from_slice(&size.to_be_bytes());
+                        payload.extend_from_slice(bytes);
+                    }
+                    SdRead::Refused => payload.extend_from_slice(&LOG_STATUS_REFUSED.to_be_bytes()),
+                    SdRead::Failed(status) => payload.extend_from_slice(&status.to_be_bytes()),
+                }
+                Frame::new(kind::READ_SD_REPLY, payload)
+            }
+            Message::BspRead { status, bytes } => {
+                let mut payload = status.to_be_bytes().to_vec();
+                if *status == 0 {
+                    payload.extend_from_slice(bytes);
+                }
+                Frame::new(kind::READ_BSP_REPLY, payload)
+            }
+            Message::LedPulse { status, ticket } => {
+                let mut payload = status.to_be_bytes().to_vec();
+                payload.extend_from_slice(&if *status == 0 { *ticket } else { 0 }.to_be_bytes());
+                Frame::new(kind::PULSE_LED_REPLY, payload)
+            }
+            Message::BspLedStatus(status) => {
+                let state: u32 = match status.state {
+                    BspLedState::Idle => 0,
+                    BspLedState::Queued => 1,
+                    BspLedState::Active => 2,
+                    BspLedState::Restored => 3,
+                    BspLedState::Failed => 4,
+                    BspLedState::Cancelled => 5,
+                };
+                let mut payload = status.ticket.to_be_bytes().to_vec();
+                payload.extend_from_slice(&state.to_be_bytes());
+                payload.extend_from_slice(&status.error.to_be_bytes());
+                payload.extend_from_slice(&status.color.to_be_bytes());
+                payload.extend_from_slice(&status.original.to_be_bytes());
+                payload.extend_from_slice(&status.duration_ms.to_be_bytes());
+                Frame::new(kind::BSP_LED_STATUS_REPLY, payload)
+            }
             Message::Crash { number } => Frame::new(kind::CRASH, number.to_be_bytes().to_vec()),
             Message::Error(code) => Frame::new(kind::ERROR, code.to_u32().to_be_bytes().to_vec()),
         }
@@ -434,6 +779,7 @@ impl Message {
                 text: String::from_utf8_lossy(&payload[4..]).into_owned(),
             }),
             kind::RESTART_REPLY if payload.is_empty() => Ok(Message::Restarting),
+            kind::POWERING_OFF_REPLY if payload.is_empty() => Ok(Message::PoweringOff),
             kind::LIST_SYSTEM_LOGS_REPLY if payload.len() >= 8 => {
                 decode_log_list(payload).ok_or_else(|| bad_payload(frame))
             }
@@ -467,6 +813,109 @@ impl Message {
                     value: value as u8,
                 }))
             }
+            kind::LIST_SD_REPLY if payload.len() >= 12 => {
+                let status = word(payload);
+                let next = word(&payload[4..]);
+                let count = word(&payload[8..]) as usize;
+                if count > usize::from(SD_LIST_LIMIT) {
+                    return Err(bad_payload(frame));
+                }
+                if status != LOG_STATUS_OK {
+                    return (next == u32::MAX && count == 0 && payload.len() == 12)
+                        .then_some(Message::SdList(SdList::Failed(status)))
+                        .ok_or_else(|| bad_payload(frame));
+                }
+                let mut entries = Vec::new();
+                let mut rest = &payload[12..];
+                for _ in 0..count {
+                    if rest.len() < 9 {
+                        return Err(bad_payload(frame));
+                    }
+                    let size = word(rest);
+                    let flags = word(&rest[4..]);
+                    let name_len = usize::from(rest[8]);
+                    let name_bytes = &rest[9..9 + name_len.min(rest.len().saturating_sub(9))];
+                    if flags > 1
+                        || name_len == 0
+                        || rest.len() < 9 + name_len
+                        || name_bytes.iter().any(|byte| {
+                            !(0x20..=0x7e).contains(byte) || *byte == b'/' || *byte == b'\\'
+                        })
+                        || name_bytes == b"."
+                        || name_bytes == b".."
+                    {
+                        return Err(bad_payload(frame));
+                    }
+                    let name = std::str::from_utf8(name_bytes)
+                        .map_err(|_| bad_payload(frame))?
+                        .to_owned();
+                    entries.push(SdEntry {
+                        name,
+                        size,
+                        directory: flags == 1,
+                    });
+                    rest = &rest[9 + name_len..];
+                }
+                if !rest.is_empty() {
+                    return Err(bad_payload(frame));
+                }
+                Ok(Message::SdList(SdList::Entries {
+                    next_offset: (next != u32::MAX).then_some(next),
+                    entries,
+                }))
+            }
+            kind::READ_SD_REPLY if payload.len() >= 4 => match word(payload) {
+                LOG_STATUS_OK if payload.len() >= 8 => Ok(Message::SdRead(SdRead::Data {
+                    size: word(&payload[4..]),
+                    bytes: payload[8..].to_vec(),
+                })),
+                LOG_STATUS_REFUSED if payload.len() == 4 => Ok(Message::SdRead(SdRead::Refused)),
+                status if payload.len() == 4 => Ok(Message::SdRead(SdRead::Failed(status))),
+                _ => Err(bad_payload(frame)),
+            },
+            kind::READ_BSP_REPLY if payload.len() >= 4 => {
+                let status = i32::from_be_bytes(payload[..4].try_into().unwrap());
+                if status == 0 {
+                    Ok(Message::BspRead {
+                        status,
+                        bytes: payload[4..].to_vec(),
+                    })
+                } else if payload.len() == 4 {
+                    Ok(Message::BspRead {
+                        status,
+                        bytes: Vec::new(),
+                    })
+                } else {
+                    Err(bad_payload(frame))
+                }
+            }
+            kind::PULSE_LED_REPLY if payload.len() == 8 => {
+                let status = i32::from_be_bytes(payload[..4].try_into().unwrap());
+                let ticket = word(&payload[4..]);
+                if status != 0 && ticket != 0 {
+                    return Err(bad_payload(frame));
+                }
+                Ok(Message::LedPulse { status, ticket })
+            }
+            kind::BSP_LED_STATUS_REPLY if payload.len() == BSP_LED_STATUS_SIZE => {
+                let state = match word(&payload[4..]) {
+                    0 => BspLedState::Idle,
+                    1 => BspLedState::Queued,
+                    2 => BspLedState::Active,
+                    3 => BspLedState::Restored,
+                    4 => BspLedState::Failed,
+                    5 => BspLedState::Cancelled,
+                    _ => return Err(bad_payload(frame)),
+                };
+                Ok(Message::BspLedStatus(BspLedStatus {
+                    ticket: word(payload),
+                    state,
+                    error: i32::from_be_bytes(payload[8..12].try_into().unwrap()),
+                    color: word(&payload[12..]),
+                    original: word(&payload[16..]),
+                    duration_ms: word(&payload[20..]),
+                }))
+            }
             kind::CRASH if payload.len() == 4 => Ok(Message::Crash {
                 number: word(payload),
             }),
@@ -480,6 +929,12 @@ impl Message {
             | kind::LIST_SYSTEM_LOGS_REPLY
             | kind::READ_SYSTEM_LOG_REPLY
             | kind::LED_STATUS_REPLY
+            | kind::LIST_SD_REPLY
+            | kind::READ_SD_REPLY
+            | kind::READ_BSP_REPLY
+            | kind::PULSE_LED_REPLY
+            | kind::BSP_LED_STATUS_REPLY
+            | kind::POWERING_OFF_REPLY
             | kind::CRASH
             | kind::ERROR => Err(bad_payload(frame)),
             other => Err(Error::UnknownType(other)),
@@ -506,6 +961,28 @@ mod tests {
     }
 
     #[test]
+    fn bsp_catalog_uses_the_named_attribute_paths() {
+        assert_eq!(BspAttribute::SmcRevision.entity(), "SMC/ProgramRevision");
+        assert_eq!(
+            BspAttribute::NotificationLed.entity(),
+            "SMC/NotificationLED"
+        );
+        assert_eq!(BspAttribute::RtcCounter.entity(), "RTC/RTC_COUNTER");
+        assert_eq!(
+            BspAttribute::PpcCore1Properties.entity(),
+            "PPC[1]/CoreProperties"
+        );
+        assert_eq!(
+            BspAttribute::from_name("SMC/NotificationLED"),
+            Some(BspAttribute::NotificationLed)
+        );
+        assert_eq!(
+            BspAttribute::from_name("RTC/RTC_COUNTER"),
+            Some(BspAttribute::RtcCounter)
+        );
+    }
+
+    #[test]
     fn requests_round_trip() {
         request_round_trip(Request::Hello);
         request_round_trip(Request::ReadMemory {
@@ -522,6 +999,22 @@ mod tests {
         });
         request_round_trip(Request::MemoryRegions);
         request_round_trip(Request::LedStatus);
+        request_round_trip(Request::PowerOff);
+        request_round_trip(Request::ListSd {
+            path: "/vol/external01".into(),
+            offset: 0,
+        });
+        request_round_trip(Request::ReadSd {
+            path: "/vol/external01/apps/test.rpx".into(),
+            offset: 0x1000,
+            length: 0x10000,
+        });
+        request_round_trip(Request::ReadBsp { id: 16 });
+        request_round_trip(Request::PulseLed {
+            color: BSP_LED_BLUE,
+            duration_ms: 1000,
+        });
+        request_round_trip(Request::BspLedStatus);
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {
@@ -743,6 +1236,46 @@ mod tests {
             text: String::new(),
         });
         message_round_trip(Message::Restarting);
+        message_round_trip(Message::PoweringOff);
+        message_round_trip(Message::SdList(SdList::Entries {
+            next_offset: Some(16),
+            entries: vec![SdEntry {
+                name: "apps".into(),
+                size: 0,
+                directory: true,
+            }],
+        }));
+        message_round_trip(Message::SdList(SdList::Failed(0xffff_fff0)));
+        message_round_trip(Message::SdRead(SdRead::Data {
+            size: 3,
+            bytes: vec![1, 2, 3],
+        }));
+        message_round_trip(Message::SdRead(SdRead::Refused));
+        message_round_trip(Message::SdRead(SdRead::Failed(0xffff_fff0)));
+        message_round_trip(Message::BspRead {
+            status: 0,
+            bytes: vec![1; 148],
+        });
+        message_round_trip(Message::BspRead {
+            status: -5,
+            bytes: Vec::new(),
+        });
+        message_round_trip(Message::LedPulse {
+            status: 0,
+            ticket: 0x1234,
+        });
+        message_round_trip(Message::LedPulse {
+            status: -5,
+            ticket: 0,
+        });
+        message_round_trip(Message::BspLedStatus(BspLedStatus {
+            ticket: 1,
+            state: BspLedState::Active,
+            error: -7,
+            color: BSP_LED_PURPLE,
+            original: 8,
+            duration_ms: 1000,
+        }));
         message_round_trip(Message::Crash { number: 7 });
         for code in [
             ErrorCode::UnknownType,
@@ -751,6 +1284,115 @@ mod tests {
             ErrorCode::Other(9),
         ] {
             message_round_trip(Message::Error(code));
+        }
+    }
+
+    #[test]
+    fn bsp_wire_bytes_and_malformed_replies() {
+        assert_eq!(
+            Request::ReadBsp { id: 16 }.to_frame(),
+            Frame::new(0x0b, vec![0, 0, 0, 16])
+        );
+        assert_eq!(
+            Request::PulseLed {
+                color: BSP_LED_BLUE,
+                duration_ms: 1000
+            }
+            .to_frame(),
+            Frame::new(0x0c, vec![0, 0, 0, 0x20, 0, 0, 3, 0xe8])
+        );
+        assert_eq!(Request::BspLedStatus.to_frame(), Frame::new(0x0d, vec![]));
+        assert_eq!(
+            Message::BspRead {
+                status: 0,
+                bytes: vec![0xaa, 0x55]
+            }
+            .to_frame(),
+            Frame::new(0x8b, vec![0, 0, 0, 0, 0xaa, 0x55])
+        );
+        assert_eq!(
+            Message::BspRead {
+                status: -5,
+                bytes: vec![1]
+            }
+            .to_frame(),
+            Frame::new(0x8b, vec![0xff, 0xff, 0xff, 0xfb])
+        );
+        assert_eq!(
+            Message::LedPulse {
+                status: 0,
+                ticket: 7
+            }
+            .to_frame(),
+            Frame::new(0x8c, vec![0, 0, 0, 0, 0, 0, 0, 7])
+        );
+        let status = BspLedStatus {
+            ticket: 7,
+            state: BspLedState::Active,
+            error: -5,
+            color: 0x20,
+            original: 8,
+            duration_ms: 1000,
+        };
+        assert_eq!(
+            Message::BspLedStatus(status).to_frame().payload,
+            vec![
+                0, 0, 0, 7, 0, 0, 0, 2, 0xff, 0xff, 0xff, 0xfb, 0, 0, 0, 0x20, 0, 0, 0, 8, 0, 0, 3,
+                0xe8
+            ]
+        );
+        for frame in [
+            Frame::new(0x8b, vec![0, 0, 0]),
+            Frame::new(0x8b, vec![0xff, 0xff, 0xff, 0xfb, 1]),
+            Frame::new(0x8c, vec![0; 7]),
+            Frame::new(0x8c, vec![0, 0, 0, 1, 0, 0, 0, 1]),
+            Frame::new(0x8d, vec![0; 23]),
+            Frame::new(
+                0x8d,
+                vec![
+                    0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+        ] {
+            assert!(
+                matches!(Message::from_frame(&frame), Err(Error::BadPayload { .. })),
+                "{frame:?}"
+            );
+        }
+        assert!(matches!(
+            Request::from_frame(&Frame::new(0x0b, vec![0, 0, 0])),
+            Err(Error::BadPayload { .. })
+        ));
+        assert!(matches!(
+            Request::from_frame(&Frame::new(0x0c, vec![0; 7])),
+            Err(Error::BadPayload { .. })
+        ));
+        assert!(matches!(
+            Request::from_frame(&Frame::new(0x0d, vec![0])),
+            Err(Error::BadPayload { .. })
+        ));
+    }
+
+    #[test]
+    fn bsp_attribute_catalog_has_stable_ids_paths_and_sizes() {
+        let expected = [
+            (17, "system_clock", "Sys/ClockInfo", 8),
+            (18, "fan_mode", "GPIO/FanSpeed", 4),
+            (19, "fan_power", "GPIO/FanPower", 4),
+        ];
+        assert_eq!(BspAttribute::ALL.len(), 19);
+        for (id, name, entity, size) in expected {
+            let attribute = BspAttribute::from_name(name).unwrap();
+            assert_eq!(
+                (
+                    attribute.id(),
+                    attribute.name(),
+                    attribute.entity(),
+                    attribute.size()
+                ),
+                (id, name, entity, size)
+            );
+            assert_eq!(BspAttribute::from_name(entity), Some(attribute));
         }
     }
 
@@ -768,6 +1410,34 @@ mod tests {
         assert_eq!(Request::Hello.to_frame().kind, 0x01);
         assert_eq!(Request::CrashReport.to_frame().kind, 0x03);
         assert_eq!(Request::Restart.to_frame().kind, 0x04);
+        assert_eq!(Request::PowerOff.to_frame(), Frame::new(0x0e, vec![]));
+        assert_eq!(
+            Request::ListSd {
+                path: "/vol/external01".into(),
+                offset: 0
+            }
+            .to_frame(),
+            Frame::new(
+                0x09,
+                [vec![0, 0, 0, 0, 0, 16, 15], b"/vol/external01".to_vec()].concat()
+            )
+        );
+        assert_eq!(
+            Request::ReadSd {
+                path: "/vol/external01/a".into(),
+                offset: 0x20,
+                length: 4
+            }
+            .to_frame(),
+            Frame::new(
+                0x0a,
+                [
+                    vec![0, 0, 0, 0x20, 0, 0, 0, 4, 17],
+                    b"/vol/external01/a".to_vec()
+                ]
+                .concat()
+            )
+        );
     }
 
     #[test]
@@ -796,6 +1466,36 @@ mod tests {
             Message::Error(ErrorCode::BadHeader).to_frame(),
             Frame::new(0xFF, vec![0, 0, 0, 3])
         );
+        assert_eq!(Message::PoweringOff.to_frame(), Frame::new(0x8e, vec![]));
+        assert_eq!(
+            Message::SdList(SdList::Entries {
+                next_offset: Some(16),
+                entries: vec![SdEntry {
+                    name: "apps".into(),
+                    size: 0,
+                    directory: true
+                }]
+            })
+            .to_frame(),
+            Frame::new(
+                0x89,
+                [
+                    vec![
+                        0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 4
+                    ],
+                    b"apps".to_vec()
+                ]
+                .concat()
+            )
+        );
+        assert_eq!(
+            Message::SdRead(SdRead::Data {
+                size: 3,
+                bytes: vec![1, 2, 3]
+            })
+            .to_frame(),
+            Frame::new(0x8a, vec![0, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3])
+        );
     }
 
     #[test]
@@ -806,6 +1506,7 @@ mod tests {
             Frame::new(kind::READ_MEMORY, vec![0; 9]),
             Frame::new(kind::CRASH_REPORT, vec![0]),
             Frame::new(kind::RESTART, vec![0, 0]),
+            Frame::new(kind::POWER_OFF, vec![0]),
         ] {
             assert!(
                 matches!(Request::from_frame(&frame), Err(Error::BadPayload { .. })),
@@ -844,6 +1545,25 @@ mod tests {
             Frame::new(kind::CRASH, vec![0; 3]),
             Frame::new(kind::CRASH, vec![0; 5]),
             Frame::new(kind::ERROR, Vec::new()),
+            Frame::new(kind::POWERING_OFF_REPLY, vec![1]),
+            Frame::new(kind::LIST_SD_REPLY, vec![0; 11]),
+            Frame::new(
+                kind::LIST_SD_REPLY,
+                [
+                    vec![0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 17],
+                    vec![0; 153],
+                ]
+                .concat(),
+            ),
+            Frame::new(
+                kind::LIST_SD_REPLY,
+                [
+                    vec![0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 1],
+                    vec![0; 9],
+                ]
+                .concat(),
+            ),
+            Frame::new(kind::READ_SD_REPLY, vec![0, 0, 0, 1, 7]),
         ] {
             assert!(
                 matches!(Message::from_frame(&frame), Err(Error::BadPayload { .. })),

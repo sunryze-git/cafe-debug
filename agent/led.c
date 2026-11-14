@@ -18,6 +18,8 @@
 
 #define LED_BLUE 0x20
 #define LED_RED 0x08
+#define LED_PURPLE 0x28
+#define STATUS_RETRY_US 1000
 #define LED_READBACK_MISMATCH -1001
 
 static const char ATTRIBUTE_NAME[] = "NotificationLED";
@@ -26,6 +28,83 @@ volatile int led_last_error;
 volatile uint32_t led_state;
 volatile uint32_t led_transitions;
 volatile uint32_t led_value;
+
+static volatile LedPulseStatus pulse_status;
+static volatile uint32_t pulse_revision;
+
+static void publication_barrier (void)
+{
+	__asm__ volatile ("" ::: "memory");
+}
+
+/* Both threads share one ARM core. Publication has no IOS calls; readers yield if they preempt it. */
+static void publish_pulse (const LedPulseStatus *status)
+{
+	uint32_t revision = pulse_revision;
+	pulse_revision = revision + 1;
+	publication_barrier ();
+	pulse_status.ticket = status->ticket;
+	pulse_status.state = status->state;
+	pulse_status.error = status->error;
+	pulse_status.color = status->color;
+	pulse_status.original = status->original;
+	pulse_status.duration_ms = status->duration_ms;
+	publication_barrier ();
+	pulse_revision = revision + 2;
+}
+
+void led_pulse_status (LedPulseStatus *status)
+{
+	for (;;) {
+		uint32_t revision = pulse_revision;
+		publication_barrier ();
+		if (revision & 1) {
+			mcp_usleep (STATUS_RETRY_US);
+			continue;
+		}
+		status->ticket = pulse_status.ticket;
+		status->state = pulse_status.state;
+		status->error = pulse_status.error;
+		status->color = pulse_status.color;
+		status->original = pulse_status.original;
+		status->duration_ms = pulse_status.duration_ms;
+		publication_barrier ();
+		if (revision == pulse_revision)
+			return;
+	}
+}
+
+int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket)
+{
+	if (!ticket || (color != LED_BLUE && color != LED_RED && color != LED_PURPLE)
+		|| duration_ms < 100 || duration_ms > 5000)
+		return LED_PULSE_INVALID;
+	if (crash_number || led_state != LED_WAITING)
+		return LED_PULSE_UNAVAILABLE;
+	LedPulseStatus status;
+	led_pulse_status (&status);
+	if (status.state == LED_PULSE_QUEUED || status.state == LED_PULSE_ACTIVE)
+		return LED_PULSE_BUSY;
+	status.ticket++;
+	if (!status.ticket)
+		status.ticket = 1;
+	status.state = LED_PULSE_QUEUED;
+	status.error = 0;
+	status.color = color;
+	status.original = 0;
+	status.duration_ms = duration_ms;
+	publish_pulse (&status);
+	if (crash_number || led_state != LED_WAITING) {
+		led_pulse_status (&status);
+		if (status.state == LED_PULSE_QUEUED) {
+			status.state = LED_PULSE_CANCELLED;
+			publish_pulse (&status);
+		}
+		return LED_PULSE_UNAVAILABLE;
+	}
+	*ticket = status.ticket;
+	return 0;
+}
 
 static void put_u32_be (uint8_t *bytes, uint32_t value)
 {
@@ -122,13 +201,78 @@ static void stop_after_error (Led *led, int error, uint8_t original, int restore
 		mcp_usleep (ERROR_SLEEP_US);
 }
 
+static void pulse_failed (Led *led, LedPulseStatus *status, int error, int restore)
+{
+	led_state = LED_FAILED;
+	status->state = LED_PULSE_FAILED;
+	status->error = error;
+	publish_pulse (status);
+	stop_after_error (led, error, (uint8_t) status->original, restore);
+}
+
+static void run_pulse (LedPulseStatus *status)
+{
+	Led led = { -1, 0 };
+	if (crash_number) {
+		status->state = LED_PULSE_CANCELLED;
+		publish_pulse (status);
+		return;
+	}
+	int result = led_open (&led);
+	if (result)
+		pulse_failed (&led, status, result, 0);
+	uint8_t original;
+	result = led_read (&led, &original);
+	if (result)
+		pulse_failed (&led, status, result, 0);
+	status->original = original;
+	led_value = original;
+	if (crash_number) {
+		led_close (&led);
+		status->state = LED_PULSE_CANCELLED;
+		publish_pulse (status);
+		return;
+	}
+	status->state = LED_PULSE_ACTIVE;
+	publish_pulse (status);
+	result = write_and_verify (&led, (uint8_t) status->color);
+	if (result)
+		pulse_failed (&led, status, result, 1);
+	led_value = status->color;
+	uint32_t remaining = status->duration_ms * 1000;
+	while (remaining && !crash_number) {
+		uint32_t delay = remaining < POLL_US ? remaining : POLL_US;
+		mcp_usleep (delay);
+		remaining -= delay;
+	}
+	result = write_and_verify (&led, original);
+	if (result)
+		pulse_failed (&led, status, result, 0);
+	led_value = original;
+	led_close (&led);
+	status->state = crash_number ? LED_PULSE_CANCELLED : LED_PULSE_RESTORED;
+	publish_pulse (status);
+}
+
 int led_run (void *argument)
 {
 	(void) argument;
 	led_state = LED_WAITING;
-	while (crash_number == 0)
-		mcp_usleep (POLL_US);
+	while (crash_number == 0) {
+		LedPulseStatus status;
+		led_pulse_status (&status);
+		if (status.state == LED_PULSE_QUEUED)
+			run_pulse (&status);
+		else
+			mcp_usleep (POLL_US);
+	}
 	led_state = LED_STARTING;
+	LedPulseStatus status;
+	led_pulse_status (&status);
+	if (status.state == LED_PULSE_QUEUED) {
+		status.state = LED_PULSE_CANCELLED;
+		publish_pulse (&status);
+	}
 
 	Led led = { -1, 0 };
 	int result = led_open (&led);

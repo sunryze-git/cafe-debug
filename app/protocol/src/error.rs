@@ -35,6 +35,14 @@ pub enum Error {
         status: u32,
     },
     NameTooLong(usize),
+    SdPathRefused(String),
+    BspStatus {
+        status: i32,
+    },
+    InvalidBspPulse {
+        color: u32,
+        duration_ms: u32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -77,6 +85,17 @@ impl fmt::Display for Error {
                 write!(f, "the console's file system answered {status:#010x}")
             }
             Error::NameTooLong(length) => write!(f, "a file name of {length} bytes is too long"),
+            Error::SdPathRefused(path) => write!(
+                f,
+                "the agent only reads canonical paths under /vol/external01, not `{path}`"
+            ),
+            Error::BspStatus { status } => {
+                write!(f, "BSP service returned {status} ({status:#010x})")
+            }
+            Error::InvalidBspPulse { color, duration_ms } => write!(
+                f,
+                "unsupported LED pulse color {color:#x} or duration {duration_ms} ms (allowed colors: 0x20, 0x08, 0x28; duration: 100..=5000 ms)"
+            ),
         }
     }
 }

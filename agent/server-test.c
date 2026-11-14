@@ -1,13 +1,23 @@
 /* Host checks of the agent's range policy and wire reply, without IOSU calls. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "server.c"
 
-static uint8_t output[128];
+static uint8_t output[8192];
 static uint32_t used;
 static int fail_send;
+static uint8_t incoming[HEADER_SIZE + SD_READ_HEADER + MAX_SD_PATH];
+static uint32_t incoming_length, incoming_used;
+static uint32_t fake_entries, fake_index;
+static int fake_read_error, fake_open_error, fake_close_directory;
+static int fake_allocation_error;
+Block block;
+volatile uint32_t crash_number, text_revision;
+static const uint8_t fake_file_data[] = "abcdef";
+static uint32_t fake_file_offset;
 volatile int led_last_error;
 volatile uint32_t led_state, led_transitions, led_value;
 
@@ -22,8 +32,169 @@ int net_send_all (int socket, const void *bytes, uint32_t length)
 	return 0;
 }
 
+int net_recv (int socket, void *buffer, uint32_t length)
+{
+	assert (socket == 42);
+	if (incoming_used == incoming_length)
+		return 0;
+	uint32_t remaining = incoming_length - incoming_used;
+	if (length > remaining)
+		length = remaining;
+	memcpy (buffer, incoming + incoming_used, length);
+	incoming_used += length;
+	return length;
+}
+
+int net_close (int socket) { (void) socket; return 0; }
+
+int fsa_open (Fsa *fsa) { fsa->buffer = fake_open_error ? 0 : (uint8_t *) 1; return fake_open_error; }
+void fsa_close (Fsa *fsa) { fsa->buffer = 0; }
+int fsa_open_directory (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, "/vol/external01") == 0); *handle = 9; fake_index = 0; return 0; }
+int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry)
+{
+	(void) fsa; assert (handle == 9);
+	if (fake_read_error && fake_index == fake_entries)
+		return fake_read_error;
+	if (fake_index == fake_entries)
+		return FSA_STATUS_END_OF_DIRECTORY;
+	memset (entry, 0, sizeof *entry);
+	snprintf (entry->name, sizeof entry->name, "file%03u", fake_index++);
+	entry->stat[FSA_STAT_LENGTH + 3] = 7;
+	return 0;
+}
+int fsa_close_directory (Fsa *fsa, int handle) { (void) fsa; assert (handle == 9); fake_close_directory++; return 0; }
+int fsa_open_file (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, "/vol/external01/test.bin") == 0); *handle = 10; fake_file_offset = 0; return 0; }
+int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE]) { (void) fsa; assert (handle == 10); memset (stat, 0, FSA_STAT_SIZE); stat[FSA_STAT_LENGTH + 3] = sizeof fake_file_data - 1; return 0; }
+int fsa_set_position (Fsa *fsa, int handle, uint32_t position) { (void) fsa; assert (handle == 10); fake_file_offset = position; return 0; }
+int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle) { (void) fsa; assert (handle == 10); memcpy (data, fake_file_data + fake_file_offset, length); fake_file_offset += length; return length; }
+int fsa_close_file (Fsa *fsa, int handle) { (void) fsa; (void) handle; return 0; }
+void *shared_alloc (uint32_t size) { return fake_allocation_error ? 0 : malloc (size); }
+void shared_free (void *memory) { free (memory); }
+
+int bsp_read (uint32_t id, uint8_t *out, uint32_t *length)
+{
+	if (id != BSP_BOARD_REVISION)
+		return BSP_READ_REFUSED;
+	out[0] = 0x12;
+	out[1] = 0x34;
+	*length = 2;
+	return 0;
+}
+
+int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket)
+{
+	assert (color == 0x20 && duration_ms == 1000);
+	*ticket = 7;
+	return 0;
+}
+
+void led_pulse_status (LedPulseStatus *status)
+{
+	*status = (LedPulseStatus) { 7, LED_PULSE_RESTORED, 0, 0x20, 0x08, 1000 };
+}
+
 int main (void)
 {
+	uint8_t bsp_payload[8];
+	put_u32 (bsp_payload, BSP_BOARD_REVISION);
+	used = 0;
+	assert (handle_request (42, REQUEST_READ_BSP, bsp_payload, 4) == 0);
+	assert (output[3] == REPLY_READ_BSP && get_u32 (output + 4) == 6);
+	assert (!get_u32 (output + HEADER_SIZE) && output[12] == 0x12 && output[13] == 0x34);
+	put_u32 (bsp_payload, 99);
+	used = 0;
+	assert (handle_request (42, REQUEST_READ_BSP, bsp_payload, 4) == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == BSP_READ_REFUSED);
+	put_u32 (bsp_payload, 0x20);
+	put_u32 (bsp_payload + 4, 1000);
+	used = 0;
+	assert (handle_request (42, REQUEST_PULSE_LED, bsp_payload, 8) == 0);
+	assert (output[3] == REPLY_PULSE_LED && get_u32 (output + 12) == 7);
+	used = 0;
+	assert (handle_request (42, REQUEST_BSP_LED_STATUS, 0, 0) == 0);
+	assert (output[3] == REPLY_BSP_LED_STATUS && get_u32 (output + 4) == 24);
+	assert (get_u32 (output + 8) == 7 && get_u32 (output + 12) == LED_PULSE_RESTORED);
+	used = 0;
+	assert (handle_request (42, REQUEST_POWER_OFF, 0, 1) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	used = 0;
+	fail_send = 1;
+	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
+	fail_send = 0;
+	assert (used == 0);
+	assert (handle_request (42, 0x0f, 0, 0) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_UNKNOWN_TYPE);
+	used = 0;
+
+	assert (sd_path_allowed ((const uint8_t *) "/vol/external01", 15));
+	assert (sd_path_allowed ((const uint8_t *) "/vol/external01/apps/test.rpx", strlen ("/vol/external01/apps/test.rpx")));
+	static const char *bad_sd_paths[] = {
+		"/vol/system_other", "/vol/external010/apps", "/vol/external01/../system",
+		"/vol/external01/a//b", "/vol/external01/./a", "/vol/external01/a/",
+		"/vol/external01/a\\b", "/vol/external01/a\001b",
+	};
+	for (uint32_t i = 0; i < sizeof bad_sd_paths / sizeof bad_sd_paths[0]; i++)
+		assert (!sd_path_allowed ((const uint8_t *) bad_sd_paths[i], strlen (bad_sd_paths[i])));
+	assert (sd_path_allowed ((const uint8_t *) "/vol/system", strlen ("/vol/system")));
+	assert (sd_path_allowed ((const uint8_t *) "/vol/storage_mlc01/usr", strlen ("/vol/storage_mlc01/usr")));
+	assert (!sd_path_allowed ((const uint8_t *) "/vol/external01", MAX_SD_PATH + 1));
+	static const char sd_root[] = "/vol/external01";
+	uint8_t sd_request[SD_LIST_HEADER + sizeof sd_root - 1] = { 0 };
+	put_u16 (sd_request + 4, SD_LIST_LIMIT);
+	sd_request[6] = sizeof sd_root - 1;
+	memcpy (sd_request + SD_LIST_HEADER, sd_root, sizeof sd_root - 1);
+	fake_entries = SD_LIST_LIMIT + 1;
+	used = 0;
+	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);
+	assert (output[3] == REPLY_LIST_SD && get_u32 (output + HEADER_SIZE) == 0);
+	assert (get_u32 (output + HEADER_SIZE + 4) == SD_LIST_LIMIT);
+	assert (get_u32 (output + HEADER_SIZE + 8) == SD_LIST_LIMIT);
+	assert (fake_close_directory == 1);
+	fake_entries = SD_LIST_LIMIT;
+	used = 0;
+	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE + 4) == 0xffffffffu);
+	fake_entries = 1;
+	incoming_length = HEADER_SIZE + SD_LIST_HEADER + 15;
+	incoming_used = 0;
+	put_u16 (incoming, FRAME_MAGIC);
+	incoming[2] = PROTOCOL_VERSION;
+	incoming[3] = REQUEST_LIST_SD;
+	put_u32 (incoming + 4, SD_LIST_HEADER + 15);
+	put_u32 (incoming + HEADER_SIZE, 0);
+	put_u16 (incoming + HEADER_SIZE + 4, SD_LIST_LIMIT);
+	incoming[HEADER_SIZE + 6] = 15;
+	memcpy (incoming + HEADER_SIZE + SD_LIST_HEADER, "/vol/external01", 15);
+	used = 0;
+	serve (42);
+	assert (output[3] == REPLY_LIST_SD);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_OK);
+	fake_entries = 3;
+	fake_read_error = -7;
+	used = 0;
+	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == (uint32_t) -7);
+	assert (get_u32 (output + HEADER_SIZE + 8) == 0);
+	fake_read_error = 0;
+	fake_entries = MAX_DIRECTORY_READS + 1;
+	put_u32 (sd_request, MAX_DIRECTORY_READS);
+	used = 0;
+	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == 0xffffffffu);
+	assert (get_u32 (output + HEADER_SIZE + 8) == 0);
+	put_u32 (sd_request, 0);
+	fake_open_error = -9;
+	used = 0;
+	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == (uint32_t) -9);
+	fake_open_error = 0;
+	fake_entries = 0;
+	put_u32 (sd_request, 0xfffffff0u);
+	used = 0;
+	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+	put_u32 (sd_request, 0);
+	used = 0;
 	static const uint8_t expected[] = {
 		0x57, 0x44, 1, 0x87, 0, 0, 0, 40,
 		0, 0, 0, 3,
@@ -62,6 +233,44 @@ int main (void)
 	assert (!find_range (0xfffffff0, 0x20));
 	assert (!find_range (0x10000000, 4));
 	assert (!find_range (0x0d800000, 4));
+	used = 0;
+	static const uint8_t refused_path[] = "/vol/system_other";
+	uint8_t list_request[SD_LIST_HEADER + sizeof refused_path - 1] = { 0 };
+	put_u16 (list_request + 4, SD_LIST_LIMIT);
+	list_request[6] = sizeof refused_path - 1;
+	memcpy (list_request + SD_LIST_HEADER, refused_path, sizeof refused_path - 1);
+	assert (handle_list_sd (42, list_request, sizeof list_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+	assert (get_u32 (output + HEADER_SIZE + 8) == 0);
+	used = 0;
+	uint8_t read_request[SD_READ_HEADER + sizeof refused_path - 1] = { 0 };
+	read_request[8] = sizeof refused_path - 1;
+	memcpy (read_request + SD_READ_HEADER, refused_path, sizeof refused_path - 1);
+	assert (handle_read_sd (42, read_request, sizeof read_request) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+	static const uint8_t file_path[] = "/vol/external01/test.bin";
+	uint8_t read_file_request[SD_READ_HEADER + sizeof file_path - 1] = { 0 };
+	put_u32 (read_file_request, 2);
+	put_u32 (read_file_request + 4, 3);
+	read_file_request[8] = sizeof file_path - 1;
+	memcpy (read_file_request + SD_READ_HEADER, file_path, sizeof file_path - 1);
+	used = 0;
+	assert (handle_read_sd (42, read_file_request, sizeof read_file_request) == 0);
+	assert (output[3] == REPLY_READ_SD && get_u32 (output + 4) == 11);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_OK);
+	assert (get_u32 (output + HEADER_SIZE + 4) == sizeof fake_file_data - 1);
+	assert (memcmp (output + HEADER_SIZE + 8, "cde", 3) == 0);
+	fake_allocation_error = 1;
+	used = 0;
+	assert (handle_read_sd (42, read_file_request, sizeof read_file_request) == 0);
+	assert (get_u32 (output + 4) == 4);
+	assert (get_u32 (output + HEADER_SIZE) == 0xffffffffu);
+	fake_allocation_error = 0;
+	used = 0;
+	assert (handle_list_sd (42, list_request, SD_LIST_HEADER - 1) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	puts ("SD path confinement and refusal replies passed");
+	puts ("power operation validates payloads and requires a delivered acknowledgment");
 	puts ("agent range policy and diagnostic wire replies passed");
 	return 0;
 }

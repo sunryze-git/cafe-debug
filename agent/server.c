@@ -1,6 +1,7 @@
 /* The TCP server of docs/app.md: serves one client at a time on SERVER_PORT in a thread of its own, so
  * that it keeps answering after the PowerPC crashed. */
 #include "server.h"
+#include "bsp.h"
 #include "fsa.h"
 #include "mcp.h"
 #include "net.h"
@@ -8,7 +9,10 @@
 #include "shared.h"
 #include "led.h"
 
-#define AGENT_NAME "wiiu-debug iosu agent"
+#ifndef AGENT_BUILD_ID
+#define AGENT_BUILD_ID "development"
+#endif
+#define AGENT_NAME "wiiu-debug iosu agent build:" AGENT_BUILD_ID
 #define LISTEN_BACKLOG 1
 #define POLL_US 10000
 #define RETRY_US 1000000
@@ -25,8 +29,15 @@
 #define MAX_DIRECTORY_READS 1024
 #define LOG_ENTRY_SIZE (4 + 2 * FSA_STAT_TIME_SIZE + 1 + MAX_LOG_NAME)
 #define READ_LOG_HEADER 9
-#define REQUEST_BUFFER (READ_LOG_HEADER + MAX_LOG_NAME)
+#define LOG_REQUEST_BUFFER (READ_LOG_HEADER + MAX_LOG_NAME)
 #define LOG_CHUNK 0x1000
+#define MAX_SD_PATH 255
+#define SD_LIST_LIMIT 16
+#define SD_LIST_HEADER 7
+#define SD_READ_HEADER 9
+#define REQUEST_BUFFER (SD_READ_HEADER + MAX_SD_PATH)
+#define SD_ENTRY_MAX (4 + 4 + 1 + MAX_SD_PATH)
+#define SD_LIST_BUFFER (12 + SD_LIST_LIMIT * SD_ENTRY_MAX)
 
 typedef enum {
 	METHOD_KERNEL = 0,
@@ -50,6 +61,8 @@ static uint8_t chunk[CHUNK_SIZE];
 static char report_text[REPORT_TEXT];
 static uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];
 static char log_path[sizeof SYSTEM_LOGS + MAX_LOG_NAME];
+static uint8_t sd_list[SD_LIST_BUFFER];
+static char sd_path[MAX_SD_PATH + 1];
 
 static const Range *find_range (uint32_t address, uint32_t length)
 {
@@ -186,6 +199,48 @@ static int handle_memory_regions (int client)
 	return 0;
 }
 
+static int handle_read_bsp (int client, const uint8_t *payload)
+{
+	uint8_t value[BSP_READ_MAX];
+	uint32_t length = 0;
+	int status = bsp_read (get_u32 (payload), value, &length);
+	if (status)
+		return send_with_word (client, REPLY_READ_BSP, (uint32_t) status, 0);
+	if (length > sizeof value)
+		return send_error (client, ERROR_BAD_LENGTH);
+	if (send_with_word (client, REPLY_READ_BSP, 0, length) < 0)
+		return -1;
+	return net_send_all (client, value, length);
+}
+
+static int handle_pulse_led (int client, const uint8_t *payload)
+{
+	uint32_t ticket = 0;
+	int status = led_pulse (get_u32 (payload), get_u32 (payload + 4), &ticket);
+	uint8_t reply[8];
+	put_u32 (reply, (uint32_t) status);
+	put_u32 (reply + 4, status ? 0 : ticket);
+	if (send_header (client, REPLY_PULSE_LED, sizeof reply) < 0)
+		return -1;
+	return net_send_all (client, reply, sizeof reply);
+}
+
+static int handle_bsp_led_status (int client)
+{
+	LedPulseStatus status;
+	led_pulse_status (&status);
+	uint8_t reply[24];
+	put_u32 (reply, status.ticket);
+	put_u32 (reply + 4, status.state);
+	put_u32 (reply + 8, (uint32_t) status.error);
+	put_u32 (reply + 12, status.color);
+	put_u32 (reply + 16, status.original);
+	put_u32 (reply + 20, status.duration_ms);
+	if (send_header (client, REPLY_BSP_LED_STATUS, sizeof reply) < 0)
+		return -1;
+	return net_send_all (client, reply, sizeof reply);
+}
+
 static int handle_read_memory (int client, const uint8_t *payload)
 {
 	uint32_t address = get_u32 (payload);
@@ -299,6 +354,218 @@ static uint32_t write_log_entry (uint8_t *out, const FsaEntry *entry, uint32_t n
 	return offset;
 }
 
+/* Read access is confined to canonical paths below known storage mounts. */
+static int sd_path_allowed (const uint8_t *path, uint32_t length)
+{
+	static const struct { const char *path; uint32_t length; } roots[] = {
+		{ "/vol/external01", sizeof "/vol/external01" - 1 },
+		{ "/vol/storage_mlc01", sizeof "/vol/storage_mlc01" - 1 },
+		{ "/vol/storage_usb01", sizeof "/vol/storage_usb01" - 1 },
+		{ "/vol/system", sizeof "/vol/system" - 1 },
+		{ "/vol/system_slc", sizeof "/vol/system_slc" - 1 },
+		{ "/vol/storage_slccmpt01", sizeof "/vol/storage_slccmpt01" - 1 },
+	};
+	uint32_t prefix_length = 0;
+	if (length > MAX_SD_PATH)
+		return 0;
+	for (uint32_t root = 0; root < sizeof roots / sizeof roots[0]; root++) {
+		uint32_t n = roots[root].length;
+		uint32_t i = 0;
+		while (i < n && i < length && path[i] == (uint8_t) roots[root].path[i])
+			i++;
+		if (i == n && length >= n && (length == n || path[n] == '/')) {
+			prefix_length = n;
+			break;
+		}
+	}
+	if (!prefix_length)
+		return 0;
+	if (length == prefix_length)
+		return 1;
+	if (path[prefix_length] != '/')
+		return 0;
+	uint32_t component = prefix_length + 1;
+	if (component == length)
+		return 0;
+	for (uint32_t i = component; i <= length; i++) {
+		if (i < length && (path[i] < 0x20 || path[i] > 0x7e || path[i] == '\\'))
+			return 0;
+		if (i == length || path[i] == '/') {
+			uint32_t component_length = i - component;
+			if (!component_length || (component_length == 1 && path[component] == '.')
+				|| (component_length == 2 && path[component] == '.' && path[component + 1] == '.'))
+				return 0;
+			component = i + 1;
+		}
+	}
+	return 1;
+}
+
+static int sd_entry_name_allowed (const FsaEntry *entry, uint32_t length)
+{
+	if (!length || length > MAX_SD_PATH)
+		return 0;
+	if ((length == 1 && entry->name[0] == '.')
+		|| (length == 2 && entry->name[0] == '.' && entry->name[1] == '.'))
+		return 0;
+	for (uint32_t i = 0; i < length; i++)
+		if ((uint8_t) entry->name[i] < 0x20 || (uint8_t) entry->name[i] > 0x7e
+			|| entry->name[i] == '/' || entry->name[i] == '\\')
+			return 0;
+	return 1;
+}
+
+static int copy_sd_path (const uint8_t *bytes, uint32_t length)
+{
+	if (!sd_path_allowed (bytes, length))
+		return 0;
+	for (uint32_t i = 0; i < length; i++)
+		sd_path[i] = bytes[i];
+	sd_path[length] = 0;
+	return 1;
+}
+
+static int handle_list_sd (int client, const uint8_t *payload, uint32_t length)
+{
+	if (length < SD_LIST_HEADER)
+		return send_error (client, ERROR_BAD_LENGTH);
+	uint32_t offset = get_u32 (payload);
+	uint32_t path_length = payload[6];
+	if (length != SD_LIST_HEADER + path_length || get_u16 (payload + 4) != SD_LIST_LIMIT)
+		return send_error (client, ERROR_BAD_LENGTH);
+	if (offset > 0xffffffffu - SD_LIST_LIMIT - 1
+		|| !copy_sd_path (payload + SD_LIST_HEADER, path_length)) {
+		put_u32 (sd_list, LOG_REFUSED);
+		put_u32 (sd_list + 4, 0xffffffffu);
+		put_u32 (sd_list + 8, 0);
+		if (send_header (client, REPLY_LIST_SD, 12) < 0)
+			return -1;
+		return net_send_all (client, sd_list, 12);
+	}
+	Fsa fsa;
+	int status = fsa_open (&fsa);
+	int directory = -1;
+	if (!status)
+		status = fsa_open_directory (&fsa, sd_path, &directory);
+	uint32_t count = 0;
+	uint32_t skipped = 0;
+	uint32_t used = 12;
+	int more = 0;
+	uint32_t reads = 0;
+	FsaEntry entry;
+	if (!status) {
+		for (; reads < MAX_DIRECTORY_READS; reads++) {
+			int read_status = fsa_read_directory (&fsa, directory, &entry);
+			if (read_status == FSA_STATUS_END_OF_DIRECTORY)
+				break;
+			if (read_status) {
+				status = read_status;
+				break;
+			}
+			uint32_t name_length = entry_name_length (&entry);
+			if (!sd_entry_name_allowed (&entry, name_length))
+				continue;
+			if (skipped < offset) {
+				skipped++;
+				continue;
+			}
+			if (count == SD_LIST_LIMIT) {
+				more = 1;
+				break;
+			}
+			uint8_t *out = sd_list + used;
+			put_u32 (out, fsa_stat_word (entry.stat, FSA_STAT_LENGTH));
+			put_u32 (out + 4, (fsa_stat_word (entry.stat, FSA_STAT_FLAGS) & FSA_FLAG_DIRECTORY) ? 1 : 0);
+			out[8] = name_length;
+			for (uint32_t i = 0; i < name_length; i++)
+				out[9 + i] = entry.name[i];
+			used += 9 + name_length;
+			count++;
+		}
+		if (!status && reads == MAX_DIRECTORY_READS) {
+			int read_status = fsa_read_directory (&fsa, directory, &entry);
+			if (read_status != FSA_STATUS_END_OF_DIRECTORY)
+				status = read_status ? read_status : -1;
+		}
+		fsa_close_directory (&fsa, directory);
+	}
+	if (fsa.buffer)
+		fsa_close (&fsa);
+	if (more && offset > 0xffffffffu - count)
+		status = -1;
+	if (status) {
+		count = 0;
+		used = 12;
+		more = 0;
+	}
+	put_u32 (sd_list, status ? (uint32_t) status : LOG_OK);
+	put_u32 (sd_list + 4, more ? offset + count : 0xffffffffu);
+	put_u32 (sd_list + 8, count);
+	if (send_header (client, REPLY_LIST_SD, used) < 0)
+		return -1;
+	return net_send_all (client, sd_list, used);
+}
+
+static int handle_read_sd (int client, const uint8_t *payload, uint32_t length)
+{
+	if (length < SD_READ_HEADER)
+		return send_error (client, ERROR_BAD_LENGTH);
+	uint32_t offset = get_u32 (payload);
+	uint32_t read_length = get_u32 (payload + 4);
+	uint32_t path_length = payload[8];
+	if (length != SD_READ_HEADER + path_length || read_length > MAX_READ)
+		return send_error (client, ERROR_BAD_LENGTH);
+	if (!copy_sd_path (payload + SD_READ_HEADER, path_length))
+		return send_with_word (client, REPLY_READ_SD, LOG_REFUSED, 0);
+	Fsa fsa;
+	int status = fsa_open (&fsa);
+	if (status)
+		return send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
+	int handle;
+	status = fsa_open_file (&fsa, sd_path, &handle);
+	int result;
+	if (status) {
+		result = send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
+	} else {
+		uint8_t stat[FSA_STAT_SIZE];
+		status = fsa_stat_file (&fsa, handle, stat);
+		if (status) {
+			result = send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
+		} else {
+			uint32_t size = fsa_stat_word (stat, FSA_STAT_LENGTH);
+			uint32_t amount = offset >= size ? 0 : size - offset;
+			if (amount > read_length)
+				amount = read_length;
+			if (amount && offset && (status = fsa_set_position (&fsa, handle, offset)) != 0) {
+				result = send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
+			} else {
+				uint8_t *data = amount ? shared_alloc (LOG_CHUNK) : 0;
+				if (amount && !data) {
+					result = send_with_word (client, REPLY_READ_SD, (uint32_t) -1, 0);
+				} else {
+					put_u32 (sd_list, LOG_OK);
+					put_u32 (sd_list + 4, size);
+					result = send_header (client, REPLY_READ_SD, 8 + amount);
+					if (!result)
+						result = net_send_all (client, sd_list, 8);
+					while (!result && amount) {
+						uint32_t part = amount < LOG_CHUNK ? amount : LOG_CHUNK;
+						int count = fsa_read_file (&fsa, data, part, handle);
+						if (count != (int) part || net_send_all (client, data, part) < 0)
+							result = -1;
+						amount -= part;
+					}
+					if (data)
+						shared_free (data);
+				}
+			}
+		}
+		fsa_close_file (&fsa, handle);
+	}
+	fsa_close (&fsa);
+	return result;
+}
+
 /* Lists the regular files with a name log_name_allowed accepts into log_list after its count word.
  * The directory ending is the same failure as a broken read, so the entries read so far are kept. */
 static int list_system_logs (Fsa *fsa, uint32_t *count, uint32_t *used)
@@ -380,7 +647,7 @@ static int handle_read_system_log (int client, const uint8_t *payload, uint32_t 
 {
 	if (length < READ_LOG_HEADER)
 		return send_error (client, ERROR_BAD_LENGTH);
-	if (length > REQUEST_BUFFER)
+	if (length > LOG_REQUEST_BUFFER)
 		return send_log_status (client, LOG_REFUSED);
 	uint32_t name_length = payload[READ_LOG_HEADER - 1];
 	uint32_t read_length = get_u32 (payload + 4);
@@ -413,19 +680,23 @@ static int handle_read_system_log (int client, const uint8_t *payload, uint32_t 
 	return result;
 }
 
-static int handle_restart (int client)
+static int handle_power (int client, uint32_t reboot)
 {
-	send_header (client, REPLY_RESTART, 0);
+	uint8_t reply = reboot ? REPLY_RESTART : REPLY_POWERING_OFF;
+	if (send_header (client, reply, 0) < 0)
+		return -1;
 	mcp_usleep (RESTART_DELAY_US);
 	net_close (client);
 	net_close (listener);
-	shutdown_ios (1);
+	shutdown_ios (reboot);
 	return -1;
 }
 
 /* 0 to go on, -1 to drop the client */
 static int handle_request (int client, uint8_t type, const uint8_t *payload, uint32_t length)
 {
+	if (length > REQUEST_BUFFER)
+		return send_error (client, ERROR_BAD_LENGTH);
 	switch (type) {
 	case REQUEST_HELLO:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_hello (client);
@@ -435,7 +706,7 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 	case REQUEST_CRASH_REPORT:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_crash_report (client);
 	case REQUEST_RESTART:
-		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_restart (client);
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 1);
 	case REQUEST_LIST_SYSTEM_LOGS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_list_system_logs (client);
 	case REQUEST_READ_SYSTEM_LOG:
@@ -444,6 +715,18 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_memory_regions (client);
 	case REQUEST_LED_STATUS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_led_status (client);
+	case REQUEST_READ_BSP:
+		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_read_bsp (client, payload);
+	case REQUEST_PULSE_LED:
+		return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : handle_pulse_led (client, payload);
+	case REQUEST_BSP_LED_STATUS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_bsp_led_status (client);
+	case REQUEST_POWER_OFF:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
+	case REQUEST_LIST_SD:
+		return handle_list_sd (client, payload, length);
+	case REQUEST_READ_SD:
+		return handle_read_sd (client, payload, length);
 	default:
 		return send_error (client, ERROR_UNKNOWN_TYPE);
 	}

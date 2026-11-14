@@ -1,0 +1,152 @@
+/* Host checks of the complete fixed BSP read allowlist and shared-buffer layout. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "mcp.h"
+#undef open_device
+#undef close_device
+#undef ioctl
+#define open_device bsp_test_open
+#define close_device bsp_test_close
+#define ioctl bsp_test_ioctl
+
+int bsp_test_open (const char *path, int mode);
+int bsp_test_close (int device);
+int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
+	void *output, uint32_t output_size);
+
+#include "bsp.c"
+
+static const struct {
+	const char *entity, *attribute;
+	uint32_t instance, size, command;
+} expected[] = {
+	{ "Sys", "BoardRevision", 0, 2, 5 },
+	{ "Sys", "ASICRevision", 0, 8, 5 },
+	{ "Sys", "devicePresence", 0, 4, 5 },
+	{ "Sys", "powerMode", 0, 4, 5 },
+	{ "Sys", "iopClock", 0, 8, 5 },
+	{ "Sys", "cpuUtil", 0, 4, 5 },
+	{ "SMC", "ProgramRevision", 0, 1, 5 },
+	{ "SMC", "NotificationLED", 0, 1, 5 },
+	{ "RTC", "RTC_REVISION", 0, 4, 5 },
+	{ "RTC", "RTC_COUNTER", 0, 4, 5 },
+	{ "RTC", "LOW_BATT", 0, 4, 5 },
+	{ "PPC", "Summary", 0, 16, 4 },
+	{ "PPC", "CoreProperties", 0, 21, 4 },
+	{ "PPC", "CoreProperties", 1, 21, 4 },
+	{ "PPC", "CoreProperties", 2, 21, 4 },
+	{ "Sys", "osVer", 0, 148, 5 },
+	{ "Sys", "ClockInfo", 0, 8, 5 },
+	{ "GPIO", "FanSpeed", 0, 4, 5 },
+	{ "GPIO", "FanPower", 0, 4, 5 },
+};
+
+static uint32_t current, allocations, frees, opens, closes, calls;
+static int allocation_failure, open_result, ioctl_result;
+
+void *shared_alloc (uint32_t size)
+{
+	assert (size == 0x140);
+	if (allocation_failure)
+		return 0;
+	void *memory = aligned_alloc (64, size);
+	assert (memory);
+	memset (memory, 0xa5, size);
+	allocations++;
+	return memory;
+}
+
+void shared_free (void *memory)
+{
+	assert (memory);
+	frees++;
+	free (memory);
+}
+
+int bsp_test_open (const char *path, int mode)
+{
+	assert (strcmp (path, "/dev/bsp") == 0 && mode == 0);
+	opens++;
+	return open_result;
+}
+
+int bsp_test_close (int device)
+{
+	assert (device == 19);
+	closes++;
+	return 0;
+}
+
+int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
+	void *output, uint32_t output_size)
+{
+	assert (device == 19 && current >= 1 && current <= 19);
+	uint8_t request[0x48] = { 0 };
+	memcpy (request, expected[current - 1].entity, strlen (expected[current - 1].entity));
+	request[0x23] = expected[current - 1].instance;
+	memcpy (request + 0x24, expected[current - 1].attribute, strlen (expected[current - 1].attribute));
+	request[0x47] = expected[current - 1].size;
+	assert (command == expected[current - 1].command);
+	assert (input_size == sizeof request && memcmp (input, request, sizeof request) == 0);
+	assert (output_size == expected[current - 1].size);
+	assert ((uintptr_t) input % 64 == 0 && (uintptr_t) output % 64 == 0);
+	assert (output == (const uint8_t *) input + 0x80);
+	for (uint32_t i = 0; i < output_size; i++)
+		((uint8_t *) output)[i] = current + i;
+	calls++;
+	return ioctl_result;
+}
+
+static void reset (void)
+{
+	allocations = frees = opens = closes = calls = 0;
+	allocation_failure = ioctl_result = 0;
+	open_result = 19;
+}
+
+int main (void)
+{
+	uint8_t output[BSP_READ_MAX + 1];
+	uint32_t length;
+	for (current = 1; current <= 19; current++) {
+		reset ();
+		memset (output, 0xcc, sizeof output);
+		length = 0xdeadbeef;
+		assert (bsp_read (current, output, &length) == 0);
+		assert (length == expected[current - 1].size);
+		for (uint32_t i = 0; i < length; i++)
+			assert (output[i] == (uint8_t) (current + i));
+		assert (output[length] == 0xcc);
+		assert (allocations == 1 && frees == 1 && opens == 1 && closes == 1 && calls == 1);
+	}
+	reset ();
+	length = 77;
+	assert (bsp_read (0, output, &length) == BSP_READ_REFUSED);
+	assert (bsp_read (20, output, &length) == BSP_READ_REFUSED);
+	assert (bsp_read (0xffffffffu, output, &length) == BSP_READ_REFUSED);
+	assert (bsp_read (1, 0, &length) == BSP_READ_REFUSED);
+	assert (bsp_read (1, output, 0) == BSP_READ_REFUSED);
+	assert (length == 77 && allocations == 0 && opens == 0 && calls == 0);
+
+	current = 1;
+	allocation_failure = 1;
+	assert (bsp_read (1, output, &length) == -1);
+	assert (opens == 0 && frees == 0 && length == 77);
+	reset ();
+	open_result = -9;
+	assert (bsp_read (1, output, &length) == -9);
+	assert (allocations == 1 && frees == 1 && closes == 0 && calls == 0 && length == 77);
+	for (int status = -7; status <= 7; status += 14) {
+		reset ();
+		ioctl_result = status;
+		memset (output, 0xcc, sizeof output);
+		assert (bsp_read (1, output, &length) == status);
+		assert (output[0] == 0xcc && length == 77);
+		assert (allocations == 1 && frees == 1 && closes == 1 && calls == 1);
+	}
+	puts ("BSP read allowlist, request layout and error cleanup checks passed");
+	return 0;
+}
