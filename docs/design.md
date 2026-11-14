@@ -1,66 +1,101 @@
-# Design
+# Desktop design
 
-How the toolkit looks and reads. The crash screen (`agent/render.c`) set the style; the desktop app
-follows it, so the console and the PC feel like one tool. Cute, calm and readable: a friendly face on
-serious data.
+The desktop follows the Wii U Menu's light system interface: white rounded channels, cyan selection
+outlines, a pale dotted workspace and a bottom navigation bar. The supplied Download Management
+reference guides the beveled control faces, white inset highlights, gray lower edges, cyan title
+strip and dimmed dialog backdrop. Labels, iconography and page content belong to the utility. Utility workspaces keep their data
+layouts inside this shell. This is a recreation, not an exact copy: the local research files contain
+no bundled original menu artwork or sound bank, and no measured console animation timings.
+The per-user setup now has a separately acquired CafeStd.ttf loaded as `nintendo_NTLG-DB_002`.
 
-## Colours
+The visual references are the Wii U Menu and system interfaces shown in Nintendo's
+[operations manual](https://www.nintendo.com/eu/media/downloads/support_1/wii_u_3/WiiU_OperationsManual_EN.pdf).
+Channel icons are drawn in code for the utility's own functions.
 
-The crash screen's colours, used by name everywhere; no other colours except the origin tints below.
+## Palette and type
 
-| Name | Value | Use |
-|---|---|---|
-| background top | `#332552` | window background, top of a vertical gradient |
-| background bottom | `#1a132e` | window background, bottom |
-| panel | `#3d2f63` | panels, fields, rows on hover (lighter or darker steps of it for depth) |
-| ink | `#2b1f45` | lines and the cat's features; text on light surfaces |
-| cat | `#ffdcb0` | the cat; the program's own things |
-| nose | `#ff8fab` | errors, the crashed state, destructive buttons |
-| title | `#fff3f7` | titles |
-| text | `#f1eaff` | body text and data |
-| muted | `#b6a6d8` | labels, secondary data, system frames |
-| heading | `#ff9eb8` | panel headings, the selected tab |
-| value | `#ffd86e` | what matters most on a view: the crash's address, the highlighted frame, warnings |
+| Role | Color |
+|---|---|
+| Workspace | `#f7fafb` to `#eaf1f3` |
+| Panels and controls | `#ffffff` |
+| Hover surface | `#e4f6fb` |
+| Primary text | `#34434a` |
+| Secondary text | `#697b82` |
+| Selection outline | `#35b6d1` |
+| Active text | `#0089aa` |
+| Errors | `#a92f38` |
 
-## The cat
+Geist is the bundled interface fallback. Geist Mono remains the fixed-width font for memory, logs
+and registers, using its 0.6 em advance for aligned columns. Both are bundled under SIL OFL 1.1.
+A local system font can replace the interface fallback; it does not change the data font or the
+console crash screen's Spleen fonts.
 
-The cat belongs to the crash screen only. The app shows the console's state as text in the sidebar,
-and empty views show one plain sentence ("No crash yet").
+## Navigation and motion
 
-## Type
+The app opens to a five-column channel grid containing the nine implemented tools. Click a channel to open its workspace. The bottom dock
+provides the same nine tools, with the active tool outlined in cyan. Escape or Tools returns to
+the grid; Ctrl+1 through Ctrl+9 still open workspaces directly. The grid and dock fit the checked
+1380×860 and 1000×720 window sizes.
 
-- Interface text in a rounded sans serif; data (addresses, hex, logs, registers) in Spleen, the crash
-  screen's font, so numbers line up and look the same on both screens.
-- Three sizes: title, body, small. Hierarchy comes from size and colour, not from boxes.
+The restart confirmation uses a rounded white dialog above a dimmed backdrop. Underlying pointer
+input and workspace shortcuts are blocked while it is open. Escape or Enter cancels; the explicit
+Restart console button sends the restart request. Its appearance fades and moves over 160 ms.
 
-## Shapes and layout
+Workspace transitions fade and move 12 px over 180 ms with cubic easing. These timings are a
+recreation. Motion: off bypasses the animation. There is no continuous decorative animation.
+Sound and motion preferences persist with the existing desktop settings.
 
-- Panels with rounded corners (the crash screen's radius scaled to the app), no borders, separated by
-  space. Fields and buttons are rounded too.
-- One thing per view, its most important fact at the top, as the crash screen puts the title and the
-  address first.
-- Lists never cut content silently: long lines end in "..." with the full text on hover, long lists
-  say how many more there are.
-- Motion only where it informs: a connection state change, a new log line.
+## Local system assets and sound
 
-## Words
+Import system assets opens a folder picker for the supported files below. The importer checks file
+sizes and SFNT/RIFF structure before copying into the asset directory. It skips identical files and
+refuses to overwrite different existing files. A disk error can leave a partial import; its message
+identifies the failed file and earlier completed copies. Format checks do not establish Nintendo
+asset provenance. Imported sounds apply to subsequent cues; imported fonts apply after relaunch.
+Original assets were not supplied during the reference pass. A later font-configuration step
+installed a separately acquired CafeStd.ttf locally; sound cues still use generated fallbacks.
 
-Plain and direct, as the crash screen's text: "Invalid memory access", "Crash #286", "Address
-0x000003a4 (null + 0x3a4)". No exclamation marks, no filler, nothing that explains itself twice.
-No colons or semicolons inside sentences: write two short sentences or a shorter one. Text that only
-explains why something is unavailable is left out, and the control is hidden instead. Buttons say what
-they do ("Restart", "Read"). Numbers are lowercase hexadecimal with `0x`.
+Set `WIIU_UI_ASSETS` to a directory containing a locally extracted `CafeStd.ttf` and WAV cues named
+`navigate.wav`, `confirm.wav`, `back.wav` and `startup.wav`. Without that variable, the app uses
+`system-ui` in its application data directory, normally `~/.local/share/wiiu-debug/system-ui`.
+Restart the desktop after adding a font. A uniquely registered font family is selected automatically;
+`WIIU_UI_FONT_FAMILY` can select a family when the font registers several. Invalid or ambiguous
+fonts leave the bundled interface font active. The UI reports whether a local font was selected.
 
-## Log origins
+Supplied WAVs are played locally through `pw-play`, `paplay` or `afplay`, when available. Missing
+cues use short, quiet generated tones, not Nintendo recordings. Hovering a channel or dock tool
+plays a navigation cue; opening a workspace, returning to the grid and starting the app have
+separate cues. The Sound tooltip reports which source is available. Sound: off disables new cues.
+A bounded worker queue keeps playback off the UI thread and limits each player to three seconds.
+Generated WAVs are cached separately under `ui-audio-cache` in the application data directory.
 
-Each log line is marked by where it came from, with a small tag in a tint that stays in the palette:
+The current theme cannot be called pixel-exact or sound-exact. Matching original font metrics,
+artwork, recordings and timings requires original assets and a direct comparison against captures.
 
-| Origin | Tag | Tint |
-|---|---|---|
-| PowerPC (Cafe OS, its uptime written `00;00;57;992`) | `PPC` | muted |
-| IOSU (its uptime written `00:00:58:350`) | `IOSU` | heading |
-| an Aroma module (`[(M) name]`) | the module's name | `#b8e6c8` mint |
-| the program's own log (UDP) | `program` | cat |
-| the toolkit | `toolkit` | value |
+## UI cleanup, 2026-11-14
 
-Warnings use `value`, errors `nose`.
+Dashboard contains connection diagnostics, status refresh, capture activity and font/sound import.
+Terminal displays system and program logs. The global footer contains tool navigation and sound/motion
+switches; status and import controls no longer occupy every workspace. Notices have a Dismiss action.
+
+Files presents named storage locations with read-only browsing and downloads. The modification checkbox
+is disabled because upload, rename and delete are not implemented. Memory separates reading and paging
+from inspection actions, and dims actions that need a connection, captured bytes or a saved snapshot.
+Hardware labels LED preview actions and their duration, and shows available metrics without an empty
+temperature card. Launch labels identify the settings used by Run and wait.
+
+The cleanup was checked with a loopback mock at 1380×860 and 1000×720, including navigation and saved
+screenshots. Evidence is under `build/ui-cleanup/gui/`. These are host UI checks, not console validation.
+
+Dashboard groups Reset console, Power off and Update agent in a Console controls panel. Confirmations
+name the connected console and explain the action. Unsupported Wii Mode launch stays disabled.
+Update status distinguishes a different build, installation awaiting reset and an active matching
+build. An unconfirmed installer blocks power controls until the user has checked the console.
+
+The dotted backdrop is rasterized once for each viewport size and display scale, then drawn as one
+cached image during animations. Dialog and workspace animation durations, easing and reduced-motion
+behavior are unchanged. This avoids rebuilding thousands of dot quads on each animation frame.
+
+Files renders only the visible fixed-height rows, matching the virtual lists used by Terminal and
+Memory. Loading more entries preserves the scroll position; opening another folder returns to its
+first row. Wheel distance is unchanged.

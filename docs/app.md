@@ -13,14 +13,18 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
 | `history` | `app/history` | The recorder that writes what the receiver gets into sessions, and the store that reads them back (`History`) |
 | `runner` | `app/runner` | Shared upload, log capture, marker/settle handling and host cancellation |
-| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `read`, `crash`, `restart`, `archive`, `watch`, `run` |
+| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `read`, `crash`, `restart`, `archive`, `sd`, `watch`, `run` |
+| `wiiu-debug-mcp` | `app/mcp` | Stdio MCP server for AI clients, including run-and-wait and SD access |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
 Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
 
 ## Desktop workspace
 
-The native GPUI app has seven views in its left sidebar. Ctrl+1 through Ctrl+7 switch views.
+The native GPUI app opens to a Wii U styled channel grid with nine workspaces. Its bottom dock
+switches tools; Escape or Wii U Menu returns to the grid. Ctrl+1 through Ctrl+9 switch views.
+Sound and motion controls are in the bottom bar. The [design guide](design.md) covers local system
+font/WAV loading and the remaining differences from the console interface.
 
 | View | Controls and data |
 |---|---|
@@ -30,7 +34,9 @@ The native GPUI app has seven views in its left sidebar. Ctrl+1 through Ctrl+7 s
 | Memory | Range presets, saved addresses, bounded page reads, hex/text search, typed byte inspection, snapshot comparisons, copy hex and export binary |
 | History | Recorded sessions and crashes, plus the console's fatal log archive |
 | Run results | Browse saved bundles, filter outcomes including cancellation, inspect logs and uploader output, and open saved crashes |
-| Run and wait | Choose a WUHB/RPX, marker and deadline, upload through WIILOAD, monitor capture, cancel host work and open the saved result |
+| Launch | Choose a WUHB/RPX and launch it, or run with a log marker and save a capture bundle |
+| Files | Browse SD folders, load directory pages and download files through the agent |
+| Hardware | Clock and fan-state graphs, named BSP readings, and timed notification-LED previews |
 
 The top bar connects or disconnects the selected `host` or `host:port`. Disconnect stops automatic
 reconnection and releases the log receiver's ports, allowing the CLI runner to use them. An unexpected
@@ -88,6 +94,166 @@ The log must contain the unrecoverable-error marker. It opens as a recorded repo
 using the selected ELF for source locations. Back to live restores the live report. Readable report
 exports are intended for reading and are not raw import files.
 
+## Built-in program upload
+
+The runner sends uncompressed WIILOAD 0.4 frames directly to Aroma's receiver on TCP 4299. This removes the
+external executable dependency for new desktop preferences, CLI runs and MCP `run_program` calls.
+The previous saved default `wiiload` becomes `builtin`; custom executable paths are retained. Enter `builtin` in the desktop's Uploader field to
+select the built-in sender; an empty field also selects it.
+
+Uploads stream uncompressed data from a regular file using a bounded buffer and nonblocking writes.
+The 12-byte header carries the version, filename-argument length and file length, followed by the
+file and filename with two NUL terminators. Aroma chooses decompression from the version bytes;
+version 0.5 requires a zlib stream, even if its decompressed-size field is zero. Framing follows [devkitPro's sender](https://github.com/devkitPro/wiiload/blob/master/source/main.c)
+and [Aroma's receiver](https://github.com/wiiu-env/wiiload_plugin/blob/main/src/utils/TcpReceiver.cpp).
+The destination still needs Aroma's WIILOAD plugin. Program upload goes to that plugin; inspection
+and SD reads go to the IOSU agent on TCP 7970.
+
+Launch only in the desktop, CLI `launch PROGRAM [--timeout SECONDS]`, and MCP `launch_program` send
+an executable without requiring a log marker or opening log receiver ports. They preflight the agent
+and refuse an existing crash. The timeout defaults to 60 seconds and is capped at 600. The receipt
+reports bytes transferred and `execution_confirmed: false`. No capture bundle is saved. The desktop
+pauses its regular session before either launch mode and remains disconnected afterwards.
+
+The runner continues checking its deadline, cancellation, logs and agent crash events between upload
+chunks. Cancellation closes an unfinished upload. The receiver provides no execution acknowledgment,
+so success still requires the requested program log marker and the settle window. A broken upload
+can leave the receiver waiting; the runner does not retry or restart the console automatically.
+
+## SD files
+
+Files (Ctrl+8) reads folders and downloads through the existing framed agent connection. It offers
+Open folder, Up, Load more, Download and Cancel download. Directory replies contain up to 16 entries.
+Downloads use chunks of at most 64 KiB with a ten-second deadline per request. The desktop checks
+file size across chunks, refuses to overwrite a local destination and retains partial downloads on
+failure. A download pauses other requests on the connection worker. Cancel is checked between
+chunks; starting a program waits until the active download has finished or cancellation has completed.
+
+The CLI exposes the same operations:
+
+```sh
+app/target/debug/wiiu-debug sd list /vol/external01/wiiu/apps
+app/target/debug/wiiu-debug sd get /vol/external01/example.bin ./example.bin
+```
+
+The agent accepts canonical ASCII paths under `/vol/external01`, up to 255 bytes, with no empty,
+`.` or `..` components, backslashes or control bytes. Paths ending in `/` are rejected by the
+protocol; the desktop removes trailing slashes before listing. Entries outside the accepted filename
+character set are omitted. After 1024 directory reads, one additional read checks for the end;
+further entries produce an error. Pagination reopens the folder and skips earlier entries, so a changing folder
+can produce duplicates or omissions. File-size checks cannot detect changes that keep the same size.
+
+This implementation reads the mounted SD volume. It does not mount devices or expose internal
+storage. Uploading, renaming, deleting and folder synchronization remain unimplemented. New SD
+requests require the updated agent; an older agent returns an unsupported-request error.
+
+On the 2026-11-14 deployment, `/vol/external01` returned FSA `0xfffcffe9` (NOT_FOUND) after reboot.
+The read protocol is installed, but browsing needs an existing visible SD mount. Mount lifecycle
+support remains open.
+
+## BSP hardware and telemetry
+
+Hardware (Ctrl+9) offers 19 fixed BSP readings and a timed notification-LED preview. Read hardware
+status queries the catalog one attribute at a time. Show BSP details displays raw values and errors.
+The main view shows the system bus reference, fan control state and explicit availability of thermals.
+
+Start monitoring samples `Sys/ClockInfo`, `GPIO/FanSpeed` and `GPIO/FanPower`, with a two-second pause
+between completed sample sets. The graph uses host monotonic timestamps, starts with a ten-second
+window and grows to two minutes, retaining at most 61 sample sets. Clock graphs use MHz and a zero
+baseline. Fan graphs use binary steps. Failed readings and long gaps break the line. Pause stops new
+samples; disconnect stops monitoring and clears the history. Monitoring does not start on connection.
+
+The system-bus interpretation comes from the original [BSP Sys research](https://wiiubrew.org/wiki//dev/bsp/Sys),
+corroborated by the captured `ClockInfo` callback at `0xe6001920..0xe6001a1c`. It returns a reference
+word and that word shifted right seven. The timer conversion path uses a frequency word for
+microseconds ([local timer evidence](architecture/timers.md)). The UI does not derive Espresso CPU
+or GPU frequency from the bus value. `Sys/iopClock` stays raw because its units remain unresolved.
+
+Fan mode and fan power read GPIO output latches. The read callback at `0xe60065d8 -> 0xe6005ffc`
+loads the latch, masks/shifts its value, and writes the caller's output without configuring pins.
+The two fan modes agree with Minute's boolean fast/slow control definitions, revision
+`35e45d428029a363eec7c51909961c5434d8fdf6`. These are requested control states. No verified temperature
+or tachometer acquisition route was found, so the UI reports thermals and fan RPM as unavailable.
+
+The allowlist is fixed in `agent/bsp.c` and `protocol::BspAttribute`. Most entries use BSP read
+command 5. PowerPC summary/core properties use command 4 to retrieve cached data, not live thread or
+core utilization. The sizes and operation support match the captured descriptor catalog.
+
+| ID | Name | BSP attribute | Bytes |
+|---|---|---|---|
+| 1 | `board_revision` | `Sys/BoardRevision` | 2 |
+| 2 | `asic_revision` | `Sys/ASICRevision` | 8 |
+| 3 | `device_presence` | `Sys/devicePresence` | 4 |
+| 4 | `power_mode` | `Sys/powerMode` | 4 |
+| 5 | `iop_clock` | `Sys/iopClock` | 8 |
+| 6 | `cpu_util` | `Sys/cpuUtil` | 4 |
+| 7 | `smc_revision` | `SMC/ProgramRevision` | 1 |
+| 8 | `notification_led` | `SMC/NotificationLED` | 1 |
+| 9 | `rtc_revision` | `RTC/RTC_REVISION` | 4 |
+| 10 | `rtc_counter` | `RTC/RTC_COUNTER` | 4 |
+| 11 | `rtc_low_battery` | `RTC/LOW_BATT` | 4 |
+| 12 | `ppc_summary` | `PPC[0]/Summary` (cached) | 16 |
+| 13–15 | `ppc_core0_properties` through `ppc_core2_properties` | `PPC[0..2]/CoreProperties` (cached) | 21 each |
+| 16 | `os_version` | `Sys/osVer` | 148 |
+| 17 | `system_clock` | `Sys/ClockInfo` | 8 |
+| 18 | `fan_mode` | `GPIO/FanSpeed` | 4 |
+| 19 | `fan_power` | `GPIO/FanPower` | 4 |
+
+LED previews accept blue (`0x20`), red (`0x08`) or purple (`0x28`) for a requested 100–5000 ms. The
+server queues the request to the existing LED worker. That worker saves the original byte, writes
+and reads back the requested value, then restores and verifies the original. It checks for a crash
+between sleep slices; crash indication takes priority. Queued/active previews reject another request.
+A BSP failure disables further LED writes after the permitted restoration attempt. The worker
+continues independently of the client connection. Pulse duration is simulated in host tests and has
+not been measured on hardware. Pause monitoring before using the desktop LED controls.
+
+```sh
+app/target/debug/wiiu-debug bsp list
+app/target/debug/wiiu-debug bsp read system_clock
+app/target/debug/wiiu-debug bsp read fan_mode
+app/target/debug/wiiu-debug bsp led pulse blue 1000
+app/target/debug/wiiu-debug bsp led status
+```
+
+`bsp list` is an offline catalog. The other commands contact the console; `bsp led pulse` changes its
+physical LED. There is no arbitrary BSP write, fan setter, clock setter, power/reset, EEPROM or boot
+control in these new BSP requests. All 19 reads succeeded on the deployed agent on 2026-11-14,
+and live clock/fan-state graphs were displayed. Manual LED previews remain host-tested only.
+
+## AI client connection
+
+Build the `wiiu-debug-mcp` binary with the workspace, then register it as a stdio MCP server in your
+AI client. For example, a client accepting an `mcpServers` object can use the following, replacing
+the executable path and console address:
+
+```json
+{
+  "mcpServers": {
+    "wiiu": {
+      "command": "/absolute/path/to/wiiu-debug/app/target/debug/wiiu-debug-mcp",
+      "env": { "WIIU_CONSOLE": "192.168.1.20" }
+    }
+  }
+}
+```
+
+The server implements newline-delimited JSON-RPC over stdio with MCP version `2024-11-05`.
+It exposes `console_info`, `crash_report`, `memory_regions`, `read_memory`, `run_program`, `launch_program`,
+`list_sd`, `download_sd_file`, `bsp_catalog`, `bsp_read`, `bsp_pulse_led` and `bsp_led_status`.
+`bsp_catalog` is offline. `bsp_read` returns raw bytes by catalog name. `bsp_pulse_led` is marked as a
+mutating tool and accepts a color name with optional `duration_ms` (default 1000). Memory reads are
+capped at 16 KiB per tool call. SD downloads require
+`path`, `local_path` and `max_bytes`, capped at 128 MiB and a five-minute total deadline. Failed MCP
+downloads remove the local file created for that request. They never replace an existing path.
+
+`launch_program` takes `program` and optional `timeout_seconds` (default 60, maximum 600).
+`run_program` takes `program`, `until` and `out`, with optional `timeout_seconds` (default 60,
+maximum 600) and `settle_seconds` (default 2). It uses the shared runner and built-in uploader,
+saves a result bundle, and returns the outcome, logs location and any error. Calls run sequentially.
+Disconnect the desktop before using console tools because the agent serves one client at a time.
+Starting the MCP server does not contact the console until a console tool is called. This repository
+supplies the server; it does not automatically register it in the current chat's tool list.
+
 ## Connection
 
 The agent listens on TCP port 7970 of the console and serves one client at a time. The syslog keeps
@@ -114,10 +280,16 @@ Requests from the PC, and the agent's replies:
 | `0x02` ReadMemory | u32 address, u32 length (at most 0x10000) | `0x82` | u32 status (0 read, 1 refused: not a readable range), then the bytes when read |
 | `0x03` CrashReport | none | `0x83` | u32 crash number since the agent started (0: none yet), then the syslog text the agent copied for it |
 | `0x04` Restart | none | `0x84` | none; the agent then restarts the console with `IOS_Shutdown(1)` |
+| `0x0e` Power off | none | `0x8e` | none; after acknowledgment the agent calls `IOS_Shutdown(0)` |
 | `0x05` ListSystemLogs | none | `0x85` | u32 status (0 listed, else the file system's status), u32 count, then per file: u32 size, the 8-byte created and the 8-byte modified words of the directory entry's stat (offsets `0x28` and `0x30`) as read, u8 name length, the name. At most 256 files |
 | `0x06` ReadSystemLog | u32 offset, u32 length (at most 0x10000), u8 name length, the name | `0x86` | u32 status (0 read, 1 refused name, else the file system's status), then the bytes read, fewer than asked at the end of the file |
 | `0x07` MemoryRegions | none | `0x87` | u32 count, then per range: u32 start, u32 end exclusive, u32 read method (0 kernel read32, 1 MCP loads) |
 | `0x08` LEDStatus | none | `0x88` | u32 state (0 waiting, 1 starting, 2 alternating, 3 failed), i32 last error, u32 verified transitions, u32 last verified LED byte (0..255) |
+| `0x09` ListSd | u32 offset, u16 limit (16), u8 path length, path | `0x89` | u32 status, u32 next offset (`0xffffffff` for end), u32 count, then per entry u32 size, u32 directory flag (0 or 1), u8 name length, name |
+| `0x0a` ReadSd | u32 offset, u32 length (at most 0x10000), u8 path length, path | `0x8a` | u32 status; on success u32 whole-file size and requested bytes, fewer at EOF |
+| `0x0b` ReadBsp | u32 attribute ID | `0x8b` | i32 BSP status, then exactly the catalog size on success |
+| `0x0c` PulseLed | u32 raw color, u32 duration ms | `0x8c` | i32 status, u32 request ticket (0 on error) |
+| `0x0d` BspLedStatus | none | `0x8d` | u32 ticket, u32 state, i32 last error, u32 requested color, u32 original byte, u32 requested duration ms |
 
 Messages the agent sends on its own:
 
@@ -125,6 +297,15 @@ Messages the agent sends on its own:
 |---|---|---|
 | `0xC1` Crash | u32 crash number | The crash screen has drawn a crash; `CrashReport` returns its text |
 | `0xFF` Error | u32 code (1 unknown type, 2 bad length, 3 bad magic or version) | A request it cannot answer |
+
+SD replies use status 0 for success and 1 for a refused path. Other statuses preserve the FSA error
+word. A failed list has count 0 and next offset `0xffffffff`; a failed read contains only the status.
+
+BSP nonzero statuses preserve signed handler errors. Unknown attribute IDs return `-1002`.
+LED errors are `-1003` busy, `-1004` invalid parameters, and `-1005` unavailable after a crash or
+worker failure. Pulse states are 0 idle, 1 queued, 2 active, 3 restored, 4 failed and 5 cancelled.
+The original byte becomes valid after the worker has read it; a request cancelled before starting
+can leave that field zero. Tickets skip zero on wrap.
 
 ### Readable ranges
 
@@ -204,7 +385,14 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | `restart` | Restarts the console |
 | `archive list` | Prints the files of the console's fatal log archive: name, size, and the created and modified time words in hexadecimal |
 | `archive fetch <dir>` | Copies every listed file into `<dir>` (created when missing), reading each in requests of 0x10000 bytes, and prints the lifetime count of fatal errors from `meta.bin` |
+| `bsp list` | Prints the fixed BSP catalog without connecting |
+| `bsp read <name>` | Reads one named BSP value as raw bytes |
+| `bsp led pulse <blue\|red\|purple> [ms]` | Queues a temporary LED preview (default 1000 ms), returning its ticket |
+| `bsp led status` | Reads the LED preview state and error |
+| `sd list [path]` | Lists SD entries, following directory pages; defaults to `/vol/external01` |
+| `sd get <path> <file>` | Downloads an SD file into a new local file |
 | `watch` | Stays connected and prints each crash with its syslog text, until the connection is lost |
+| `launch PROGRAM [--timeout SECONDS]` | Uploads a `.wuhb` or `.rpx` without requiring a marker; transfer completion does not confirm execution |
 | `run PROGRAM --until TEXT --out DIR [options]` | Uploads a `.wuhb` or `.rpx`, records logs, and waits for a literal program-log marker followed by a crash-free settle window |
 
 The client's tests run against a mock agent in `app/protocol/tests/client.rs`; none needs a console.
@@ -227,8 +415,8 @@ not issue a reboot automatically.
 
 The runner binds program UDP 4405 and syslog TCP 7965 before uploading and accepts only the selected
 console's IP. Existing log receivers and agent clients must be closed first; it refuses capture
-port conflicts instead of following another receiver's history. `--wiiload PATH` selects another
-uploader executable. `--syslog-port`, `--program-port` and `--beacon-port` override the usual
+port conflicts instead of following another receiver's history. The default uploader is built into the
+runner. `--wiiload PATH` selects an external uploader executable. `--syslog-port`, `--program-port` and `--beacon-port` override the usual
 7965/4405/4445 ports, mainly for host tests. No shell command is constructed from these arguments.
 
 A match is a literal substring in parsed program-log text received after the upload starts.
@@ -546,11 +734,10 @@ console has them.
 
 `design.md` is the standard; the code is in `app/toolkit/src`:
 
-- `theme.rs`: the named colours, the background gradient, sizes and the fonts. The fonts are bundled in
-  `app/toolkit/assets/fonts/` with their licences: Spleen 2.2.0, `spleen-8x16.otf` and `spleen-6x12.otf`
-  (BSD 2-clause) for data, and Nunito Regular and Bold (SIL OFL 1.1), taken from the variable font in
-  googlefonts/nunito at weights 400 and 700, for interface text. When the fonts cannot be loaded the system's
-  fonts are used and stderr says so.
+- `theme.rs`: light system surfaces, cyan outlines, local system-font loading and scalable fonts. Geist and Geist Mono are
+  bundled in `app/toolkit/assets/fonts/` under SIL OFL 1.1. Both include Regular, Medium and Bold.
+  Geist Mono has a 0.6 em advance for aligned data columns. System fonts are used if loading fails,
+  with a diagnostic on stderr. The console crash screen retains its separate Spleen fonts.
 - `widgets.rs`: buttons, chips, panels, the tooltip, labelled fields, the line above a view that shows recorded
   data, and the empty state. The empty state is one sentence over the middle of the whole tab, so it sits in the same
   place on every tab, and the controls under it keep working. A view that has one is `relative` and fills the tab.
@@ -559,3 +746,51 @@ console has them.
   opacity, wider on hover, that can be dragged, and a click in the track moves it there. Dragging the Log tab's
   thumb stops following the end.
 - The sidebar shows connection state. Console shows agent diagnostics and both boot and lifetime crash counts when available.
+
+## Dashboard power controls and agent updates
+
+Dashboard provides Reset console, Power off and Update agent. Each operation requires an explicit
+confirmation showing the connected console. Power off is a low-level IOSU shutdown; it does not ask
+Cafe OS applications to save or exit. It is enabled only for identified agent builds supporting the
+new command. An acknowledged power-off request pauses reconnection. Reset to Wii Mode remains
+disabled because the agent has no verified implementation of that launch path.
+
+Power off uses syscall `0x72(0)`. The captured zero-type branch at `0xffffde74..0xffffdf54`
+source-correlates with minute's power-off sequence; see the
+[shutdown analysis](architecture/research-groups/findings/iosu-high-memory-startup.md#61-shutdown-sequence).
+The new command has host protocol checks and a local ARM build, but has not been tested on hardware.
+
+Build the local update package inside the Wii U development shell:
+
+```sh
+nix develop --no-write-lock-file ~/flake#wiiu --command bash scripts/build-agent-update.sh
+```
+
+This builds MochaPayload and the installer, then writes `build/agent-update/manifest.json` and
+`toolkit-install.wuhb`. The build shell needs `bwrap` on PATH, as the MochaPayload build already does.
+For a distributed desktop, place that directory beside the executable as `agent-update`, or set
+`WIIU_AGENT_UPDATE_DIR`. Development builds also look in this repository's `build/agent-update`.
+No package is downloaded from the internet by the desktop.
+
+The desktop compares the agent's reported source fingerprint with the bundled package. A legacy
+unversioned agent offers an update; a different fingerprint is described as a different build,
+because fingerprints do not establish version ordering. Unknown agents do not offer installation.
+The source fingerprint covers agent and MochaPayload inputs, not the wire protocol version.
+
+Update agent verifies the local installer SHA-256 and uploads a verified per-run copy through the
+existing Aroma WIILOAD loader. It is bound to the connected console, even if the address field has
+been edited without connecting. Current program paths, ELF symbols and capture preferences do not
+change the installer run. The installer backs up the SD setup module, verifies the backup, replaces
+the module and verifies the new bytes. Its build-specific completion marker confirms installation.
+It returns to the menu without resetting. Reset console activates the update; only a matching agent
+build reported after reconnect confirms activation. The module SHA-256 in the manifest describes the
+built artifact, not an independent post-reset hash of console storage.
+
+During installation, power and launch controls are blocked. Once the installer is running, closing
+the desktop cannot stop it. If completion is not confirmed, a saved installation guard keeps power
+controls blocked across desktop restarts. Inspect the console and explicitly confirm that the
+installer has finished before unlocking them. Failure to save this recovery state blocks upload.
+
+Host evidence is under `build/dashboard-controls/`: screenshots, synthetic installer transfers,
+completion markers and power requests. These checks do not deploy an agent or validate hardware
+shutdown behavior.

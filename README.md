@@ -40,10 +40,22 @@ Current references:
 - `experiments/`: one console experiment each, as `research.md` describes them.
 - `agent/`: the toolkit's IOSU code, built into MochaPayload by `scripts/build-mochapayload.sh`; `scripts/preview-crash-screen.sh`
   renders its crash screen on the PC.
-- `app/`: the toolkit's PC side, a cargo workspace: the `protocol`, `report`, `logs` and `history` crates (`history` records the logs and crashes into sessions under `~/.local/share/wiiu-debug/sessions/`), the `wiiu-debug`
-  command line and the GPUI desktop application (`docs/app.md`).
+- `app/`: the toolkit's PC side, a cargo workspace: the `protocol`, `report`, `logs`, `runner`, `mcp` and `history` crates (`history` records the logs and crashes into sessions under `~/.local/share/wiiu-debug/sessions/`), the `wiiu-debug`
+  command line, the stdio MCP server and the GPUI desktop application (`docs/app.md`).
 - `mochapayload/`: the MochaPayload fork with toolkit integration, loaded through the homebrew
   environment. `scripts/build-mochapayload.sh` builds it to `build/mochapayload/00_mocha.rpx`, inside
   `nix develop ~/flake#wiiu`.
 
 Shared Wii U facts are in `~/workspace/wiiu-dev/platform.md`.
+
+## Development utility
+
+The desktop has a built-in program uploader, run-and-wait capture, crash and memory views, and an
+SD file browser. Hardware adds clock/fan-state graphs, named BSP readings and timed LED previews.
+Thermals and fan RPM have no verified acquisition route yet. The desktop uses a Wii U styled light shell with channel navigation, transitions and optional local font/sound assets; bundled fonts and generated sound cues are fallbacks. The CLI
+and stdio MCP server expose the same runner and SD download protocol. See [application usage](docs/app.md)
+for commands, AI client setup and validation limits. SD browsing requires the updated IOSU agent.
+
+```sh
+nix develop --no-write-lock-file ~/flake#wiiu --command cargo run --manifest-path app/Cargo.toml -p toolkit
+```
