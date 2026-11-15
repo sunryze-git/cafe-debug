@@ -367,9 +367,11 @@ the executable path and console address:
 
 The server implements newline-delimited JSON-RPC over stdio with MCP version `2024-11-05`.
 It exposes `console_info`, `crash_report`, `memory_regions`, `read_memory`, `run_program`, `launch_program`,
-`list_sd`, `download_sd_file`, `bsp_catalog`, `bsp_read`, `bsp_pulse_led` and `bsp_led_status`.
-`bsp_catalog` is offline. `bsp_read` returns raw bytes by catalog name. `bsp_pulse_led` is marked as a
-mutating tool and accepts a color name with optional `duration_ms` (default 1000). Memory reads are
+`list_sd`, `download_sd_file`, `bsp_catalog`, `bsp_read`, `bsp_pulse_led`, `bsp_restore_led` and
+`bsp_led_status`. `bsp_catalog` is offline. `bsp_read` returns raw bytes by catalog name.
+`bsp_pulse_led` and `bsp_restore_led` are marked as mutating tools. `bsp_pulse_led` takes a color
+name (`blue`, `red`, `purple`, `orange`) or a raw `value` from 0 to 0x3f, with optional `duration_ms`
+(default 1000; 0 holds until `bsp_restore_led` with the returned ticket). Memory reads are
 capped at 16 KiB per tool call. SD downloads require
 `path`, `local_path` and `max_bytes`, capped at 128 MiB and a five-minute total deadline. Failed MCP
 downloads remove the local file created for that request. They never replace an existing path.

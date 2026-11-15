@@ -277,12 +277,21 @@ fn tools() -> Value {
         },
         {
             "name": "bsp_pulse_led",
-            "description": "Physically changes the Wii U notification LED to blue, red, or purple for a timed preview, then restores the value captured before the preview. This affects the console hardware; it does not reset or power-cycle the console.",
+            "description": "Physically changes the Wii U notification LED, then restores the value captured before the change when the duration ends or on bsp_restore_led. Give either a named color or a raw value: bits 0x20 blue, 0x10 blue blink, 0x08 red, 0x04 red blink, 0x02 orange, 0x01 orange blink (wiiubrew layout, not verified on hardware). duration_ms 0 holds until restored. Agents built before hold support accept only blue, red and purple for 100 to 5000 ms. This affects the console hardware; it does not reset or power-cycle the console.",
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
             "inputSchema": {"type": "object", "properties": {
-                "color": {"type": "string", "enum": ["blue", "red", "purple"]},
-                "duration_ms": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 1000}
-            }, "required": ["color"], "additionalProperties": false}
+                "color": {"type": "string", "enum": ["blue", "red", "purple", "orange"]},
+                "value": {"type": "integer", "minimum": 0, "maximum": 63},
+                "duration_ms": {"type": "integer", "minimum": 0, "maximum": 5000, "default": 1000, "description": "0 holds until bsp_restore_led; otherwise 100 to 5000"}
+            }, "additionalProperties": false}
+        },
+        {
+            "name": "bsp_restore_led",
+            "description": "End the queued or active LED change with this ticket early and write back the value captured before it. Needs an agent with hold support.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+            "inputSchema": {"type": "object", "properties": {
+                "ticket": {"type": "integer", "minimum": 1, "maximum": 4294967295u64}
+            }, "required": ["ticket"], "additionalProperties": false}
         },
         {
             "name": "bsp_led_status",
@@ -311,7 +320,8 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
         "launch_program" => (&["program", "timeout_seconds"], &["program"]),
         "bsp_catalog" | "bsp_led_status" => (&[], &[]),
         "bsp_read" => (&["attribute"], &["attribute"]),
-        "bsp_pulse_led" => (&["color", "duration_ms"], &["color"]),
+        "bsp_pulse_led" => (&["color", "value", "duration_ms"], &[]),
+        "bsp_restore_led" => (&["ticket"], &["ticket"]),
         "list_sd" => (&["path", "offset"], &["path"]),
         "download_sd_file" => (
             &["path", "local_path", "max_bytes"],
@@ -384,16 +394,39 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
             }
         }
         "bsp_pulse_led" => {
-            if !matches!(string("color")?, "blue" | "red" | "purple") {
-                return Err("color must be blue, red, or purple".into());
+            match (object.get("color"), object.get("value")) {
+                (Some(_), None) => {
+                    if !matches!(string("color")?, "blue" | "red" | "purple" | "orange") {
+                        return Err("color must be blue, red, purple, or orange".into());
+                    }
+                }
+                (None, Some(value)) => {
+                    if value
+                        .as_u64()
+                        .is_none_or(|value| u64::from(protocol::BSP_LED_MASK) < value)
+                    {
+                        return Err("value must be an integer from 0 to 63 (0x3f)".into());
+                    }
+                }
+                _ => return Err("give exactly one of color or value".into()),
             }
             if let Some(duration) = object.get("duration_ms") {
                 if duration
                     .as_u64()
-                    .is_none_or(|value| !(100..=5000).contains(&value))
+                    .is_none_or(|value| value != 0 && !(100..=5000).contains(&value))
                 {
-                    return Err("duration_ms must be an integer from 100 to 5000".into());
+                    return Err(
+                        "duration_ms must be 0 (hold) or an integer from 100 to 5000".into(),
+                    );
                 }
+            }
+        }
+        "bsp_restore_led" => {
+            if object["ticket"]
+                .as_u64()
+                .is_none_or(|ticket| ticket == 0 || ticket > u64::from(u32::MAX))
+            {
+                return Err("ticket must be a nonzero 32-bit integer".into());
             }
         }
         "list_sd" => {
@@ -643,12 +676,14 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
             }))
         }
         "bsp_pulse_led" => {
-            let color_name = arguments["color"].as_str().expect("validated color");
+            let color_name = arguments["color"].as_str();
             let color = match color_name {
-                "blue" => protocol::BSP_LED_BLUE,
-                "red" => protocol::BSP_LED_RED,
-                "purple" => protocol::BSP_LED_PURPLE,
-                _ => unreachable!("color is validated"),
+                Some("blue") => protocol::BSP_LED_BLUE,
+                Some("red") => protocol::BSP_LED_RED,
+                Some("purple") => protocol::BSP_LED_PURPLE,
+                Some("orange") => protocol::BSP_LED_ORANGE,
+                Some(_) => unreachable!("color is validated"),
+                None => arguments["value"].as_u64().expect("validated value") as u32,
             };
             let duration_ms = arguments
                 .get("duration_ms")
@@ -662,9 +697,17 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 "color": color_name,
                 "color_raw": format!("0x{color:02x}"),
                 "duration_ms": duration_ms,
+                "held": duration_ms == 0,
                 "restores_original": true,
                 "state": "queued"
             }))
+        }
+        "bsp_restore_led" => {
+            let ticket = arguments["ticket"].as_u64().expect("validated ticket") as u32;
+            client
+                .restore_led(ticket)
+                .map_err(|error| format!("restore LED: {error}"))?;
+            Ok(json!({ "ticket": ticket, "restore_requested": true }))
         }
         "bsp_led_status" => {
             let status = client
@@ -876,6 +919,7 @@ mod tests {
                 "bsp_catalog",
                 "bsp_read",
                 "bsp_pulse_led",
+                "bsp_restore_led",
                 "bsp_led_status"
             ]
         );
@@ -891,7 +935,8 @@ mod tests {
         assert_eq!(listed[8]["annotations"]["readOnlyHint"], true);
         assert_eq!(listed[9]["annotations"]["readOnlyHint"], true);
         assert_eq!(listed[10]["annotations"]["readOnlyHint"], false);
-        assert_eq!(listed[11]["annotations"]["readOnlyHint"], true);
+        assert_eq!(listed[11]["annotations"]["readOnlyHint"], false);
+        assert_eq!(listed[12]["annotations"]["readOnlyHint"], true);
     }
 
     #[test]
@@ -983,6 +1028,19 @@ mod tests {
             .is_ok()
         );
         assert!(validate_arguments("bsp_pulse_led", &json!({"color":"green"})).is_err());
+        assert!(validate_arguments("bsp_pulse_led", &json!({"color":"orange"})).is_ok());
+        assert!(
+            validate_arguments("bsp_pulse_led", &json!({"value":0x3f,"duration_ms":0})).is_ok()
+        );
+        assert!(validate_arguments("bsp_pulse_led", &json!({"value":0x40})).is_err());
+        assert!(validate_arguments("bsp_pulse_led", &json!({})).is_err());
+        assert!(validate_arguments("bsp_pulse_led", &json!({"color":"red","value":8})).is_err());
+        assert!(
+            validate_arguments("bsp_pulse_led", &json!({"color":"red","duration_ms":50})).is_err()
+        );
+        assert!(validate_arguments("bsp_restore_led", &json!({"ticket":3})).is_ok());
+        assert!(validate_arguments("bsp_restore_led", &json!({"ticket":0})).is_err());
+        assert!(validate_arguments("bsp_restore_led", &json!({})).is_err());
         assert!(
             validate_arguments("bsp_pulse_led", &json!({"color":"red","duration_ms":99})).is_err()
         );
