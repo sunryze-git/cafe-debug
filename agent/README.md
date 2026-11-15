@@ -16,3 +16,9 @@ notification-LED previews before a crash. The same LED worker saves/restores the
 verifies writes and gives crash indication priority. The updated RPX was installed on 2026-11-14 and all 19 reads succeeded on the console.
 Manual LED previews remain host-tested only. SD reads currently fail because `/vol/external01`
 is not mounted visibly to the agent after reboot. See the [deployment checkpoint](../docs/research-resume.md).
+
+`server.c` also answers `CpuTimes` (docs/app.md): for each PowerPC core it reads the idle context
+Cafe OS keeps in coreinit's data, three in a row tagged `iDlEcNtX`, and returns the core's accumulated
+idle ticks. They are found at the address measured on this console's coreinit, or else by searching
+the first 1 MiB of the application area for the tag. Nothing is written, and the contexts are read
+through the existing foreground-memory range.

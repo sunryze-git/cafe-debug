@@ -5,9 +5,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use protocol::{
-    BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, Error, ErrorCode, Event, Frame,
-    LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ, MemoryRead, MemoryRegion, Message,
-    ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead,
+    BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus, Error,
+    ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ, MemoryRead,
+    MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -568,6 +568,29 @@ fn older_agents_report_led_status_as_an_unknown_request() {
     )]);
     assert!(matches!(
         mock.client().led_status(),
+        Err(Error::Agent(ErrorCode::UnknownType))
+    ));
+    mock.finish();
+}
+
+#[test]
+fn cpu_times_return_the_cores_and_older_agents_refuse() {
+    let cores = [0, 1, 2].map(|core| CpuCoreTime {
+        status: CpuStatus::Ok,
+        idle_ticks: 1000 * (core + 1),
+        idle_started: core,
+    });
+    let mock = script(vec![(Request::CpuTimes, vec![Message::CpuTimes(cores)])]);
+    let mut client = mock.client();
+    assert_eq!(client.cpu_times().unwrap(), cores);
+    mock.finish();
+
+    let mock = script(vec![(
+        Request::CpuTimes,
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().cpu_times(),
         Err(Error::Agent(ErrorCode::UnknownType))
     ));
     mock.finish();

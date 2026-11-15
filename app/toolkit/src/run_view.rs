@@ -174,6 +174,9 @@ pub struct RunView {
     outcome_filter: OutcomeFilter,
     bundles: Vec<RunBundle>,
     selected: Option<PathBuf>,
+    compact_detail: bool,
+    location_open: bool,
+    filters_open: bool,
     active_artifact: ArtifactTab,
     artifact: Option<ArtifactText>,
     loading_artifact: bool,
@@ -208,13 +211,17 @@ fn outcome_tint(outcome: &str) -> gpui::Rgba {
 }
 
 fn scan_directory(directory: &Path) -> ScanResult {
-    let Ok(root) = directory.canonicalize() else {
-        return ScanResult {
-            bundles: Vec::new(),
-            errors: 0,
-            truncated: false,
-            root_error: Some(format!("Cannot open {}", directory.display())),
-        };
+    let root = match directory.canonicalize() {
+        Ok(root) => root,
+        Err(error) => {
+            return ScanResult {
+                bundles: Vec::new(),
+                errors: 0,
+                truncated: false,
+                root_error: (error.kind() != std::io::ErrorKind::NotFound)
+                    .then(|| format!("Cannot open {}: {error}", directory.display())),
+            };
+        }
     };
     if !root.is_dir() {
         return ScanResult {
@@ -451,6 +458,9 @@ impl RunView {
             outcome_filter: OutcomeFilter::All,
             bundles: Vec::new(),
             selected: None,
+            compact_detail: false,
+            location_open: false,
+            filters_open: false,
             active_artifact: ArtifactTab::ProgramLog,
             artifact: None,
             loading_artifact: false,
@@ -551,9 +561,12 @@ impl RunView {
 
     fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.selected.as_ref() == Some(&path) {
+            self.compact_detail = true;
+            cx.notify();
             return;
         }
         self.selected = Some(path);
+        self.compact_detail = true;
         self.load_active_artifact(cx);
         cx.notify();
     }
@@ -678,6 +691,7 @@ impl RunView {
         let record = &bundle.record;
         div()
             .id(("run-row", index))
+            .w_full()
             .flex()
             .flex_col()
             .justify_center()
@@ -736,10 +750,11 @@ impl RunView {
             .find(|bundle| self.selected.as_ref() == Some(&bundle.path))
     }
 
-    fn directory_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn directory_controls(&self, cx: &mut Context<Self>, compact: bool) -> impl IntoElement {
         div()
             .flex()
             .items_center()
+            .when(compact, |row| row.flex_col())
             .gap_2()
             .child(self.directory_field.clone())
             .child(
@@ -764,6 +779,7 @@ impl RunView {
         div()
             .flex()
             .items_center()
+            .flex_wrap()
             .gap_1()
             .child(div().text_color(theme::muted()).child("Outcome"))
             .children(
@@ -788,13 +804,14 @@ impl RunView {
             .child(self.search_field.clone())
     }
 
-    fn run_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn run_list(&self, cx: &mut Context<Self>, compact: bool) -> impl IntoElement {
         let indices = self.visible_indices();
+        let empty = indices.is_empty();
         div()
             .relative()
             .flex_1()
-            .min_w(px(240.))
-            .max_w(px(300.))
+            .when(compact, |list| list.min_w_0())
+            .when(!compact, |list| list.min_w(px(240.)).max_w(px(300.)))
             .min_h_0()
             .overflow_hidden()
             .rounded(px(theme::PANEL_RADIUS))
@@ -812,10 +829,17 @@ impl RunView {
                 .track_scroll(self.list_scroll.clone())
                 .size_full(),
             )
+            .when(empty && !self.loading, |list| {
+                list.child(empty_state(if self.bundles.is_empty() {
+                    "Saved runs will appear here"
+                } else {
+                    "No runs match these filters"
+                }))
+            })
             .child(self.list_scrollbar.element())
     }
 
-    fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn detail(&self, cx: &mut Context<Self>, compact: bool) -> impl IntoElement {
         let Some(bundle) = self.selected_bundle() else {
             return div()
                 .flex_1()
@@ -862,6 +886,14 @@ impl RunView {
                     .flex()
                     .items_start()
                     .gap_3()
+                    .when(compact, |header| {
+                        header.child(button("run-back", "Runs").on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.compact_detail = false;
+                                cx.notify();
+                            },
+                        )))
+                    })
                     .child(
                         div()
                             .flex()
@@ -1046,7 +1078,8 @@ fn middle_truncate(text: &str, max_chars: usize) -> String {
 }
 
 impl Render for RunView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = f32::from(window.viewport_size().width) <= 1000.;
         let count = self.visible_indices().len();
         div()
             .flex()
@@ -1054,8 +1087,32 @@ impl Render for RunView {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(self.directory_controls(cx))
-            .child(self.filters(cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(button("run-location-toggle", if self.location_open { "Hide folder" } else { "Run folder" })
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.location_open = !view.location_open;
+                            cx.notify();
+                        })))
+                    .child(button("run-filter-toggle", if self.filters_open { "Hide filters" } else { "Filter and search" })
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.filters_open = !view.filters_open;
+                            cx.notify();
+                        })))
+                    .child(div().flex_1())
+                    .child(div().text_color(theme::muted()).child(if self.loading {
+                        "Scanning…".to_string()
+                    } else {
+                        format!("{count} runs")
+                    })),
+            )
+            .when(self.location_open, |view| {
+                view.child(self.directory_controls(cx, compact))
+            })
+            .when(self.filters_open, |view| view.child(self.filters(cx)))
             .when_some(self.root_error.as_ref(), |view, error| {
                 view.child(
                     div()
@@ -1084,32 +1141,35 @@ impl Render for RunView {
                         .child(message),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(div().flex_1().text_color(theme::muted()).child(if self.loading {
-                        "Scanning run folders…".to_string()
-                    } else {
-                        format!("{count} runs").to_string()
-                    }))
-                    .when(count == 0 && !self.loading && self.root_error.is_none(), |bar| {
-                        bar.child(div().text_color(theme::muted()).child(if self.bundles.is_empty() {
+            .when(count == 0 && !self.loading && self.root_error.is_none(), |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().flex_1().text_color(theme::muted()).child(if self.bundles.is_empty() {
                             "Choose a run results folder or load one by path"
                         } else {
                             "No runs match these filters"
                         }))
-                    }),
-            )
+                )
+            })
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .gap_3()
-                    .child(self.run_list(cx))
-                    .child(self.detail(cx)),
+                    .when(compact && self.compact_detail && self.selected_bundle().is_some(), |row| {
+                        row.child(self.detail(cx, true))
+                    })
+                    .when(compact && !self.compact_detail || compact && self.selected_bundle().is_none(), |row| {
+                        row.child(self.run_list(cx, true))
+                    })
+                    .when(!compact, |row| {
+                        row.child(self.run_list(cx, false)).child(self.detail(cx, false))
+                    }),
             )
     }
 }
@@ -1122,6 +1182,22 @@ mod tests {
     };
     use std::fs;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_missing_results_folder_is_an_empty_library() {
+        let missing = std::env::temp_dir().join(format!(
+            "wiiu-no-results-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let scan = scan_directory(&missing);
+        assert!(scan.bundles.is_empty());
+        assert!(scan.root_error.is_none());
+        assert_eq!(scan.errors, 0);
+    }
 
     #[test]
     fn parses_schema_one_and_rejects_unknown_schema() {

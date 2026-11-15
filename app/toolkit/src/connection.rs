@@ -60,6 +60,9 @@ pub enum Request {
     BspLedStatus {
         id: u64,
     },
+    CpuTimes {
+        id: u64,
+    },
     RefreshDiagnostics,
     Disconnect,
     Reconnect,
@@ -123,6 +126,12 @@ pub enum Update {
         id: u64,
         result: Result<protocol::BspLedStatus, String>,
     },
+    CpuTimes {
+        id: u64,
+        /// When the reply arrived; the agent has no clock of its own to offer
+        received: Instant,
+        result: Result<[protocol::CpuCoreTime; protocol::CPU_CORES], String>,
+    },
     Restarting,
     PoweringOff,
     Archive(ArchiveUpdate),
@@ -147,6 +156,7 @@ pub struct Connection {
 }
 
 impl Connection {
+    #[cfg(test)]
     pub fn start(address: String) -> (Connection, UnboundedReceiver<TaggedUpdate>) {
         Self::start_with_state(address, false)
     }
@@ -363,6 +373,14 @@ impl Worker {
                     result: Err("The console is not connected".into()),
                 }),
                 Ok(Envelope {
+                    request: Request::CpuTimes { id },
+                    ..
+                }) => self.send(Update::CpuTimes {
+                    id,
+                    received: Instant::now(),
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
                     request: Request::Restart | Request::PowerOff | Request::RefreshDiagnostics,
                     ..
                 }) => {}
@@ -433,6 +451,14 @@ impl Worker {
                     ..
                 }) => self.send(Update::BspLedStatus {
                     id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::CpuTimes { id },
+                    ..
+                }) => self.send(Update::CpuTimes {
+                    id,
+                    received: Instant::now(),
                     result: Err("The console is not connected".into()),
                 }),
                 Ok(Envelope {
@@ -689,6 +715,21 @@ impl Worker {
                     return Err(error);
                 }
             }
+            Request::CpuTimes { id } => {
+                self.generation = generation;
+                client.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
+                let result = client.cpu_times();
+                let received = Instant::now();
+                client.set_deadline(None);
+                self.send(Update::CpuTimes {
+                    id,
+                    received,
+                    result: result.as_ref().copied().map_err(ToString::to_string),
+                });
+                if let Err(error @ Error::Io(_)) = result {
+                    return Err(error);
+                }
+            }
             Request::PowerOff => {
                 client.power_off()?;
                 self.generation = generation;
@@ -884,9 +925,10 @@ mod tests {
                 Wire::ListSd { .. } | Wire::ReadSd { .. } => {
                     Message::Error(protocol::ErrorCode::UnknownType)
                 }
-                Wire::ReadBsp { .. } | Wire::PulseLed { .. } | Wire::BspLedStatus => {
-                    Message::Error(protocol::ErrorCode::UnknownType)
-                }
+                Wire::ReadBsp { .. }
+                | Wire::PulseLed { .. }
+                | Wire::BspLedStatus
+                | Wire::CpuTimes => Message::Error(protocol::ErrorCode::UnknownType),
                 Wire::Restart => Message::Restarting,
                 Wire::PowerOff => Message::PoweringOff,
                 Wire::MemoryRegions if unsupported => {

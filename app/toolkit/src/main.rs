@@ -1,6 +1,7 @@
 mod agent_update;
 mod app;
 mod connection;
+mod cpu_monitor;
 mod crash_view;
 mod files_view;
 mod hardware_view;
@@ -9,6 +10,9 @@ mod launch_view;
 mod log_service;
 mod log_view;
 mod memory_view;
+mod performance;
+mod performance_live;
+mod performance_view;
 mod run_view;
 mod scrollbar;
 mod settings;
@@ -19,6 +23,7 @@ mod telemetry;
 mod text_field;
 mod theme;
 mod widgets;
+mod wii_mode;
 
 use gpui::{
     App, AppContext, Application, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions,

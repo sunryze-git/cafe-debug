@@ -42,6 +42,7 @@ pub struct CrashView {
     symbols: Option<Symbols>,
     symbols_error: Option<String>,
     raw: bool,
+    more_actions: bool,
     action_status: Option<(String, bool)>,
     import_generation: u64,
     report_scroll: ScrollHandle,
@@ -59,6 +60,7 @@ impl Default for CrashView {
             symbols: None,
             symbols_error: None,
             raw: false,
+            more_actions: false,
             action_status: None,
             import_generation: 0,
             report_scrollbar: Scrollbar::new(Scrolled::Area(report_scroll.clone())),
@@ -85,6 +87,7 @@ impl CrashView {
         if number > 0 {
             self.recorded = None;
             self.raw = false;
+            self.more_actions = false;
             self.action_status = None;
         }
         cx.notify();
@@ -98,6 +101,7 @@ impl CrashView {
             shown: self.show(text),
         });
         self.raw = false;
+        self.more_actions = false;
         self.action_status = None;
         cx.notify();
     }
@@ -108,6 +112,7 @@ impl CrashView {
         self.shown = None;
         self.recorded = None;
         self.raw = false;
+        self.more_actions = false;
         self.action_status = None;
         cx.notify();
     }
@@ -250,6 +255,7 @@ impl CrashView {
                         };
                         view.recorded = Some(Recorded { label, shown });
                         view.raw = false;
+                        view.more_actions = false;
                         view.action_status = None;
                     }
                     Err(error) => {
@@ -622,17 +628,41 @@ impl Render for CrashView {
             });
             return view
                 .child(notes)
-                .child(open_report)
+                .child(
+                    div()
+                        .p_3()
+                        .rounded(px(theme::PANEL_RADIUS))
+                        .bg(theme::panel())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(div().text_color(theme::heading()).child("Crash report"))
+                                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Review the latest console crash or open a saved raw crash log."))
+                                .child(open_report),
+                        ),
+                )
                 .when_some(status, |view, status| view.child(status))
-                .child(widgets::empty_state(
-                    "Connect to a console or open a saved raw crash log.",
-                ));
+                .child(widgets::empty_state("No crash report loaded"));
         };
         let body = if self.raw {
             raw_text(&shown.text, &self.raw_scroll, &self.raw_scrollbar).into_any_element()
         } else {
             parsed(shown, &self.report_scroll, &self.report_scrollbar).into_any_element()
         };
+        let toggle_actions = button(
+            "crash-more-actions",
+            if self.more_actions {
+                "Fewer actions"
+            } else {
+                "More actions"
+            },
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.more_actions = !view.more_actions;
+            cx.notify();
+        }));
         let actions = div()
             .flex()
             .flex_wrap()
@@ -642,33 +672,42 @@ impl Render for CrashView {
                 button("copy-readable", "Copy report")
                     .on_click(cx.listener(|view, _, _, cx| view.copy_report(false, cx))),
             )
-            .child(
-                button("copy-raw", "Copy raw")
-                    .on_click(cx.listener(|view, _, _, cx| view.copy_report(true, cx))),
-            )
-            .child(
-                button("export-readable", "Export report")
-                    .on_click(cx.listener(|view, _, _, cx| view.export_report(false, cx))),
-            )
-            .child(
-                button("export-raw", "Export raw")
-                    .on_click(cx.listener(|view, _, _, cx| view.export_report(true, cx))),
-            )
-            .child(
-                button(
-                    "raw-toggle",
-                    if self.raw {
-                        "Parsed report"
-                    } else {
-                        "Raw text"
-                    },
+            .child(toggle_actions)
+            .when(self.more_actions, |actions| {
+                actions.child(
+                    button("copy-raw", "Copy raw")
+                        .on_click(cx.listener(|view, _, _, cx| view.copy_report(true, cx))),
                 )
-                .when(self.raw, |toggle| toggle.bg(theme::panel()))
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.raw = !view.raw;
-                    cx.notify();
-                })),
-            );
+            })
+            .when(self.more_actions, |actions| {
+                actions.child(
+                    button("export-readable", "Export report")
+                        .on_click(cx.listener(|view, _, _, cx| view.export_report(false, cx))),
+                )
+            })
+            .when(self.more_actions, |actions| {
+                actions.child(
+                    button("export-raw", "Export raw")
+                        .on_click(cx.listener(|view, _, _, cx| view.export_report(true, cx))),
+                )
+            })
+            .when(self.more_actions, |actions| {
+                actions.child(
+                    button(
+                        "raw-toggle",
+                        if self.raw {
+                            "Parsed report"
+                        } else {
+                            "Raw text"
+                        },
+                    )
+                    .when(self.raw, |toggle| toggle.bg(theme::panel()))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.raw = !view.raw;
+                        cx.notify();
+                    })),
+                )
+            });
         let status = self.action_status.as_ref().map(|(text, failed)| {
             div()
                 .id("crash-action-status")

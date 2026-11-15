@@ -22,6 +22,7 @@ pub mod kind {
     pub const PULSE_LED: u8 = 0x0c;
     pub const BSP_LED_STATUS: u8 = 0x0d;
     pub const POWER_OFF: u8 = 0x0e;
+    pub const CPU_TIMES: u8 = 0x0f;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -36,6 +37,7 @@ pub mod kind {
     pub const PULSE_LED_REPLY: u8 = 0x8c;
     pub const BSP_LED_STATUS_REPLY: u8 = 0x8d;
     pub const POWERING_OFF_REPLY: u8 = 0x8e;
+    pub const CPU_TIMES_REPLY: u8 = 0x8f;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -55,6 +57,10 @@ pub const SD_LIST_LIMIT: u16 = 16;
 const SD_LIST_HEADER: usize = 7;
 const SD_READ_HEADER: usize = 9;
 const BSP_LED_STATUS_SIZE: usize = 24;
+
+pub const CPU_CORES: usize = 3;
+/// u32 status, u64 idle ticks, u64 idle start time
+const CPU_CORE_SIZE: usize = 20;
 
 pub const BSP_LED_BLUE: u32 = 0x20;
 pub const BSP_LED_RED: u32 = 0x08;
@@ -222,6 +228,43 @@ pub struct LedStatus {
     pub value: u8,
 }
 
+/// Why a core's idle time could not be read
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuStatus {
+    Ok,
+    /// The idle contexts were not found in the application's memory
+    NotFound,
+    /// The idle context lies outside the readable memory
+    Unreadable,
+    /// The memory there is not an idle context
+    BadTag,
+    /// The kernel kept changing the times while they were read
+    Unstable,
+}
+
+impl CpuStatus {
+    fn from_u32(status: u32) -> Option<Self> {
+        Some(match status {
+            0 => Self::Ok,
+            1 => Self::NotFound,
+            2 => Self::Unreadable,
+            3 => Self::BadTag,
+            4 => Self::Unstable,
+            _ => return None,
+        })
+    }
+}
+
+/// One PowerPC core's idle time, in timebase ticks (the console's 62,156,250 Hz clock)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuCoreTime {
+    pub status: CpuStatus,
+    /// Idle time of finished idle periods; zero unless `status` is `Ok`
+    pub idle_ticks: u64,
+    /// When the current idle period began, or 0 while the core is not idle
+    pub idle_started: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadMethod {
     KernelRead32,
@@ -272,6 +315,7 @@ pub enum Request {
         duration_ms: u32,
     },
     BspLedStatus,
+    CpuTimes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,6 +398,7 @@ pub enum Message {
     BspRead { status: i32, bytes: Vec<u8> },
     LedPulse { status: i32, ticket: u32 },
     BspLedStatus(BspLedStatus),
+    CpuTimes([CpuCoreTime; CPU_CORES]),
     Crash { number: u32 },
     Error(ErrorCode),
 }
@@ -544,6 +589,7 @@ impl Request {
                 Frame::new(kind::PULSE_LED, payload)
             }
             Request::BspLedStatus => Frame::new(kind::BSP_LED_STATUS, Vec::new()),
+            Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
         }
     }
 
@@ -607,6 +653,7 @@ impl Request {
                 duration_ms: word(&frame.payload[4..]),
             }),
             (kind::BSP_LED_STATUS, 0) => Ok(Request::BspLedStatus),
+            (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
             (
                 kind::HELLO
                 | kind::READ_MEMORY
@@ -616,7 +663,8 @@ impl Request {
                 | kind::READ_SYSTEM_LOG
                 | kind::MEMORY_REGIONS
                 | kind::LED_STATUS
-                | kind::POWER_OFF,
+                | kind::POWER_OFF
+                | kind::CPU_TIMES,
                 _,
             ) => Err(bad_payload(frame)),
             (kind::LIST_SD | kind::READ_SD, _) => Err(bad_payload(frame)),
@@ -737,6 +785,15 @@ impl Message {
                 payload.extend_from_slice(&if *status == 0 { *ticket } else { 0 }.to_be_bytes());
                 Frame::new(kind::PULSE_LED_REPLY, payload)
             }
+            Message::CpuTimes(cores) => {
+                let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
+                for core in cores {
+                    payload.extend_from_slice(&(core.status as u32).to_be_bytes());
+                    payload.extend_from_slice(&core.idle_ticks.to_be_bytes());
+                    payload.extend_from_slice(&core.idle_started.to_be_bytes());
+                }
+                Frame::new(kind::CPU_TIMES_REPLY, payload)
+            }
             Message::BspLedStatus(status) => {
                 let state: u32 = match status.state {
                     BspLedState::Idle => 0,
@@ -794,6 +851,34 @@ impl Message {
             kind::MEMORY_REGIONS_REPLY => decode_memory_regions(payload)
                 .map(Message::MemoryRegions)
                 .ok_or_else(|| bad_payload(frame)),
+            kind::CPU_TIMES_REPLY
+                if payload.len() == 4 + CPU_CORES * CPU_CORE_SIZE
+                    && word(payload) as usize == CPU_CORES =>
+            {
+                let mut cores = [CpuCoreTime {
+                    status: CpuStatus::Ok,
+                    idle_ticks: 0,
+                    idle_started: 0,
+                }; CPU_CORES];
+                for (core, entry) in cores
+                    .iter_mut()
+                    .zip(payload[4..].chunks_exact(CPU_CORE_SIZE))
+                {
+                    let status =
+                        CpuStatus::from_u32(word(entry)).ok_or_else(|| bad_payload(frame))?;
+                    let idle_ticks = u64::from_be_bytes(entry[4..12].try_into().unwrap());
+                    let idle_started = u64::from_be_bytes(entry[12..20].try_into().unwrap());
+                    if status != CpuStatus::Ok && (idle_ticks != 0 || idle_started != 0) {
+                        return Err(bad_payload(frame));
+                    }
+                    *core = CpuCoreTime {
+                        status,
+                        idle_ticks,
+                        idle_started,
+                    };
+                }
+                Ok(Message::CpuTimes(cores))
+            }
             kind::LED_STATUS_REPLY if payload.len() == LED_STATUS_SIZE => {
                 let state = match word(payload) {
                     0 => LedState::Waiting,
@@ -935,6 +1020,7 @@ impl Message {
             | kind::PULSE_LED_REPLY
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
+            | kind::CPU_TIMES_REPLY
             | kind::CRASH
             | kind::ERROR => Err(bad_payload(frame)),
             other => Err(Error::UnknownType(other)),
@@ -1084,6 +1170,65 @@ mod tests {
                 Message::from_frame(&Frame::new(kind::MEMORY_REGIONS_REPLY, payload.clone())),
                 Err(Error::BadPayload { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn cpu_times_have_exact_wire_encoding_and_strict_decoding() {
+        assert_eq!(Request::CpuTimes.to_frame(), Frame::new(0x0f, Vec::new()));
+        assert_eq!(
+            Request::from_frame(&Frame::new(0x0f, Vec::new())).unwrap(),
+            Request::CpuTimes
+        );
+        assert!(Request::from_frame(&Frame::new(0x0f, vec![0])).is_err());
+
+        let cores = [
+            CpuCoreTime {
+                status: CpuStatus::Ok,
+                idle_ticks: 0x0102_0304_0506_0708,
+                idle_started: 0,
+            },
+            CpuCoreTime {
+                status: CpuStatus::BadTag,
+                idle_ticks: 0,
+                idle_started: 0,
+            },
+            CpuCoreTime {
+                status: CpuStatus::Ok,
+                idle_ticks: 5,
+                idle_started: 0x90,
+            },
+        ];
+        let frame = Message::CpuTimes(cores).to_frame();
+        assert_eq!(frame.kind, 0x8f);
+        assert_eq!(frame.payload.len(), 64);
+        assert_eq!(
+            &frame.payload[..24],
+            &[
+                0, 0, 0, 3, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0
+            ]
+        );
+        assert_eq!(&frame.payload[24..28], &[0, 0, 0, 3]);
+        assert_eq!(
+            Message::from_frame(&frame).unwrap(),
+            Message::CpuTimes(cores)
+        );
+
+        let mut unknown_status = frame.payload.clone();
+        unknown_status[7] = 9;
+        let mut failed_with_times = frame.payload.clone();
+        failed_with_times[27 + 8] = 1;
+        let mut wrong_count = frame.payload.clone();
+        wrong_count[3] = 2;
+        for payload in [
+            vec![],
+            frame.payload[..63].to_vec(),
+            [frame.payload.clone(), vec![0]].concat(),
+            wrong_count,
+            unknown_status,
+            failed_with_times,
+        ] {
+            assert!(Message::from_frame(&Frame::new(0x8f, payload)).is_err());
         }
     }
 

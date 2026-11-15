@@ -16,6 +16,7 @@ commands:
   info                           the agent's name, protocol version and crash count
   regions                        readable IOSU address ranges and read methods
   led                            the IOSU LED service state and last verified byte
+  cpu [seconds]                  busy percentage of each PowerPC core, once a second (default 5)
   read <address> <length> [--out FILE]
                                  hex dump of console memory, or the raw bytes into FILE
   crash [--raw] [--elf FILE] [--file FILE]
@@ -53,6 +54,9 @@ pub enum Command {
     Info,
     Regions,
     Led,
+    Cpu {
+        seconds: u32,
+    },
     Read {
         address: u32,
         length: u32,
@@ -185,6 +189,12 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("info", []) => Ok(Command::Info),
         ("regions", []) => Ok(Command::Regions),
         ("led", []) => Ok(Command::Led),
+        ("cpu", []) => Ok(Command::Cpu { seconds: 5 }),
+        ("cpu", [seconds]) => match seconds.parse::<u32>() {
+            Ok(seconds @ 1..=3600) => Ok(Command::Cpu { seconds }),
+            _ => Err("`cpu` takes a number of seconds from 1 to 3600".into()),
+        },
+        ("cpu", _) => Err("`cpu` takes only a number of seconds".into()),
         ("restart", []) => Ok(Command::Restart),
         ("watch", []) => Ok(Command::Watch),
         ("help", []) => Ok(Command::Help),
@@ -574,6 +584,17 @@ mod tests {
     fn commands() {
         assert_eq!(parse_words("info", None).unwrap().command, Command::Info);
         assert_eq!(parse_words("led", None).unwrap().command, Command::Led);
+        assert_eq!(
+            parse_words("cpu", None).unwrap().command,
+            Command::Cpu { seconds: 5 }
+        );
+        assert_eq!(
+            parse_words("cpu 30", None).unwrap().command,
+            Command::Cpu { seconds: 30 }
+        );
+        for bad in ["cpu 0", "cpu 3601", "cpu x", "cpu 1 2"] {
+            assert!(parse_words(bad, None).is_err(), "{bad}");
+        }
         assert_eq!(
             parse_words("regions", None).unwrap().command,
             Command::Regions

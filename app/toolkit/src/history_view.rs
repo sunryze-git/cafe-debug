@@ -112,6 +112,7 @@ pub struct HistoryView {
     fetch: Fetch,
     page: Page,
     selected: Option<String>,
+    compact_detail: bool,
     /// Only the crashes of this program
     program: Option<String>,
     sessions_scroll: UniformListScrollHandle,
@@ -170,6 +171,7 @@ impl HistoryView {
             fetch: Fetch::Idle,
             page: Page::Sessions,
             selected: None,
+            compact_detail: false,
             program: None,
             sessions_scrollbar: Scrollbar::new(Scrolled::List(sessions_scroll.clone())),
             sessions_scroll,
@@ -421,15 +423,17 @@ impl HistoryView {
             )
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.selected = Some(id.clone());
+                view.compact_detail = true;
                 cx.notify();
             }))
     }
 
-    fn session_list(&self, cx: &mut Context<Self>) -> Div {
+    fn session_list(&self, cx: &mut Context<Self>, compact: bool) -> Div {
         div()
             .relative()
             .flex_none()
-            .w(px(SESSION_LIST_WIDTH))
+            .when(compact, |list| list.flex_1().min_w_0())
+            .when(!compact, |list| list.w(px(SESSION_LIST_WIDTH)))
             .py_2()
             .overflow_hidden()
             .rounded(px(theme::PANEL_RADIUS))
@@ -517,7 +521,7 @@ impl HistoryView {
             }))
     }
 
-    fn session_detail(&self, cx: &mut Context<Self>) -> Div {
+    fn session_detail(&self, cx: &mut Context<Self>, compact: bool) -> Div {
         let frame = || {
             div()
                 .relative()
@@ -543,6 +547,15 @@ impl HistoryView {
                 div()
                     .flex()
                     .items_center()
+                    .gap_2()
+                    .when(compact, |header| {
+                        header.child(button("history-back", "Sessions").on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.compact_detail = false;
+                                cx.notify();
+                            },
+                        )))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -739,7 +752,8 @@ impl HistoryView {
 }
 
 impl Render for HistoryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = f32::from(window.viewport_size().width) <= 1000.;
         let empty = match self.page {
             Page::Sessions => self
                 .sessions
@@ -753,13 +767,22 @@ impl Render for HistoryView {
         };
         let body = match (self.page, empty) {
             (_, Some(_)) => div().flex_1(),
+            (Page::Sessions, None) if compact && self.compact_detail => {
+                self.session_detail(cx, true).flex_1().min_h_0()
+            }
+            (Page::Sessions, None) if compact => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(self.session_list(cx, true).flex_1().min_h_0()),
             (Page::Sessions, None) => div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .gap_3()
-                .child(self.session_list(cx))
-                .child(self.session_detail(cx)),
+                .child(self.session_list(cx, false))
+                .child(self.session_detail(cx, false)),
             (Page::Crashes, None) => self.crash_list("crash-rows", cx),
             (Page::Archive, None) => self.crash_list("archive-rows", cx),
         };

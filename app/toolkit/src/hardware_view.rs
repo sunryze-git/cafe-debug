@@ -27,6 +27,7 @@ pub struct HardwareView {
     tracking: bool,
     telemetry_cycle: bool,
     details: bool,
+    led_controls: bool,
     scroll: ScrollHandle,
     scrollbar: Scrollbar,
 }
@@ -100,6 +101,7 @@ impl HardwareView {
             tracking: false,
             telemetry_cycle: false,
             details: false,
+            led_controls: false,
             scrollbar: Scrollbar::new(Scrolled::Area(scroll.clone())),
             scroll,
         }
@@ -365,7 +367,7 @@ impl Render for HardwareView {
                     .gap_3()
                     .items_center()
                     .py_2()
-                    .child(div().w(px(218.)).flex_shrink_0().child(label(attribute)))
+                    .child(div().w(px(160.)).flex_shrink_0().child(label(attribute)))
                     .child(
                         div()
                             .id(("bsp-value", attribute.id() as usize))
@@ -456,6 +458,10 @@ impl Render for HardwareView {
             );
         }
         div().flex().flex_col().size_full().min_w_0().gap_3()
+            .when(!self.connected, |view| view.child(
+                div().p_3().rounded(px(theme::PANEL_RADIUS)).bg(theme::panel())
+                    .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Connect to a console, then refresh readings to inspect hardware status."))
+            ))
             .child(div().flex().items_center().flex_wrap().gap_2()
                 .child(if self.tracking || available { monitor.on_click(cx.listener(|view, _, _, cx| view.toggle_monitoring(cx))) } else { dimmed(monitor) })
                 .child(if available { refresh.on_click(cx.listener(|view, _, _, cx| view.refresh(cx))) } else { dimmed(refresh) })
@@ -470,8 +476,10 @@ impl Render for HardwareView {
                     .child(self.history.chart(self.metric, Instant::now()))
                     .when(self.history.len() == 0, |panel| panel.child(div().text_color(theme::muted()).text_size(px(theme::SMALL_SIZE)).child("Start monitoring to collect readings. Missing samples leave gaps.")))))
             .child(div().rounded(px(theme::PANEL_RADIUS)).p_3().bg(theme::panel()).flex().flex_col().gap_2()
-                .child(controls)
-                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Temporarily changes the console's notification LED, then restores its original value. Crash handling takes priority.")))
+                .child(button("hardware-led-toggle", if self.led_controls { "Hide LED preview" } else { "LED preview" })
+                    .on_click(cx.listener(|view, _, _, cx| { view.led_controls = !view.led_controls; cx.notify(); })))
+                .when(self.led_controls, |panel| panel.child(controls)
+                    .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Temporarily changes the console's notification LED, then restores its original value. Crash handling takes priority."))))
     }
 }
 

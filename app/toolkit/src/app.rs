@@ -23,6 +23,7 @@ use crate::launch_view::{LaunchEvent, LaunchView};
 use crate::log_service::LogService;
 use crate::log_view::{LogView, LogViewEvent};
 use crate::memory_view::{MemoryEvent, MemoryView};
+use crate::performance_view::PerformanceView;
 use crate::run_view::{RunEvent, RunView};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::settings::{Settings, data_directory};
@@ -41,21 +42,81 @@ enum Tab {
     Launch,
     Files,
     Hardware,
+    Performance,
+    Settings,
 }
 
-const TABS: [(Tab, &str, &str); 9] = [
-    (Tab::Console, "Dashboard", "Connection and capture status"),
-    (Tab::Log, "Terminal", "System and program logs"),
-    (Tab::Crash, "Crash report", "Stack and registers"),
-    (Tab::Memory, "Memory", "Bytes and snapshots"),
-    (Tab::History, "History", "Sessions and archive"),
-    (Tab::Runs, "Run results", "Saved test bundles"),
-    (Tab::Launch, "Launch", "Upload and capture"),
+const TABS: [(Tab, &str, &str); 6] = [
+    (
+        Tab::Console,
+        "Console",
+        "Connection, status and console controls",
+    ),
+    (
+        Tab::Launch,
+        "Launch",
+        "Launch a program and review run results",
+    ),
+    (Tab::Log, "Logs", "Live system and program logs"),
+    (
+        Tab::Memory,
+        "Inspect",
+        "Memory, crashes, hardware and performance",
+    ),
     (Tab::Files, "Files", "Storage and downloads"),
-    (Tab::Hardware, "Hardware", "Readings and LED preview"),
+    (
+        Tab::History,
+        "History",
+        "Recorded sessions and console archive",
+    ),
 ];
 
 impl Tab {
+    fn area(self) -> Self {
+        match self {
+            Self::Crash | Self::Hardware | Self::Performance => Self::Memory,
+            Self::Runs => Self::Launch,
+            tab => tab,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self.area() {
+            Self::Settings => "Settings",
+            area => TABS
+                .iter()
+                .find(|(tab, _, _)| *tab == area)
+                .map(|(_, title, _)| *title)
+                .unwrap_or("Console"),
+        }
+    }
+
+    fn subviews(self) -> &'static [(Self, &'static str)] {
+        match self.area() {
+            Self::Launch => &[(Self::Launch, "New run"), (Self::Runs, "Run results")],
+            Self::Memory => &[
+                (Self::Memory, "Memory"),
+                (Self::Crash, "Crash report"),
+                (Self::Hardware, "Hardware"),
+                (Self::Performance, "Performance"),
+            ],
+            _ => &[],
+        }
+    }
+
+    fn icon(self) -> usize {
+        match self.area() {
+            Self::Console => 0,
+            Self::Launch => 6,
+            Self::Log => 1,
+            Self::Memory => 3,
+            Self::Files => 7,
+            Self::History => 4,
+            Self::Settings => 9,
+            _ => 8,
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Console => "console",
@@ -67,6 +128,8 @@ impl Tab {
             Self::Launch => "launch",
             Self::Files => "files",
             Self::Hardware => "hardware",
+            Self::Performance => "performance",
+            Self::Settings => "settings",
         }
     }
     fn from_key(key: &str) -> Self {
@@ -79,6 +142,8 @@ impl Tab {
             "launch" => Self::Launch,
             "files" => Self::Files,
             "hardware" => Self::Hardware,
+            "performance" => Self::Performance,
+            "settings" => Self::Settings,
             _ => Self::Console,
         }
     }
@@ -89,7 +154,13 @@ enum Confirmation {
     Reset,
     PowerOff,
     UpdateAgent,
+    WiiMode,
     InstallerFinished,
+}
+
+enum Bundled {
+    AgentUpdate(crate::agent_update::Package),
+    WiiMode(PathBuf),
 }
 
 impl Confirmation {
@@ -98,6 +169,7 @@ impl Confirmation {
             Self::Reset => "Reset the console?",
             Self::PowerOff => "Power off the console?",
             Self::UpdateAgent => "Update the console agent?",
+            Self::WiiMode => "Restart into Wii Mode?",
             Self::InstallerFinished => "Has the installer finished on the Wii U?",
         }
     }
@@ -106,6 +178,7 @@ impl Confirmation {
             Self::Reset => "Reset console",
             Self::PowerOff => "Power off",
             Self::UpdateAgent => "Install agent update",
+            Self::WiiMode => "Start Wii Mode",
             Self::InstallerFinished => "The installer has finished",
         }
     }
@@ -119,6 +192,9 @@ impl Confirmation {
             }
             Self::InstallerFinished => {
                 "Only continue after checking that the installer has stopped and the Wii U has returned to its menu. This unlocks power controls; it does not confirm that the update succeeded."
+            }
+            Self::WiiMode => {
+                "This uploads a small launcher and starts the vWii System Menu, interrupting running software. The TV must be detected by the console. The agent does not run in Wii Mode, so the desktop stays disconnected. Wii Mode ends with a reboot from the vWii menu's Wii U Menu channel. Aroma's network loader must be available."
             }
             Self::UpdateAgent => {
                 "The installer will interrupt running software and replace the Aroma setup module on SD. It verifies a backup and the replacement. Do not power off during installation. A separate reset is needed to activate the update. Aroma's network loader must be available."
@@ -143,9 +219,18 @@ pub struct Toolkit {
     /// The console's count of fatal errors over its life, from the last report
     lifetime_crashes: Option<u32>,
     tab: Tab,
+    console_details_open: bool,
+    console_controls_open: bool,
+    focus_workspace: bool,
+    inspect_tab: Tab,
+    launch_tab: Tab,
     menu_open: bool,
     confirmation: Option<Confirmation>,
+    connection_dialog_open: bool,
+    console_picker_open: bool,
+    connection_choice: usize,
     agent_update: Result<crate::agent_update::Package, String>,
+    wii_mode: Result<PathBuf, String>,
     pending_agent_build: Option<(String, String)>,
     agent_update_target: Option<String>,
     view_generation: u64,
@@ -161,6 +246,7 @@ pub struct Toolkit {
     launch: Entity<LaunchView>,
     files: Entity<FilesView>,
     hardware: Entity<HardwareView>,
+    performance: Entity<PerformanceView>,
     pending_run: Option<PendingRun>,
     closing: bool,
     settings: Settings,
@@ -203,9 +289,27 @@ impl Toolkit {
         }
     }
 
+    fn select_area(&mut self, area: Tab, cx: &mut Context<Self>) {
+        let tab = match area {
+            Tab::Memory => self.inspect_tab,
+            Tab::Launch => self.launch_tab,
+            tab => tab,
+        };
+        self.select_tab(tab, cx);
+    }
+
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == tab && !self.menu_open {
+            return;
+        }
+        match tab.area() {
+            Tab::Memory => self.inspect_tab = tab,
+            Tab::Launch => self.launch_tab = tab,
+            _ => {}
+        }
         self.view_generation = self.view_generation.wrapping_add(1);
         self.tab = tab;
+        self.focus_workspace = true;
         self.menu_open = false;
         sound::play(sound::Cue::Confirm);
         self.settings.tab = tab.key().into();
@@ -235,6 +339,8 @@ impl Toolkit {
             .update(cx, |view, cx| view.set_connected(false, cx));
         self.hardware
             .update(cx, |view, cx| view.set_connected(false, cx));
+        self.performance
+            .update(cx, |view, cx| view.set_console(None, cx));
         self.view_generation = self.view_generation.wrapping_add(1);
         self.receiver.stop();
         self.recorder.finish();
@@ -251,6 +357,11 @@ impl Toolkit {
         self.warning_count = 0;
         self.connection_error = None;
         self.state = State::Connecting;
+        self.console_picker_open = false;
+        self.connection_dialog_open = true;
+        self.connection_choice = 0;
+        sound::set_waiting(true);
+        sound::play(sound::Cue::Dialog);
         self.memory.update(cx, |view, cx| {
             view.clear(cx);
             view.set_connected(false, cx);
@@ -269,7 +380,22 @@ impl Toolkit {
         cx.notify();
     }
 
-    fn disconnect(&mut self, cx: &mut Context<Self>) {
+    fn choose_console(&mut self, cx: &mut Context<Self>) {
+        if self.launch.read(cx).is_busy() || self.files.read(cx).is_busy() {
+            self.notice = Some("Finish the current operation before changing consoles".into());
+            cx.notify();
+            return;
+        }
+        self.pause_connection(cx);
+        self.console_picker_open = true;
+        self.menu_open = true;
+        self.focus_workspace = true;
+        cx.notify();
+    }
+
+    fn pause_connection(&mut self, cx: &mut Context<Self>) {
+        self.performance
+            .update(cx, |view, cx| view.set_console(None, cx));
         self.hardware
             .update(cx, |view, cx| view.set_connected(false, cx));
         self.files
@@ -280,6 +406,8 @@ impl Toolkit {
         self.recorder.finish();
         self.settings.auto_connect = false;
         self.state = State::Paused;
+        self.connection_dialog_open = false;
+        sound::set_waiting(false);
         self.log_status = Status::Receiving { connected: false };
         self.memory
             .update(cx, |view, cx| view.set_connected(false, cx));
@@ -299,11 +427,12 @@ impl Toolkit {
     fn start_operation(
         &mut self,
         upload_only: bool,
-        package: Option<crate::agent_update::Package>,
+        bundled: Option<Bundled>,
         cx: &mut Context<Self>,
     ) {
+        let agent_update = matches!(bundled, Some(Bundled::AgentUpdate(_)));
         if self.installation_uncertain()
-            || (package.is_some() && self.settings.agent_installation.is_some())
+            || (agent_update && self.settings.agent_installation.is_some())
         {
             self.notice = Some("Check that the previous agent installer has finished on the console before starting another operation.".into());
             cx.notify();
@@ -322,7 +451,7 @@ impl Toolkit {
         if self.closing || self.launch.read(cx).is_busy() {
             return;
         }
-        let console = if package.is_some() {
+        let console = if bundled.is_some() {
             self.settings.console.clone()
         } else {
             self.address.read(cx).text().trim().to_string()
@@ -338,17 +467,15 @@ impl Toolkit {
             });
             return;
         }
-        self.launch.update(cx, |view, cx| {
-            if let Some(package) = &package {
-                view.prepare_agent_update(package, cx);
-            } else {
-                view.prepare(upload_only, cx);
-            }
+        self.launch.update(cx, |view, cx| match &bundled {
+            Some(Bundled::AgentUpdate(package)) => view.prepare_agent_update(package, cx),
+            Some(Bundled::WiiMode(launcher)) => view.prepare_wii_mode(launcher, cx),
+            None => view.prepare(upload_only, cx),
         });
         if !self.launch.read(cx).is_busy() {
             return;
         }
-        if package.is_some() {
+        if agent_update {
             self.agent_update_target = Some(console.clone());
             self.settings.agent_installation = Some(console.clone());
             if let Err(error) = self.settings.save() {
@@ -369,10 +496,10 @@ impl Toolkit {
         let elf = self.elf.read(cx).text().trim();
         self.pending_run = Some(PendingRun {
             console,
-            elf: (package.is_none() && !elf.is_empty()).then(|| PathBuf::from(elf)),
+            elf: (bundled.is_none() && !elf.is_empty()).then(|| PathBuf::from(elf)),
         });
         self.notice = None;
-        self.disconnect(cx);
+        self.pause_connection(cx);
         let generation = self.connection.generation();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(8)).await;
@@ -395,6 +522,7 @@ impl Toolkit {
             return;
         }
         self.closing = true;
+        sound::set_waiting(false);
         self.pending_run = None;
         self.notice = Some("Stopping capture before closing".into());
         self.receiver.stop();
@@ -402,6 +530,11 @@ impl Toolkit {
         let cleanup = self.launch.update(cx, |view, cx| view.shutdown(cx));
         cx.spawn(async move |_, cx| {
             cleanup.await;
+            cx.background_executor()
+                .spawn(async {
+                    sound::shutdown();
+                })
+                .await;
             // Leave the platform close callback before quitting GPUI.
             cx.background_executor()
                 .timer(Duration::from_millis(1))
@@ -448,13 +581,11 @@ impl Toolkit {
     pub fn new(cx: &mut Context<Self>) -> Toolkit {
         let (settings, notice) = Settings::load();
         sound::set_enabled(settings.ui_sounds);
+        sound::start();
         sound::play(sound::Cue::Startup);
+        sound::set_waiting(false);
         let console = settings.console.clone();
-        let (connection, mut updates) = if settings.auto_connect {
-            Connection::start(console.clone())
-        } else {
-            Connection::start_paused(console.clone())
-        };
+        let (connection, mut updates) = Connection::start_paused(console.clone());
         let (sender, mut events) = unbounded();
         let store = Store::standard();
         let recorder = Arc::new(Recorder::new(store.root().to_path_buf(), &console));
@@ -464,14 +595,7 @@ impl Toolkit {
                 let _ = sender.unbounded_send((generation, event));
             }),
         ));
-        if settings.auto_connect {
-            receiver.start(&console, recorder.clone());
-        }
-        let state = if settings.auto_connect {
-            State::Connecting
-        } else {
-            State::Paused
-        };
+        let state = State::Paused;
 
         let address =
             cx.new(|cx| TextField::new(&console, "Console address", 210., true, cx).sunken());
@@ -501,6 +625,7 @@ impl Toolkit {
         });
         let files = cx.new(|cx| FilesView::new(connection.clone(), cx));
         let hardware = cx.new(|cx| HardwareView::new(connection.clone(), cx));
+        let performance = cx.new(|cx| PerformanceView::new(connection.clone(), cx));
         let runs = cx.new(|cx| RunView::new(settings.runs_directory.clone(), cx));
         let launch = cx.new(|cx| LaunchView::new(settings.launch.clone(), cx));
         memory.update(cx, |view, cx| {
@@ -531,6 +656,9 @@ impl Toolkit {
             LaunchEvent::RequestUpload => toolkit.start_run(true, cx),
             LaunchEvent::CancelPreparation => {
                 toolkit.pending_run = None;
+                if toolkit.state == State::Paused && !toolkit.console_picker_open {
+                    toolkit.connect(cx);
+                }
                 if toolkit.agent_update_target.take().is_some() {
                     toolkit.settings.agent_installation = None;
                     toolkit.save_settings();
@@ -543,6 +671,9 @@ impl Toolkit {
             }
             LaunchEvent::Finished { directory } => {
                 toolkit.pending_run = None;
+                if toolkit.state == State::Paused && !toolkit.console_picker_open {
+                    toolkit.connect(cx);
+                }
                 if let Some(directory) = directory {
                     let parent = directory.parent().unwrap_or(directory).to_path_buf();
                     toolkit
@@ -690,9 +821,25 @@ impl Toolkit {
             state,
             lifetime_crashes: None,
             tab: Tab::from_key(&settings.tab),
+            console_details_open: false,
+            console_controls_open: false,
+            focus_workspace: false,
+            inspect_tab: match Tab::from_key(&settings.tab) {
+                tab @ (Tab::Memory | Tab::Crash | Tab::Hardware | Tab::Performance) => tab,
+                _ => Tab::Memory,
+            },
+            launch_tab: if settings.tab == "runs" {
+                Tab::Runs
+            } else {
+                Tab::Launch
+            },
             menu_open: true,
             confirmation: None,
+            connection_dialog_open: false,
+            console_picker_open: true,
+            connection_choice: 0,
             agent_update: crate::agent_update::Package::load(),
+            wii_mode: crate::wii_mode::launcher(),
             pending_agent_build: None,
             agent_update_target: None,
             view_generation: 0,
@@ -706,6 +853,7 @@ impl Toolkit {
             launch,
             files,
             hardware,
+            performance,
             pending_run: None,
             closing: false,
             settings,
@@ -791,6 +939,29 @@ impl Toolkit {
     fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::State(state, error) => {
+                let was_connected = matches!(self.state, State::Connected | State::Crashed);
+                let connected = matches!(state, State::Connected | State::Crashed);
+                if !self.console_picker_open
+                    && matches!(state, State::Connecting | State::Disconnected)
+                {
+                    if !self.connection_dialog_open {
+                        self.connection_choice = 0;
+                        sound::play(sound::Cue::Dialog);
+                    }
+                    self.connection_dialog_open = true;
+                }
+                if connected {
+                    self.connection_dialog_open = false;
+                    if !was_connected {
+                        let console = self.settings.console.clone();
+                        self.settings.remember_console(&console);
+                        self.save_settings();
+                        sound::play(sound::Cue::Connected);
+                    }
+                }
+                sound::set_waiting(
+                    matches!(state, State::Connecting | State::Disconnected) && !self.closing,
+                );
                 self.state = state;
                 if state == State::Paused {
                     if let Some(pending) = self.pending_run.take() {
@@ -798,8 +969,14 @@ impl Toolkit {
                             view.execute(pending.console, pending.elf, cx)
                         });
                     }
+                    if !self.console_picker_open && !self.launch.read(cx).is_busy() && !self.closing
+                    {
+                        self.connect(cx);
+                    }
                 }
-                self.connection_error = error;
+                if state != State::Connecting || error.is_some() {
+                    self.connection_error = error;
+                }
                 if state == State::Crashed {
                     self.select_tab(Tab::Crash, cx);
                 }
@@ -818,6 +995,9 @@ impl Toolkit {
                     .update(cx, |files, cx| files.set_connected(connected, cx));
                 self.hardware
                     .update(cx, |view, cx| view.set_connected(connected, cx));
+                let performance_console = connected.then(|| self.settings.console.clone());
+                self.performance
+                    .update(cx, |view, cx| view.set_console(performance_console, cx));
             }
             Update::Agent { name, version } => {
                 if self
@@ -839,7 +1019,7 @@ impl Toolkit {
                 self.settings.auto_connect = false;
                 self.save_settings();
                 self.notice =
-                    Some("Power off requested. Power the console on locally, then Connect.".into());
+                    Some("Power off requested. Waiting for the console to power on again.".into());
             }
             Update::Restarting => {
                 self.notice = Some("Console restart requested".into());
@@ -868,6 +1048,13 @@ impl Toolkit {
             Update::BspLedStatus { id, result } => self
                 .hardware
                 .update(cx, |view, cx| view.pulse_status(id, result, cx)),
+            Update::CpuTimes {
+                id,
+                received,
+                result,
+            } => self
+                .performance
+                .update(cx, |view, cx| view.cpu_reply(id, received, result, cx)),
             Update::Led(status) => self.led = Some(status),
             Update::Archive(update) => self
                 .history
@@ -906,9 +1093,164 @@ impl Toolkit {
             State::Connecting => ("Connecting", theme::value()),
             State::Connected => ("Connected", theme::title()),
             State::Crashed => ("The console crashed", theme::nose()),
-            State::Disconnected => ("Disconnected", theme::muted()),
+            State::Disconnected => ("Reconnecting", theme::muted()),
             State::Paused => ("Disconnected", theme::muted()),
         }
+    }
+
+    fn console_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().id("console-picker").size_full().overflow_y_scroll()
+            .flex().flex_col().items_center().gap_5().py_6()
+            .child(div().w_full().max_w(px(640.)).flex().flex_col().gap_4()
+                .child(div().text_size(px(30.)).text_color(theme::heading()).child("Choose your Wii U"))
+                .child(div().text_color(theme::muted()).child("Connect to a console to open the toolkit. Your Wii U must be on with the agent running."))
+                .child(crate::widgets::panel("Console address").child(
+                    div().flex().items_center().flex_wrap().gap_3()
+                        .child(self.address.clone())
+                        .child(button("console-picker-connect", "Connect").on_click(cx.listener(|view, _, _, cx| view.connect(cx))))))
+                .child(crate::widgets::panel("Recent consoles")
+                    .when(self.settings.recent_consoles.is_empty(), |panel| panel.child(
+                        div().text_color(theme::muted()).child("Consoles appear here after a successful connection.")))
+                    .children(self.settings.recent_consoles.iter().enumerate().map(|(index, console)| {
+                        let target = console.clone();
+                        button(("recent-console", index), console.clone()).on_click(cx.listener(move |view, _, _, cx| {
+                            view.address.update(cx, |field, cx| field.set_text(&target, cx));
+                            view.connect(cx);
+                        }))
+                    }))))
+    }
+
+    fn connection_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let retrying = self.connection_error.is_some();
+        let indicator = div()
+            .relative()
+            .size(px(64.))
+            .children((0_u32..8).map(|index| {
+                let angle = index as f32 * std::f32::consts::TAU / 8.;
+                let dot = div()
+                    .absolute()
+                    .left(px(27. + angle.sin() * 24.))
+                    .top(px(27. - angle.cos() * 24.))
+                    .size(px(10.))
+                    .rounded_full()
+                    .bg(theme::cat());
+                if self.settings.reduced_motion {
+                    dot.opacity(0.35 + index as f32 * 0.08).into_any_element()
+                } else {
+                    dot.with_animation(
+                        ("connection-dot", index),
+                        Animation::new(Duration::from_millis(1200)).repeat(),
+                        move |dot, progress| {
+                            let phase = (progress - index as f32 / 8.).rem_euclid(1.);
+                            dot.opacity(0.18 + 0.82 * (1. - phase).powi(3))
+                        },
+                    )
+                    .into_any_element()
+                }
+            }));
+        let offline = button("connection-change-console", "Choose another console")
+            .when(self.connection_choice == 0, |button| {
+                button.border_color(theme::heading())
+            })
+            .flex_1()
+            .h(px(54.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.choose_console(cx);
+                sound::play(sound::Cue::Back);
+            }));
+        let mute = button(
+            "connection-sound",
+            if sound::enabled() {
+                "Mute sounds"
+            } else {
+                "Enable sounds"
+            },
+        )
+        .when(self.connection_choice == 1, |button| {
+            button.border_color(theme::heading())
+        })
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.settings.ui_sounds = !view.settings.ui_sounds;
+            sound::set_enabled(view.settings.ui_sounds);
+            view.save_settings();
+            cx.notify();
+        }));
+        let guidance = if retrying {
+            "Make sure your Wii U is on, the toolkit agent is running, and both devices are on the same network. We'll keep trying automatically."
+        } else {
+            "Keep your Wii U on with the toolkit agent running. We will keep trying until it connects."
+        };
+        let dialog = div()
+            .w(px(620.))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_5()
+            .p_8()
+            .rounded(px(38.))
+            .bg(theme::dialog_surface())
+            .border_1()
+            .border_color(gpui::rgb(0xffffff))
+            .shadow_2xl()
+            .child(
+                div()
+                    .text_size(px(27.))
+                    .text_color(theme::title())
+                    .child("Connecting to Console"),
+            )
+            .child(indicator)
+            .child(div().text_size(px(18.)).text_center().child(if retrying {
+                "Waiting for your Wii U…"
+            } else {
+                "Connecting to your Wii U…"
+            }))
+            .child(
+                div()
+                    .text_color(theme::heading())
+                    .child(self.settings.console.clone()),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_color(theme::muted())
+                    .child(guidance),
+            )
+            .child(div().flex().w_full().gap_4().child(offline))
+            .child(mute);
+        let dialog = if self.settings.reduced_motion {
+            dialog.into_any_element()
+        } else {
+            dialog
+                .with_animation(
+                    ("connection-dialog", self.connection.generation()),
+                    Animation::new(Duration::from_millis(180))
+                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    |element, progress| {
+                        element
+                            .opacity(progress)
+                            .relative()
+                            .top(px((1. - progress) * 16.))
+                    },
+                )
+                .into_any_element()
+        };
+        div()
+            .id("connection-curtain")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .bg(gpui::rgba(0x17343f66))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .child(dialog)
     }
 
     fn restart_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -959,6 +1301,7 @@ impl Toolkit {
                             .text_size(px(22.))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.confirmation = None;
+                                sound::play(sound::Cue::Confirm);
                                 if (view.can_restart() || action == Confirmation::InstallerFinished)
                                     && !view.launch.read(cx).is_busy()
                                     && !view.files.read(cx).is_busy()
@@ -982,8 +1325,14 @@ impl Toolkit {
                                                     view.notice = Some(error);
                                                 } else {
                                                     view.select_tab(Tab::Launch, cx);
-                                                    view.start_operation(false, Some(package), cx);
+                                                    view.start_operation(false, Some(Bundled::AgentUpdate(package)), cx);
                                                 }
+                                            }
+                                        }
+                                        Confirmation::WiiMode => {
+                                            if let Ok(launcher) = view.wii_mode.clone() {
+                                                view.select_tab(Tab::Launch, cx);
+                                                view.start_operation(false, Some(Bundled::WiiMode(launcher)), cx);
                                             }
                                         }
                                     }
@@ -1089,13 +1438,14 @@ impl Toolkit {
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> Div {
-        let connected = matches!(
-            self.state,
-            State::Connected | State::Crashed | State::Connecting
-        );
+        let (state, _) = self.state_title();
+        let state = if self.launch.read(cx).is_busy() {
+            "Run active"
+        } else {
+            state
+        };
         div()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_3()
             .min_w_0()
@@ -1106,54 +1456,49 @@ impl Toolkit {
             .rounded_b(px(24.))
             .bg(theme::header_surface())
             .shadow_md()
-            .text_color(gpui::rgb(0xffffff))
+            .text_color(gpui::white())
             .child(
-                div().flex_1().min_w(px(180.)).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(system_ui::icon_tinted(
-                            TABS.iter()
-                                .position(|(tab, _, _)| *tab == self.tab)
-                                .unwrap_or(0),
-                            36.,
-                            gpui::rgb(0xffffff),
-                        ))
-                        .text_size(px(25.))
-                        .child(if self.menu_open {
-                            "Wii U Toolkit"
-                        } else {
-                            TABS.iter()
-                                .find(|(tab, _, _)| *tab == self.tab)
-                                .map(|(_, name, _)| *name)
-                                .unwrap_or("Dashboard")
-                        }),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(system_ui::icon_tinted(
+                        if self.menu_open { 0 } else { self.tab.icon() },
+                        32.,
+                        gpui::rgb(0xffffff),
+                    ))
+                    .child(div().text_size(px(25.)).child(if self.menu_open {
+                        "Wii U Toolkit"
+                    } else {
+                        self.tab.title()
+                    })),
             )
-            .when(self.tab == Tab::Runs, |bar| {
+            .when(!self.console_picker_open, |bar| {
                 bar.child(
-                    button("new-run", "Run a program")
-                        .on_click(cx.listener(|view, _, _, cx| view.select_tab(Tab::Launch, cx))),
+                    button(
+                        "console-connection",
+                        format!("{}  •  {state}", self.settings.console),
+                    )
+                    .max_w(px(360.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .tooltip(crate::widgets::tooltip(
+                        "Open console connection and controls",
+                    ))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.select_tab(Tab::Console, cx);
+                        view.focus.focus(window);
+                    })),
                 )
-            })
-            .child(self.address.clone())
-            .child(if self.launch.read(cx).is_busy() {
-                dimmed(button("connection-in-use", "Run active"))
-            } else if connected {
-                button("disconnect", "Disconnect")
-                    .on_click(cx.listener(|view, _, _, cx| view.disconnect(cx)))
-            } else {
-                button("connect", "Connect")
-                    .bg(theme::cat())
-                    .text_color(theme::ink())
-                    .on_click(cx.listener(|view, _, _, cx| view.connect(cx)))
             })
     }
 
     fn show_menu(&mut self, cx: &mut Context<Self>) {
         if !self.menu_open {
             self.menu_open = true;
+            self.focus_workspace = true;
             self.view_generation = self.view_generation.wrapping_add(1);
             sound::play(sound::Cue::Back);
             cx.notify();
@@ -1174,9 +1519,9 @@ impl Toolkit {
                 div()
                     .text_size(px(23.))
                     .text_color(theme::heading())
-                    .child("Choose a tool"),
+                    .child("Choose a workspace"),
             )
-            .children(TABS.chunks(5).enumerate().map(|(row, tabs)| {
+            .children(TABS.chunks(3).enumerate().map(|(row, tabs)| {
                 div()
                     .flex()
                     .gap(px(gap))
@@ -1184,7 +1529,7 @@ impl Toolkit {
                         tabs.iter()
                             .enumerate()
                             .map(|(column, (tab, name, description))| {
-                                let index = row * 5 + column;
+                                let index = row * 3 + column;
                                 {
                                     let tab = *tab;
                                     div()
@@ -1212,7 +1557,10 @@ impl Toolkit {
                                                 })
                                                 .bg(theme::control_surface())
                                                 .shadow(theme::control_shadow())
-                                                .child(system_ui::icon(index, tile_size * 0.56)),
+                                                .child(system_ui::icon(
+                                                    tab.icon(),
+                                                    tile_size * 0.56,
+                                                )),
                                         )
                                         .child(div().text_size(px(theme::BODY_SIZE)).child(*name))
                                         .hover(|style| {
@@ -1228,122 +1576,296 @@ impl Toolkit {
                                             }
                                         })
                                         .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.select_tab(tab, cx)
+                                            view.select_area(tab, cx)
                                         }))
                                         .into_any_element()
                                 }
                             }),
                     )
             }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .when(!self.settings.launch.program.is_empty(), |row| {
+                        let name = std::path::Path::new(&self.settings.launch.program)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "Last program".into());
+                        row.child(
+                            button("resume-program", format!("Continue: {name}")).on_click(
+                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Launch, cx)),
+                            ),
+                        )
+                    })
+                    .child(
+                        button("home-sessions", "Recorded sessions").on_click(
+                            cx.listener(|view, _, _, cx| view.select_tab(Tab::History, cx)),
+                        ),
+                    ),
+            )
     }
 
     fn system_bar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
-        let (state, color) = self.state_title();
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
-            .gap_3()
-            .min_h(px(72.))
+            .gap_2()
+            .min_h(px(76.))
             .py_2()
-            .flex_wrap()
-            .px_5()
+            .px_4()
             .border_t_1()
-            .border_color(gpui::rgb(0xcbd8df))
+            .border_color(theme::border())
             .bg(gpui::white().opacity(0.96))
             .child(
-                button("system-home", "Tools")
+                button("system-home", "Home")
+                    .when(self.menu_open, |button| {
+                        button.border_color(theme::heading())
+                    })
                     .on_click(cx.listener(|view, _, _, cx| view.show_menu(cx))),
             )
-            .child(if self.menu_open {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().size(px(8.)).rounded_full().bg(color))
-                    .child(state)
-                    .child(
-                        div()
-                            .text_color(theme::muted())
-                            .child("•  Ctrl 1–9 to open a tool"),
-                    )
-                    .into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(TABS.iter().enumerate().map(|(index, (tab, label, _))| {
-                        let tab = *tab;
-                        div()
-                            .id(("system-shortcut", index))
-                            .cursor_pointer()
-                            .size(px(if compact { 38. } else { 46. }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(12.))
-                            .border_2()
-                            .border_color(if self.tab == tab {
-                                theme::heading()
-                            } else {
-                                gpui::rgba(0x00000000)
-                            })
-                            .hover(|style| style.bg(gpui::rgb(0xe0f5fc)))
-                            .tooltip(crate::widgets::tooltip(*label))
-                            .child(system_ui::icon(index, if compact { 27. } else { 32. }))
-                            .on_hover(|hovered, _, _| {
-                                if *hovered {
-                                    sound::play(sound::Cue::Navigate);
-                                }
-                            })
-                            .on_click(cx.listener(move |view, _, _, cx| view.select_tab(tab, cx)))
-                    }))
-                    .into_any_element()
-            })
             .child(
                 div()
                     .flex()
-                    .gap_2()
-                    .child(
-                        button(
-                            "system-sound",
-                            if sound::enabled() {
-                                "Sound: on"
-                            } else {
-                                "Sound: off"
-                            },
-                        )
-                        .tooltip(crate::widgets::tooltip(if sound::playback_available() {
-                            sound::source_status()
-                        } else {
-                            "No audio player available (pw-play, paplay or afplay)".into()
-                        }))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.settings.ui_sounds = !view.settings.ui_sounds;
-                            sound::set_enabled(view.settings.ui_sounds);
-                            sound::play(sound::Cue::Confirm);
-                            view.save_settings();
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        button(
-                            "system-motion",
-                            if self.settings.reduced_motion {
-                                "Motion: off"
-                            } else {
-                                "Motion: on"
-                            },
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.settings.reduced_motion = !view.settings.reduced_motion;
-                            view.save_settings();
-                            cx.notify();
-                        })),
+                    .items_center()
+                    .gap_1()
+                    .children(
+                        TABS.iter()
+                            .enumerate()
+                            .map(|(index, (tab, label, description))| {
+                                let tab = *tab;
+                                div()
+                                    .id(("system-shortcut", index))
+                                    .cursor_pointer()
+                                    .w(px(if compact { 72. } else { 96. }))
+                                    .min_h(px(56.))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_1()
+                                    .rounded(px(14.))
+                                    .border_2()
+                                    .border_color(if !self.menu_open && self.tab.area() == tab {
+                                        theme::heading()
+                                    } else {
+                                        gpui::rgba(0x00000000)
+                                    })
+                                    .hover(|style| style.bg(theme::panel_hover()))
+                                    .text_size(px(12.))
+                                    .text_color(theme::text())
+                                    .tooltip(crate::widgets::tooltip(format!(
+                                        "{description} (Ctrl+{})",
+                                        index + 1
+                                    )))
+                                    .child(system_ui::icon(tab.icon(), 25.))
+                                    .child(*label)
+                                    .on_hover(|hovered, _, _| {
+                                        if *hovered {
+                                            sound::play(sound::Cue::Navigate);
+                                        }
+                                    })
+                                    .on_click(
+                                        cx.listener(move |view, _, _, cx| {
+                                            view.select_area(tab, cx)
+                                        }),
+                                    )
+                            }),
                     ),
             )
+            .child(
+                button("system-settings", "Settings")
+                    .when(!self.menu_open && self.tab == Tab::Settings, |button| {
+                        button.border_color(theme::heading())
+                    })
+                    .tooltip(crate::widgets::tooltip(
+                        "Appearance, audio and folders (Ctrl+,)",
+                    ))
+                    .on_click(cx.listener(|view, _, _, cx| view.select_tab(Tab::Settings, cx))),
+            )
+    }
+
+    fn workspace_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let tabs = self.tab.subviews();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_none()
+            .children(tabs.iter().map(|(tab, label)| {
+                let tab = *tab;
+                button(tab.key(), *label)
+                    .px_5()
+                    .min_h(px(38.))
+                    .when(self.tab == tab, |button| {
+                        button
+                            .border_color(theme::heading())
+                            .text_color(theme::heading())
+                            .bg(theme::panel())
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| view.select_tab(tab, cx)))
+            }))
+    }
+
+    fn choose_folder(&mut self, results: bool, cx: &mut Context<Self>) {
+        let choice = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(
+                if results {
+                    "Choose saved results folder"
+                } else {
+                    "Choose new run output folder"
+                }
+                .into(),
+            ),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = choice.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |view, cx| {
+                        if results {
+                            view.runs
+                                .update(cx, |runs, cx| runs.set_directory(path, cx));
+                        } else {
+                            view.launch
+                                .update(cx, |launch, cx| launch.set_output_root(path, cx));
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn folder_setting(
+        label: &'static str,
+        path: &std::path::Path,
+        action: impl IntoElement,
+    ) -> Div {
+        let path = path.display().to_string();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(240.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_color(theme::text()).child(label))
+                    .child(
+                        div()
+                            .id(label)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .tooltip(crate::widgets::tooltip(path.clone()))
+                            .child(path),
+                    ),
+            )
+            .child(action)
+    }
+
+    fn preferences(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let sound_row = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child("Interface sounds")
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child("Sounds for navigation, actions and connection status."),
+                    ),
+            )
+            .child(
+                button("system-sound", if sound::enabled() { "On" } else { "Off" })
+                    .min_w(px(72.))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.settings.ui_sounds = !view.settings.ui_sounds;
+                        sound::set_enabled(view.settings.ui_sounds);
+                        sound::play(sound::Cue::Confirm);
+                        view.save_settings();
+                        cx.notify();
+                    })),
+            );
+        let motion_row = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child("Animations")
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child("Turn off movement and use a static connection indicator."),
+                    ),
+            )
+            .child(
+                button(
+                    "system-motion",
+                    if self.settings.reduced_motion {
+                        "Off"
+                    } else {
+                        "On"
+                    },
+                )
+                .min_w(px(72.))
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.settings.reduced_motion = !view.settings.reduced_motion;
+                    view.save_settings();
+                    cx.notify();
+                })),
+            );
+        div().id("toolkit-preferences").size_full().overflow_y_scroll()
+            .flex().flex_col().gap_4().pb_4()
+            .child(crate::widgets::panel("Sound and motion").gap_4().child(sound_row).child(motion_row))
+            .child(crate::widgets::panel("Wii U assets")
+                .child(div().text_color(theme::muted()).child(if theme::system_font_loaded() {
+                    "Wii U system font loaded"
+                } else { "Using the bundled interface font" }))
+                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child(
+                    if sound::playback_available() { sound::source_status() } else { "Audio output unavailable. Check your system sound settings.".into() }))
+                .child(div().flex().child(button("import-system-assets", "Import font and sounds")
+                    .on_click(cx.listener(|view, _, _, cx| view.import_assets(cx)))))
+                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
+                    .child("Choose a folder of local assets. Imported fonts apply after restarting the app.")))
+            .child(crate::widgets::panel("Folders")
+                .child(Self::folder_setting("Save new runs in", &self.settings.launch.output_root,
+                    button("choose-run-output", "Change").on_click(cx.listener(|view, _, _, cx| view.choose_folder(false, cx)))))
+                .child(Self::folder_setting("Browse saved results in", &self.settings.runs_directory,
+                    button("choose-saved-results", "Change").on_click(cx.listener(|view, _, _, cx| view.choose_folder(true, cx)))))
+                .child(Self::folder_setting("Recorded sessions", self.store.root(),
+                    button("show-recordings", "Show folder").on_click(cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root()))))))
     }
 
     fn fact(label: &str, value: impl Into<String>) -> Div {
@@ -1389,6 +1911,7 @@ impl Toolkit {
             let control = button(id, label);
             actions = actions.child(if enabled {
                 control.on_click(cx.listener(move |view, _, _, cx| {
+                    sound::play(sound::Cue::Dialog);
                     view.confirmation = Some(action);
                     cx.notify();
                 }))
@@ -1400,11 +1923,18 @@ impl Toolkit {
                 }))
             });
         }
-        actions = actions.child(
-            dimmed(button("dashboard-wii-mode", "Reset to Wii Mode")).tooltip(
-                crate::widgets::tooltip("Wii Mode launch is not supported by this agent yet."),
-            ),
-        );
+        let wii_mode = button("dashboard-wii-mode", "Reset to Wii Mode");
+        actions = actions.child(match (&self.wii_mode, available) {
+            (Ok(_), true) => wii_mode.on_click(cx.listener(|view, _, _, cx| {
+                sound::play(sound::Cue::Dialog);
+                view.confirmation = Some(Confirmation::WiiMode);
+                cx.notify();
+            })),
+            (Ok(_), false) => dimmed(wii_mode).tooltip(crate::widgets::tooltip(
+                "Connect and finish active operations first.",
+            )),
+            (Err(error), _) => dimmed(wii_mode).tooltip(crate::widgets::tooltip(error.clone())),
+        });
         let update = button("dashboard-update-agent", "Update agent");
         let (status, can_update) = match (&self.agent_update, &self.agent) {
             (Ok(package), Some((name, _))) => (
@@ -1426,6 +1956,7 @@ impl Toolkit {
         actions = actions.child(
             if can_update && !awaiting_reset && self.settings.agent_installation.is_none() {
                 update.on_click(cx.listener(|view, _, _, cx| {
+                    sound::play(sound::Cue::Dialog);
                     view.confirmation = Some(Confirmation::UpdateAgent);
                     cx.notify();
                 }))
@@ -1438,6 +1969,7 @@ impl Toolkit {
             .when(self.installation_uncertain() && !self.launch.read(cx).is_busy(), |panel| panel
                 .child(div().text_color(theme::value()).child("Installation completion is unknown. Check the console before resetting or powering off."))
                 .child(div().flex().child(button("installer-finished", "I've checked the installer has finished").on_click(cx.listener(|view, _, _, cx| {
+                    sound::play(sound::Cue::Dialog);
                     view.confirmation = Some(Confirmation::InstallerFinished); cx.notify();
                 })))))
             .child(
@@ -1552,140 +2084,147 @@ impl Toolkit {
             Some(Err(error)) => diagnostics.child(Self::fact("Crash LED", error.clone())),
             None => diagnostics.child(Self::fact("Crash LED", "Waiting for agent")),
         };
-        let mut memory = crate::widgets::panel("Permitted memory ranges").child(
+        let content =
             div()
-                .text_color(theme::muted())
-                .child("IOSU addresses. End addresses are exclusive."),
-        );
-        match &self.regions {
-            Some(Ok(regions)) => {
-                let mut ranges = div().flex().flex_wrap().gap_3();
-                for region in regions {
-                    let name = match region.start {
-                        0 => "MEM1",
-                        0x14000000 => "System MEM2",
-                        0x50000000 => "Application MEM2",
-                        _ => "Memory",
-                    };
-                    ranges = ranges.child(
+                .id("console-overview")
+                .track_scroll(&self.overview_scroll)
+                .flex()
+                .flex_col()
+                .size_full()
+                .overflow_y_scroll()
+                .gap_4()
+                .pb_4()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .py_3()
+                        .child(
+                            div()
+                                .text_size(px(29.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tint)
+                                .child(heading),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(740.))
+                                .text_color(theme::muted())
+                                .child(description),
+                        )
+                        .when_some(self.connection_error.clone(), |d, error| {
+                            d.child(div().text_color(theme::nose()).child(error))
+                        }),
+                )
+                .child(
+                    crate::widgets::panel("Connection").child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap_1()
-                            .py_2()
-                            .min_w(px(216.))
-                            .flex_1()
-                            .child(div().text_color(theme::cat()).child(name))
-                            .child(
-                                div()
-                                    .font_family(theme::data_font())
-                                    .text_size(theme::data_size())
-                                    .child(format!(
-                                        "{:#010x} .. {:#010x}",
-                                        region.start, region.end_exclusive
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(theme::SMALL_SIZE))
-                                    .text_color(theme::muted())
-                                    .child(match region.method {
-                                        protocol::ReadMethod::KernelRead32 => "Kernel read32",
-                                        protocol::ReadMethod::McpLoads => "MCP loads",
-                                    }),
-                            ),
-                    );
-                }
-                memory = memory.child(ranges);
-            }
-            Some(Err(error)) => {
-                memory = memory.child(div().text_color(theme::muted()).child(error.clone()))
-            }
-            None => {
-                memory = memory.child(
-                    div()
-                        .text_color(theme::muted())
-                        .child("Connect to discover the agent's read permissions"),
+                            .items_center()
+                            .gap_3()
+                            .child(self.address.clone())
+                            .child(if self.launch.read(cx).is_busy() {
+                                dimmed(button("connection-in-use", "Run active"))
+                            } else if matches!(
+                                self.state,
+                                State::Connected
+                                    | State::Crashed
+                                    | State::Connecting
+                                    | State::Disconnected
+                            ) {
+                                button("disconnect", "Change console")
+                                    .on_click(cx.listener(|view, _, _, cx| view.choose_console(cx)))
+                            } else {
+                                button("connect", "Connect")
+                                    .on_click(cx.listener(|view, _, _, cx| view.connect(cx)))
+                            }),
+                    ),
                 )
-            }
-        }
-        let content = div()
-            .id("console-overview")
-            .track_scroll(&self.overview_scroll)
-            .flex()
-            .flex_col()
-            .size_full()
-            .overflow_y_scroll()
-            .gap_4()
-            .pb_4()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .py_3()
-                    .child(
+                .child(
+                    crate::widgets::panel("Start working").child(
                         div()
-                            .text_size(px(29.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(tint)
-                            .child(heading),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(740.))
-                            .text_color(theme::muted())
-                            .child(description),
-                    )
-                    .when_some(self.connection_error.clone(), |d, error| {
-                        d.child(div().text_color(theme::nose()).child(error))
-                    }),
-            )
-            .child(self.power_panel(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(diagnostics.flex_1().min_w(px(300.)))
-                    .child(
-                        crate::widgets::panel("Capture activity")
-                            .flex_1()
-                            .min_w(px(300.))
-                            .child(Self::fact("System log", capture_state))
-                            .child(Self::fact("Received lines", self.line_count.to_string()))
-                            .child(Self::fact(
-                                "Warnings / errors",
-                                self.warning_count.to_string(),
-                            ))
-                            .when_some(capture_error, |p, e| {
-                                p.child(div().text_color(theme::nose()).child(e))
-                            })
-                            .child(button("open-live-log", "Open Terminal").on_click(
+                            .flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .child(
+                                button("console-launch", "Launch a program")
+                                    .border_color(theme::heading())
+                                    .text_color(theme::heading())
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.select_tab(Tab::Launch, cx)
+                                    })),
+                            )
+                            .child(button("console-logs", "View logs").on_click(
                                 cx.listener(|view, _, _, cx| view.select_tab(Tab::Log, cx)),
                             ))
-                            .child(
-                                button("show-recordings", "Show recordings folder").on_click(
-                                    cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root())),
-                                ),
-                            ),
+                            .child(button("console-crash", "Open crash report").on_click(
+                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Crash, cx)),
+                            ))
+                            .child(button("console-inspect", "Inspect memory").on_click(
+                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Memory, cx)),
+                            )),
                     ),
-            )
-            .child(
-                memory.child(
-                    button("inspect-memory", "Open Memory")
-                        .on_click(cx.listener(|view, _, _, cx| view.select_tab(Tab::Memory, cx))),
-                ),
-            )
-            .child(crate::widgets::panel("Program symbols").child(self.symbols_bar(cx)))
-            .child(crate::widgets::panel("Appearance")
-                .child(div().text_color(theme::muted()).child(if theme::system_font_loaded() {
-                    "Wii U system font loaded"
-                } else {
-                    "Using the bundled font. You can import a local Wii U font and sound folder."
-                }))
-                .child(button("import-system-assets", "Import font and sounds")
-                    .on_click(cx.listener(|view, _, _, cx| view.import_assets(cx)))));
+                )
+                .child(
+                    crate::widgets::panel("Capture activity")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_5()
+                                .child(Self::fact("System log", capture_state))
+                                .child(Self::fact("Received lines", self.line_count.to_string()))
+                                .child(Self::fact(
+                                    "Warnings / errors",
+                                    self.warning_count.to_string(),
+                                )),
+                        )
+                        .when_some(capture_error, |panel, error| {
+                            panel.child(div().text_color(theme::nose()).child(error))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            button(
+                                "console-details",
+                                if self.console_details_open {
+                                    "Hide agent details"
+                                } else {
+                                    "Agent details"
+                                },
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.console_details_open = !view.console_details_open;
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            button(
+                                "console-controls",
+                                if self.console_controls_open {
+                                    "Hide console controls"
+                                } else {
+                                    "Console controls"
+                                },
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.console_controls_open = !view.console_controls_open;
+                                cx.notify();
+                            })),
+                        ),
+                )
+                .when(self.console_details_open, |content| {
+                    content.child(diagnostics)
+                })
+                .when(
+                    self.console_controls_open || self.installation_uncertain(),
+                    |content| content.child(self.power_panel(cx)),
+                );
         div()
             .relative()
             .size_full()
@@ -1702,9 +2241,15 @@ impl Focusable for Toolkit {
 
 impl Render for Toolkit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_workspace {
+            self.focus.focus(window);
+            self.focus_workspace = false;
+        }
         let compact = f32::from(window.viewport_size().width) < 1120.
             || f32::from(window.viewport_size().height) < 780.;
-        let content = if self.menu_open {
+        let content = if self.console_picker_open {
+            self.console_picker(cx).into_any_element()
+        } else if self.menu_open {
             self.system_menu(compact, cx).into_any_element()
         } else {
             match self.tab {
@@ -1717,6 +2262,8 @@ impl Render for Toolkit {
                 Tab::Launch => self.launch.clone().into_any_element(),
                 Tab::Files => self.files.clone().into_any_element(),
                 Tab::Hardware => self.hardware.clone().into_any_element(),
+                Tab::Performance => self.performance.clone().into_any_element(),
+                Tab::Settings => self.preferences(cx).into_any_element(),
             }
         };
         div()
@@ -1730,7 +2277,35 @@ impl Render for Toolkit {
             .font_family(theme::interface_font())
             .text_size(px(theme::BODY_SIZE))
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if view.confirmation.is_some() {
+                if view.connection_dialog_open {
+                    match event.keystroke.key.as_str() {
+                        "escape" => view.choose_console(cx),
+                        "tab" => {
+                            view.connection_choice = (view.connection_choice + 1) % 2;
+                            sound::play(sound::Cue::Navigate);
+                        }
+                        "enter" | "space" => {
+                            if view.connection_choice == 0 {
+                                view.choose_console(cx);
+                            } else {
+                                view.settings.ui_sounds = !view.settings.ui_sounds;
+                                sound::set_enabled(view.settings.ui_sounds);
+                                view.save_settings();
+                            }
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if view.console_picker_open
+                    && event.keystroke.modifiers.control
+                    && matches!(
+                        event.keystroke.key.as_str(),
+                        "1" | "2" | "3" | "4" | "5" | "6" | "tab" | ","
+                    )
+                {
+                    cx.stop_propagation();
+                } else if view.confirmation.is_some() {
                     if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
                         view.confirmation = None;
                         sound::play(sound::Cue::Back);
@@ -1740,13 +2315,33 @@ impl Render for Toolkit {
                 }
             }))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                if view.console_picker_open {
+                    if event.keystroke.key == "enter" {
+                        view.connect(cx);
+                    }
+                    return;
+                }
                 if event.keystroke.key == "escape" {
                     view.show_menu(cx);
                 }
                 if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                    if event.keystroke.key == "," {
+                        view.select_tab(Tab::Settings, cx);
+                    }
+                    if event.keystroke.key == "tab" && !view.menu_open {
+                        let tabs = view.tab.subviews();
+                        if let Some(index) = tabs.iter().position(|(tab, _)| *tab == view.tab) {
+                            let step = if event.keystroke.modifiers.shift {
+                                tabs.len() - 1
+                            } else {
+                                1
+                            };
+                            view.select_tab(tabs[(index + step) % tabs.len()].0, cx);
+                        }
+                    }
                     if let Ok(index) = event.keystroke.key.parse::<usize>() {
                         if let Some((tab, _, _)) = index.checked_sub(1).and_then(|i| TABS.get(i)) {
-                            view.select_tab(*tab, cx);
+                            view.select_area(*tab, cx);
                         }
                     }
                 }
@@ -1782,9 +2377,16 @@ impl Render for Toolkit {
                                 ))),
                         )
                     })
-                    .when(!self.menu_open && self.tab == Tab::Crash, |d| {
-                        d.child(self.symbols_bar(cx))
-                    })
+                    .when(
+                        !self.console_picker_open
+                            && !self.menu_open
+                            && matches!(self.tab.area(), Tab::Launch | Tab::Memory),
+                        |d| d.child(self.workspace_tabs(cx)),
+                    )
+                    .when(
+                        !self.console_picker_open && !self.menu_open && self.tab == Tab::Crash,
+                        |d| d.child(self.symbols_bar(cx)),
+                    )
                     .child(if self.settings.reduced_motion {
                         div()
                             .flex()
@@ -1818,7 +2420,12 @@ impl Render for Toolkit {
                             .into_any_element()
                     }),
             )
-            .child(self.system_bar(compact, cx))
+            .when(!self.console_picker_open, |root| {
+                root.child(self.system_bar(compact, cx))
+            })
+            .when(self.connection_dialog_open && !self.closing, |root| {
+                root.child(self.connection_dialog(cx))
+            })
             .when(self.confirmation.is_some(), |root| {
                 root.child(self.restart_dialog(cx))
             })
@@ -1828,6 +2435,23 @@ impl Render for Toolkit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_workspaces_restore_their_group_and_subview() {
+        for (saved, area) in [
+            ("runs", Tab::Launch),
+            ("launch", Tab::Launch),
+            ("memory", Tab::Memory),
+            ("crash", Tab::Memory),
+            ("hardware", Tab::Memory),
+            ("performance", Tab::Memory),
+        ] {
+            let tab = Tab::from_key(saved);
+            assert_eq!(tab.key(), saved);
+            assert_eq!(tab.area(), area);
+            assert!(tab.subviews().iter().any(|(subview, _)| *subview == tab));
+        }
+    }
 
     #[test]
     fn queued_events_from_an_old_target_cannot_change_current_capture() {

@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const ASSETS: [Asset; 5] = [
+const ASSETS: [Asset; 12] = [
     Asset {
         name: "CafeStd.ttf",
         max_size: 16 * 1024 * 1024,
@@ -25,6 +25,41 @@ const ASSETS: [Asset; 5] = [
     },
     Asset {
         name: "startup.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_CMN_SELECT_DPD.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_CMN_DECIDE_2.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_CMN_CANCEL_2.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_MEN_CUBE_APPEAR.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_MEN_DIALOG_PRESENT.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_CMN_FINISH_2.wav",
+        max_size: 4 * 1024 * 1024,
+        kind: Kind::Wave,
+    },
+    Asset {
+        name: "SE_CMN_WAITING.wav",
         max_size: 4 * 1024 * 1024,
         kind: Kind::Wave,
     },

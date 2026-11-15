@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Settings {
     pub console: String,
+    pub recent_consoles: Vec<String>,
     pub elf: String,
     pub tab: String,
     pub runs_directory: PathBuf,
@@ -23,6 +24,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             console: protocol::DEFAULT_CONSOLE.into(),
+            recent_consoles: Vec::new(),
             elf: String::new(),
             tab: "console".into(),
             runs_directory: data_directory().join("runs"),
@@ -54,6 +56,18 @@ fn path() -> PathBuf {
 }
 
 impl Settings {
+    pub fn remember_console(&mut self, console: &str) {
+        let console = console.trim();
+        if console.is_empty() {
+            return;
+        }
+
+        self.recent_consoles
+            .retain(|recent| recent.trim() != console);
+        self.recent_consoles.insert(0, console.to_string());
+        self.recent_consoles.truncate(8);
+    }
+
     pub fn load() -> (Self, Option<String>) {
         let (mut settings, error) = match fs::read(path()) {
             Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
@@ -109,8 +123,25 @@ mod tests {
         assert_eq!(settings.console, "wiiu");
         assert!(!settings.auto_connect);
         assert_eq!(settings.tab, "console");
+        assert!(settings.recent_consoles.is_empty());
         assert!(settings.elf.is_empty());
         assert!(settings.ui_sounds);
         assert!(!settings.reduced_motion);
+    }
+
+    #[test]
+    fn recent_consoles_are_trimmed_deduplicated_and_limited() {
+        let mut settings = Settings::default();
+        for index in 0..10 {
+            settings.remember_console(&format!(" console-{index} "));
+        }
+
+        settings.remember_console(" console-8 ");
+        settings.remember_console("   ");
+
+        assert_eq!(settings.recent_consoles.len(), 8);
+        assert_eq!(settings.recent_consoles[0], "console-8");
+        assert_eq!(settings.recent_consoles[1], "console-9");
+        assert_eq!(settings.recent_consoles.last().unwrap(), "console-2");
     }
 }

@@ -97,6 +97,7 @@ enum PickerTarget {
 pub struct LaunchView {
     agent_update: Option<String>,
     preferences: LaunchPreferences,
+    options_open: bool,
     program: Entity<TextField>,
     until: Entity<TextField>,
     timeout: Entity<TextField>,
@@ -334,6 +335,7 @@ impl LaunchView {
         Self {
             agent_update: None,
             preferences,
+            options_open: false,
             program,
             until,
             timeout,
@@ -359,6 +361,14 @@ impl LaunchView {
 
     pub fn is_busy(&self) -> bool {
         self.phase.is_some()
+    }
+
+    pub fn set_output_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let display = path.to_string_lossy().into_owned();
+        self.output_root
+            .update(cx, |field, cx| field.set_text(&display, cx));
+        self.sync_preferences(cx);
+        cx.notify();
     }
 
     fn read_preferences(&self, cx: &Context<Self>) -> LaunchPreferences {
@@ -404,6 +414,7 @@ impl LaunchView {
                 self.summary = None;
             }
             Err(error) => {
+                self.options_open = true;
                 self.validation_error = Some(error);
                 self.status = None;
             }
@@ -435,15 +446,45 @@ impl LaunchView {
             wiiload: "builtin".into(),
             output_root: settings::data_directory().join("agent-updates"),
         };
+        self.prepare_bundled(
+            preferences,
+            "Preparing agent installer",
+            Some(package.build_id.clone()),
+            cx,
+        );
+    }
+
+    pub fn prepare_wii_mode(&mut self, launcher: &Path, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        let preferences = LaunchPreferences {
+            program: launcher.to_string_lossy().into_owned(),
+            until: crate::wii_mode::MARKER.into(),
+            timeout: "30".into(),
+            settle: "3".into(),
+            wiiload: "builtin".into(),
+            output_root: settings::data_directory().join("wii-mode"),
+        };
+        self.prepare_bundled(preferences, "Preparing the Wii Mode launcher", None, cx);
+    }
+
+    fn prepare_bundled(
+        &mut self,
+        preferences: LaunchPreferences,
+        status: &str,
+        agent_update: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         match validate_preferences(&preferences) {
             Ok(prepared) => {
                 self.pending = Some(prepared);
-                self.agent_update = Some(package.build_id.clone());
+                self.agent_update = agent_update;
                 self.phase = Some(Phase::Preparing);
                 self.validation_error = None;
                 self.summary = None;
                 self.latest_match = None;
-                self.status = Some("Preparing agent installer".into());
+                self.status = Some(status.into());
             }
             Err(error) => self.validation_error = Some(error),
         }
@@ -715,6 +756,10 @@ impl LaunchView {
 
     fn run_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         button("launch-run", "Run and wait")
+            .border_color(theme::heading())
+            .text_color(theme::heading())
+            .min_h(px(40.))
+            .px_5()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RequestStart)))
     }
 
@@ -747,58 +792,35 @@ impl LaunchView {
                 .into_any_element();
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(labelled("Program", self.program.clone()).flex_1().min_w_0())
-                    .child(button("launch-program-browse", "Browse").on_click(
-                        cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)),
-                    )),
-            )
-            .child(labelled("Run and wait: stop when logs contain", self.until.clone()))
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(labelled("Launch / run timeout (seconds)", self.timeout.clone()))
-                    .child(labelled("Capture after match (seconds)", self.settle.clone())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(
-                        labelled("Run and wait: results folder", self.output_root.clone())
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(
-                        button("launch-output-browse", "Choose folder").on_click(cx.listener(
-                            |view, _, _, cx| view.choose_path(PickerTarget::OutputRoot, cx),
-                        )),
-                    ),
-            )
-            .child(labelled(
-                "Uploader (builtin, or a custom program path)",
-                self.wiiload.clone(),
+        div().flex().flex_col().gap_3()
+            .child(div().text_size(px(22.)).text_color(theme::heading()).child("Launch a program"))
+            .child(div().text_color(theme::muted()).child("Choose a Wii U program, then launch it or capture a test run."))
+            .child(div().flex().items_end().gap_2()
+                .child(labelled("Program (.wuhb or .rpx)", self.program.clone()).flex_1().min_w_0())
+                .child(button("launch-program-browse", "Choose program")
+                    .on_click(cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)))))
+            .child(labelled("Success marker for Run and wait", self.until.clone()))
+            .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
+                .child("Run and wait captures logs around this marker. Launch only sends the program."))
+            .child(div().flex().items_center().flex_wrap().gap_3()
+                .child(button("launch-options", if self.options_open { "Hide run options" } else { "Run options" })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.options_open = !view.options_open;
+                        cx.notify();
+                    })))
+                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
+                    .child(format!("Timeout {}s, capture {}s after match", self.preferences.timeout, self.preferences.settle))))
+            .when(self.options_open, |form| form.child(
+                div().flex().flex_col().gap_3().pt_3().border_t_1().border_color(theme::border())
+                    .child(div().flex().flex_wrap().gap_3()
+                        .child(labelled("Timeout (seconds)", self.timeout.clone()))
+                        .child(labelled("Capture after match (seconds)", self.settle.clone())))
+                    .child(div().flex().items_end().gap_2()
+                        .child(labelled("Save new run results in", self.output_root.clone()).flex_1().min_w_0())
+                        .child(button("launch-output-browse", "Choose folder")
+                            .on_click(cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::OutputRoot, cx)))))
+                    .child(labelled("Uploader (builtin or a program path)", self.wiiload.clone()))
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
-                    .child(button("launch-upload-only", "Launch only").on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RequestUpload))))
-                    .child(self.run_button(cx)),
-            )
-            .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Launch only sends the program. Run and wait also captures logs until a match, then saves the results."))
             .into_any_element()
     }
 
@@ -828,7 +850,7 @@ impl LaunchView {
                     .child(if running || preparing {
                         stage.to_string()
                     } else if let Some(summary) = &self.summary {
-                        if summary.directory.is_some() { "Run complete" } else { "Upload complete" }.to_string()
+                        summary.outcome.clone()
                     } else {
                         "Capture status".to_string()
                     }),
@@ -919,56 +941,105 @@ impl LaunchView {
 }
 
 impl Render for LaunchView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().flex_1().min_h_0().min_w_0().child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .gap_3()
-                .child(
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = f32::from(window.viewport_size().width) <= 1000.;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .when(compact, |layout| layout.flex_col())
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .gap_3()
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .when(compact && self.phase.is_some(), |panel| {
+                                panel.flex_basis(px(112.)).flex_none().h(px(112.))
+                            })
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .rounded(px(theme::PANEL_RADIUS))
+                            .bg(theme::panel())
+                            .child(
+                                div()
+                                    .id("launch-form-scroll")
+                                    .size_full()
+                                    .track_scroll(&self.form_scroll)
+                                    .overflow_y_scroll()
+                                    .p_4()
+                                    .child(self.form(cx)),
+                            )
+                            .child(self.form_scrollbar.element()),
+                    )
+                    .when(
+                        !compact
+                            || self.phase.is_some()
+                            || self.summary.is_some()
+                            || self.validation_error.is_some(),
+                        |layout| {
+                            layout.child(
+                                div()
+                                    .relative()
+                                    .when(compact, |panel| panel.flex_1().min_w_0())
+                                    .when(
+                                        compact
+                                            && self.phase.is_none()
+                                            && self.summary.is_none()
+                                            && self.validation_error.is_none(),
+                                        |panel| panel.flex_basis(px(112.)).flex_none().h(px(112.)),
+                                    )
+                                    .when(!compact, |panel| {
+                                        panel
+                                            .flex_none()
+                                            .w(px(280.))
+                                            .min_w(px(240.))
+                                            .max_w(px(300.))
+                                    })
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .id("launch-status-scroll")
+                                            .size_full()
+                                            .track_scroll(&self.status_scroll)
+                                            .overflow_y_scroll()
+                                            .child(self.status_panel(cx)),
+                                    )
+                                    .child(self.status_scrollbar.element()),
+                            )
+                        },
+                    ),
+            )
+            .when(self.phase.is_none(), |view| {
+                view.child(
                     div()
-                        .relative()
                         .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .rounded(px(theme::PANEL_RADIUS))
-                        .bg(theme::panel())
-                        .child(
-                            div()
-                                .id("launch-form-scroll")
-                                .size_full()
-                                .track_scroll(&self.form_scroll)
-                                .overflow_y_scroll()
-                                .p_4()
-                                .child(self.form(cx)),
-                        )
-                        .child(self.form_scrollbar.element()),
-                )
-                .child(
-                    div()
-                        .relative()
                         .flex_none()
-                        .w(px(280.))
-                        .min_w(px(240.))
-                        .max_w(px(300.))
-                        .min_h_0()
-                        .overflow_hidden()
+                        .items_center()
+                        .justify_end()
+                        .gap_3()
+                        .pt_3()
                         .child(
-                            div()
-                                .id("launch-status-scroll")
-                                .size_full()
-                                .track_scroll(&self.status_scroll)
-                                .overflow_y_scroll()
-                                .child(self.status_panel(cx)),
+                            button("launch-upload-only", "Launch only")
+                                .min_h(px(40.))
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RequestUpload)),
+                                ),
                         )
-                        .child(self.status_scrollbar.element()),
-                ),
-        )
+                        .child(self.run_button(cx)),
+                )
+            })
     }
 }
 

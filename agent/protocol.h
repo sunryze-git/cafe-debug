@@ -23,6 +23,7 @@ enum {
 	REQUEST_PULSE_LED = 0x0c,
 	REQUEST_BSP_LED_STATUS = 0x0d,
 	REQUEST_POWER_OFF = 0x0e,
+	REQUEST_CPU_TIMES = 0x0f,
 	REPLY_HELLO = 0x81,
 	REPLY_READ_MEMORY = 0x82,
 	REPLY_CRASH_REPORT = 0x83,
@@ -37,6 +38,7 @@ enum {
 	REPLY_PULSE_LED = 0x8c,
 	REPLY_BSP_LED_STATUS = 0x8d,
 	REPLY_POWERING_OFF = 0x8e,
+	REPLY_CPU_TIMES = 0x8f,
 	EVENT_CRASH = 0xc1,
 	EVENT_ERROR = 0xff,
 };
@@ -50,6 +52,15 @@ enum {
 enum {
 	LOG_OK = 0,
 	LOG_REFUSED = 1,
+};
+
+/* Status of one core in a CpuTimes reply */
+enum {
+	CPU_OK = 0,
+	CPU_NOT_FOUND = 1,
+	CPU_UNREADABLE = 2,
+	CPU_BAD_TAG = 3,
+	CPU_UNSTABLE = 4,
 };
 
 enum {

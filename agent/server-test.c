@@ -93,8 +93,92 @@ void led_pulse_status (LedPulseStatus *status)
 	*status = (LedPulseStatus) { 7, LED_PULSE_RESTORED, 0, 0x20, 0x08, 1000 };
 }
 
+static uint32_t fake_first;
+static uint32_t fake_bad_tag_core = 99, fake_unstable_core = 99, flip, fake_reads;
+
+/* Idle contexts of a made-up console, or nothing when fake_first is 0: core n has coretime[n] = (n + 1) << 32 | 7 */
+static void fake_read_loads (uint32_t address, uint8_t *out, uint32_t length)
+{
+	fake_reads++;
+	memset (out, 0, length);
+	uint32_t base = fake_first + CPU_APP_PHYSICAL_DELTA;
+	if (!fake_first || address + length <= base || address >= base + 3 * CPU_IDLE_CONTEXT_BYTES)
+		return;
+	uint8_t image[3 * CPU_IDLE_CONTEXT_BYTES] = { 0 };
+	for (uint32_t core = 0; core < 3; core++) {
+		uint8_t *context = image + core * CPU_IDLE_CONTEXT_BYTES;
+		memcpy (context, core == fake_bad_tag_core ? "IdleCntx" : (const char *) idle_tag, 8);
+		put_u32 (context + CPU_CORETIME_OFFSET + core * 8, core + 1);
+		put_u32 (context + CPU_CORETIME_OFFSET + core * 8 + 4,
+			 core == fake_unstable_core ? 7 + flip++ : 7);
+		put_u32 (context + CPU_STARTTIME_OFFSET + 4, 0x55);
+	}
+	for (uint32_t i = 0; i < length; i++) {
+		uint32_t at = address + i;
+		if (at >= base && at < base + sizeof image)
+			out[i] = image[at - base];
+	}
+}
+
+static void check_cpu_times (void)
+{
+	uint8_t reply[CPU_CORES * CPU_CORE_REPLY];
+
+	/* The context location this was measured on is read without searching. */
+	fake_first = CPU_KNOWN_CONTEXTS;
+	cpu_times (reply, fake_read_loads);
+	for (uint32_t core = 0; core < CPU_CORES; core++) {
+		const uint8_t *entry = reply + core * CPU_CORE_REPLY;
+		assert (get_u32 (entry) == CPU_OK);
+		assert (get_u32 (entry + 4) == core + 1 && get_u32 (entry + 8) == 7);
+		assert (get_u32 (entry + 12) == 0 && get_u32 (entry + 16) == 0x55);
+	}
+	assert (fake_reads < 40);
+
+	/* After they move, the application area is searched and the new place is remembered. */
+	fake_first = 0x100a0040;
+	cpu_times (reply, fake_read_loads);
+	assert (get_u32 (reply) == CPU_OK && get_u32 (reply + CPU_CORE_REPLY) == CPU_OK);
+	assert (get_u32 (reply + 2 * CPU_CORE_REPLY) == CPU_OK && get_u32 (reply + 2 * CPU_CORE_REPLY + 4) == 3);
+	fake_reads = 0;
+	cpu_times (reply, fake_read_loads);
+	assert (get_u32 (reply) == CPU_OK && fake_reads < 40);
+
+	/* A tag the search cannot find, or one beyond the searched part, reports every core as not found. */
+	for (uint32_t i = 0; i < 2; i++) {
+		fake_first = i ? CPU_SEARCH_END : 0;
+		cpu_times (reply, fake_read_loads);
+		for (uint32_t core = 0; core < CPU_CORES; core++) {
+			assert (get_u32 (reply + core * CPU_CORE_REPLY) == CPU_NOT_FOUND);
+			assert (get_u32 (reply + core * CPU_CORE_REPLY + 8) == 0);
+		}
+	}
+
+	/* A context whose times never settle is reported for that core only. */
+	fake_first = CPU_KNOWN_CONTEXTS;
+	fake_unstable_core = 2;
+	cpu_times (reply, fake_read_loads);
+	assert (get_u32 (reply) == CPU_OK && get_u32 (reply + CPU_CORE_REPLY) == CPU_OK);
+	assert (get_u32 (reply + 2 * CPU_CORE_REPLY) == CPU_UNSTABLE);
+	fake_unstable_core = 99;
+
+	/* A context pair that overlaps the end of the area is not offered. */
+	uint32_t physical;
+	assert (idle_context_address (CPU_APP_EFFECTIVE_END - 2 * CPU_IDLE_CONTEXT_BYTES, 2, &physical) == CPU_NOT_FOUND);
+	assert (idle_context_address (CPU_APP_EFFECTIVE_END - 3 * CPU_IDLE_CONTEXT_BYTES, 2, &physical) == CPU_OK);
+	assert (idle_context_address (0x0fffffff, 0, &physical) == CPU_NOT_FOUND);
+	assert (idle_context_address (0x50000000, 0, &physical) == CPU_NOT_FOUND);
+	assert (CPU_CORES * CPU_CORE_REPLY == 60);
+
+	used = 0;
+	assert (handle_request (42, REQUEST_CPU_TIMES, 0, 1) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	used = 0;
+}
+
 int main (void)
 {
+	check_cpu_times ();
 	uint8_t bsp_payload[8];
 	put_u32 (bsp_payload, BSP_BOARD_REVISION);
 	used = 0;
@@ -122,7 +206,7 @@ int main (void)
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
 	fail_send = 0;
 	assert (used == 0);
-	assert (handle_request (42, 0x0f, 0, 0) == 0);
+	assert (handle_request (42, 0x10, 0, 0) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_UNKNOWN_TYPE);
 	used = 0;
 
@@ -271,6 +355,7 @@ int main (void)
 	assert (get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	puts ("SD path confinement and refusal replies passed");
 	puts ("power operation validates payloads and requires a delivered acknowledgment");
+	puts ("CPU idle times are read only from tagged contexts inside the application area");
 	puts ("agent range policy and diagnostic wire replies passed");
 	return 0;
 }

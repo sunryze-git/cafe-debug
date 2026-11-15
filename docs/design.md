@@ -32,10 +32,12 @@ console crash screen's Spleen fonts.
 
 ## Navigation and motion
 
-The app opens to a five-column channel grid containing the nine implemented tools. Click a channel to open its workspace. The bottom dock
-provides the same nine tools, with the active tool outlined in cyan. Escape or Tools returns to
-the grid; Ctrl+1 through Ctrl+9 still open workspaces directly. The grid and dock fit the checked
-1380×860 and 1000×720 window sizes.
+Home uses a three-column grid for Console, Launch, Logs, Inspect, Files and History. The same six
+areas stay visible in a labeled dock. Launch groups New run and Run results; Inspect groups Memory,
+Crash report and Hardware. The selected subview is remembered while switching areas. Escape or Home
+returns to the grid. Ctrl+1 through Ctrl+6 select an area, Ctrl+Tab cycles its subviews, and Ctrl+,
+opens Settings. Sound, motion, system assets and folder preferences live in Settings. The header's
+connection summary links to Console's connection editor.
 
 The restart confirmation uses a rounded white dialog above a dimmed backdrop. Underlying pointer
 input and workspace shortcuts are blocked while it is open. Escape or Enter cancels; the explicit
@@ -52,31 +54,47 @@ sizes and SFNT/RIFF structure before copying into the asset directory. It skips 
 refuses to overwrite different existing files. A disk error can leave a partial import; its message
 identifies the failed file and earlier completed copies. Format checks do not establish Nintendo
 asset provenance. Imported sounds apply to subsequent cues; imported fonts apply after relaunch.
-Original assets were not supplied during the reference pass. A later font-configuration step
-installed a separately acquired CafeStd.ttf locally; sound cues still use generated fallbacks.
+Original assets were not supplied during the reference pass. The desktop now discovers locally
+extracted menu sounds in `build/system-sounds/wiiu-menu/named/` when running from this checkout.
 
 Set `WIIU_UI_ASSETS` to a directory containing a locally extracted `CafeStd.ttf` and WAV cues named
-`navigate.wav`, `confirm.wav`, `back.wav` and `startup.wav`. Without that variable, the app uses
-`system-ui` in its application data directory, normally `~/.local/share/wiiu-debug/system-ui`.
+`navigate.wav`, `confirm.wav`, `back.wav` and `startup.wav`, or the named menu sounds listed below.
+The app also checks `system-ui` in its application data directory, normally `~/.local/share/wiiu-debug/system-ui`.
 Restart the desktop after adding a font. A uniquely registered font family is selected automatically;
 `WIIU_UI_FONT_FAMILY` can select a family when the font registers several. Invalid or ambiguous
 fonts leave the bundled interface font active. The UI reports whether a local font was selected.
 
-Supplied WAVs are played locally through `pw-play`, `paplay` or `afplay`, when available. Missing
-cues use short, quiet generated tones, not Nintendo recordings. Hovering a channel or dock tool
+Supplied WAVs are decoded locally and mixed through one persistent native audio output. The
+output opens at app startup and stays active through idle periods, console selection and mute until
+the app closes. Missing short cues use quiet generated tones, not Nintendo recordings. Hovering a channel or dock tool
 plays a navigation cue; opening a workspace, returning to the grid and starting the app have
-separate cues. The Sound tooltip reports which source is available. Sound: off disables new cues.
-A bounded worker queue keeps playback off the UI thread and limits each player to three seconds.
+separate cues. The Sound tooltip reports which short cues are available. Sound: off stops active
+playback and discards queued cues while keeping the output open. A bounded worker queue keeps
+playback off the UI thread. Cues and the waiting loop share the same output; the waiting loop
+runs during connection attempts.
 Generated WAVs are cached separately under `ui-audio-cache` in the application data directory.
+
+| Action | Local menu sound |
+|---|---|
+| Navigate | `SE_CMN_SELECT_DPD.wav` |
+| Confirm | `SE_CMN_DECIDE_2.wav` |
+| Back | `SE_CMN_CANCEL_2.wav` |
+| Startup | `SE_MEN_CUBE_APPEAR.wav` |
+| Open dialog | `SE_MEN_DIALOG_PRESENT.wav` |
+| Connected | `SE_CMN_FINISH_2.wav` |
+| Waiting for connection | `SE_CMN_WAITING.wav` |
+
+The importer accepts these seven named WAVs. Missing short cues use generated tones;
+the waiting loop stays silent when its file is missing. Original recordings are not bundled.
 
 The current theme cannot be called pixel-exact or sound-exact. Matching original font metrics,
 artwork, recordings and timings requires original assets and a direct comparison against captures.
 
 ## UI cleanup, 2026-11-14
 
-Dashboard contains connection diagnostics, status refresh, capture activity and font/sound import.
-Terminal displays system and program logs. The global footer contains tool navigation and sound/motion
-switches; status and import controls no longer occupy every workspace. Notices have a Dismiss action.
+Console contains connection diagnostics, status refresh, capture activity and console controls.
+Logs displays system and program logs. Settings contains appearance, sound, motion and folders.
+Notices have a Dismiss action.
 
 Files presents named storage locations with read-only browsing and downloads. The modification checkbox
 is disabled because upload, rename and delete are not implemented. Memory separates reading and paging
@@ -87,15 +105,24 @@ temperature card. Launch labels identify the settings used by Run and wait.
 The cleanup was checked with a loopback mock at 1380×860 and 1000×720, including navigation and saved
 screenshots. Evidence is under `build/ui-cleanup/gui/`. These are host UI checks, not console validation.
 
-Dashboard groups Reset console, Power off and Update agent in a Console controls panel. Confirmations
-name the connected console and explain the action. Unsupported Wii Mode launch stays disabled.
+Console groups Reset console, Power off and Update agent in a Console controls panel. Confirmations
+name the connected console and explain the action. Reset to Wii Mode needs its launcher and an idle desktop, otherwise it stays disabled.
 Update status distinguishes a different build, installation awaiting reset and an active matching
 build. An unconfirmed installer blocks power controls until the user has checked the console.
 
-The dotted backdrop is rasterized once for each viewport size and display scale, then drawn as one
-cached image during animations. Dialog and workspace animation durations, easing and reduced-motion
-behavior are unchanged. This avoids rebuilding thousands of dot quads on each animation frame.
+The dotted backdrop is rasterized into a cache rounded up to 256 physical pixels in each dimension.
+Small resizes reuse the same image without stretching the pattern. Growth beyond the cache or a
+display-scale change rebuilds it; drawing clips the image to the viewport. Icon line geometry is
+cached once per icon instead of allocating point vectors during every paint. Dialog and workspace
+animation durations, easing and reduced-motion behavior are unchanged. This avoids rebuilding thousands of dot quads on each animation frame.
 
 Files renders only the visible fixed-height rows, matching the virtual lists used by Terminal and
 Memory. Loading more entries preserves the scroll position; opening another folder returns to its
 first row. Wheel distance is unchanged.
+
+The navigation refresh keeps Launch actions outside the scrolling form. At widths of 1000 pixels
+or less, its status panel stacks below the form; idle status uses less space than an active run.
+Home and the labeled dock fit the checked 800×600 layout. Navigation, grouped tabs, workspace
+restoration, settings and normal close were checked with a loopback agent. Screenshots and the
+resize workload are under `build/navigation-refresh/`. The resize workload uses a software-rendered
+Xvfb session and does not establish native GPU frame rates.

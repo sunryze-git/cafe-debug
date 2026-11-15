@@ -333,8 +333,88 @@ impl Render for FilesView {
                 dimmed(item)
             });
         }
-        let open = button("sd-open", "Go");
+        let open = button("sd-open", "Open folder");
         let up = button("sd-up", "Up");
+        let panel = if self.entries.is_empty() {
+            let (heading, detail): (&str, String) = if !self.connected {
+                (
+                    "Connect to browse console storage",
+                    "Files are read-only and become available after a console connects.".into(),
+                )
+            } else if self.loading {
+                (
+                    "Reading folder",
+                    "The folder contents will appear here.".into(),
+                )
+            } else if self.message == "This folder is empty" {
+                (
+                    "This folder is empty",
+                    "Choose another storage location or go up one folder.".into(),
+                )
+            } else if self.message.starts_with("Cannot read folder")
+                || self.message.starts_with("The agent refused")
+            {
+                ("Can't open this folder", self.message.clone())
+            } else {
+                (
+                    "Choose a storage location",
+                    "Select a storage button above or enter a supported folder path.".into(),
+                )
+            };
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(theme::BODY_SIZE + 2.))
+                        .text_color(theme::text())
+                        .child(heading),
+                )
+                .child(
+                    div()
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(theme::muted())
+                        .child(detail),
+                )
+                .when(
+                    self.connected && !self.loading && self.message != "This folder is empty",
+                    |empty| {
+                        empty.child(button("sd-browse-default", "Browse SD card").on_click(
+                            cx.listener(|view, _, _, cx| {
+                                view.path
+                                    .update(cx, |field, cx| field.set_text(SD_ROOT, cx));
+                                view.list(0, cx);
+                            }),
+                        ))
+                    },
+                )
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .h(px(36.))
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(theme::muted())
+                        .child(div().w(px(52.)).child("Type"))
+                        .child(div().flex_1().child("Name"))
+                        .child(div().w(px(92.)).child("Size"))
+                        .child(div().w(px(80.)).child("Action")),
+                )
+                .child(rows)
+        };
         div()
             .flex()
             .flex_col()
@@ -404,7 +484,7 @@ impl Render for FilesView {
                     .bg(theme::panel())
                     .relative()
                     .overflow_hidden()
-                    .child(rows)
+                    .child(panel)
                     .child(self.scrollbar.element()),
             )
             .when_some(self.next, |view, offset| {
@@ -419,12 +499,7 @@ impl Render for FilesView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("Read-only access. Upload, rename and delete are not available."),
+                    .child("Read-only access. Downloads are saved to your computer."),
             )
-            .child(div().flex().child(
-                dimmed(button("file-modifications", "☐ Allow modifications")).tooltip(tooltip(
-                    "Upload, rename and delete are not available yet. Files are read-only.",
-                )),
-            ))
     }
 }

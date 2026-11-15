@@ -1,14 +1,14 @@
 //! Optional Wii U interface sounds with a clearly labeled generated fallback.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
+use std::fs::{self, File};
+use std::io::{self, BufReader};
+use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
@@ -16,10 +16,19 @@ pub enum Cue {
     Confirm,
     Back,
     Startup,
+    Connected,
+    Dialog,
 }
 
 impl Cue {
-    const ALL: [Self; 4] = [Self::Navigate, Self::Confirm, Self::Back, Self::Startup];
+    const ALL: [Self; 6] = [
+        Self::Navigate,
+        Self::Confirm,
+        Self::Back,
+        Self::Startup,
+        Self::Connected,
+        Self::Dialog,
+    ];
 
     const fn filename(self) -> &'static str {
         match self {
@@ -27,6 +36,8 @@ impl Cue {
             Self::Confirm => "confirm.wav",
             Self::Back => "back.wav",
             Self::Startup => "startup.wav",
+            Self::Connected => "connected.wav",
+            Self::Dialog => "dialog.wav",
         }
     }
 
@@ -36,6 +47,8 @@ impl Cue {
             Self::Confirm => "generated-confirm.wav",
             Self::Back => "generated-back.wav",
             Self::Startup => "generated-startup.wav",
+            Self::Connected => "generated-connected.wav",
+            Self::Dialog => "generated-dialog.wav",
         }
     }
 
@@ -45,55 +58,112 @@ impl Cue {
             Self::Confirm => &[(784, 65), (988, 110)],
             Self::Back => &[(587, 70), (440, 90)],
             Self::Startup => &[(523, 100), (659, 100), (784, 150)],
+            Self::Connected => &[(784, 65), (988, 110)],
+            Self::Dialog => &[(659, 55), (784, 90)],
         }
     }
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
-static SENDER: OnceLock<SyncSender<Cue>> = OnceLock::new();
-static PLAYER: OnceLock<Option<PathBuf>> = OnceLock::new();
+static WAITING: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_COMPLETE: AtomicBool = AtomicBool::new(false);
+static PLAYBACK_AVAILABLE: AtomicBool = AtomicBool::new(false);
+static CUE_EPOCH: AtomicU64 = AtomicU64::new(0);
+static WAITING_EPOCH: AtomicU64 = AtomicU64::new(0);
+static SENDER: OnceLock<SyncSender<AudioMessage>> = OnceLock::new();
+
+enum AudioMessage {
+    Play { cue: Cue, epoch: u64 },
+    Wake,
+    Shutdown,
+}
+
+/// Start the persistent output stream. The stream stays open, including while muted or idle.
+pub fn start() {
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (sender, receiver) = sync_channel::<AudioMessage>(16);
+    let thread_sender = sender.clone();
+    match thread::Builder::new()
+        .name("wiiu-ui-audio".into())
+        .spawn(move || audio_worker(receiver))
+    {
+        Ok(_) => {
+            let _ = SENDER.set(thread_sender);
+        }
+        Err(error) => {
+            eprintln!("Could not start UI audio worker: {error}");
+            STARTED.store(false, Ordering::Release);
+        }
+    }
+}
 
 /// Queue a short sound without blocking the interface. A full queue drops the cue.
 pub fn play(cue: Cue) {
-    if !ENABLED.load(Ordering::Relaxed) {
+    if !enabled() {
         return;
     }
-    let sender = SENDER.get_or_init(|| {
-        let (sender, receiver) = sync_channel(3);
-        if let Err(error) = thread::Builder::new()
-            .name("wiiu-ui-audio".into())
-            .spawn(move || {
-                let mut last_played = None;
-                for cue in receiver {
-                    if !enabled()
-                        || (cue == Cue::Navigate
-                            && last_played.is_some_and(|at: Instant| {
-                                at.elapsed() < Duration::from_millis(80)
-                            }))
-                    {
-                        continue;
-                    }
-                    play_blocking(cue);
-                    last_played = Some(Instant::now());
-                }
-            })
-        {
-            eprintln!("Could not start UI audio worker: {error}");
-            set_enabled(false);
+    if let Some(sender) = SENDER.get() {
+        match sender.try_send(AudioMessage::Play {
+            cue,
+            epoch: CUE_EPOCH.load(Ordering::Acquire),
+        }) {
+            Ok(()) | Err(TrySendError::Full(_)) => {}
+            Err(TrySendError::Disconnected(_)) => {}
         }
-        sender
-    });
-    if let Err(TrySendError::Disconnected(_)) = sender.try_send(cue) {
-        eprintln!("Wii U UI audio worker stopped");
     }
 }
 
 pub fn set_enabled(enabled: bool) {
-    ENABLED.store(enabled, Ordering::Relaxed);
+    if ENABLED.swap(enabled, Ordering::AcqRel) != enabled {
+        CUE_EPOCH.fetch_add(1, Ordering::AcqRel);
+        wake_worker();
+    }
+}
+
+/// Play the Wii U menu waiting sound on its own lane while disconnected.
+pub fn set_waiting(waiting: bool) {
+    if WAITING.swap(waiting, Ordering::AcqRel) != waiting {
+        WAITING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        wake_worker();
+    }
+}
+
+/// Stop both playback lanes and close the persistent output stream.
+pub fn shutdown() {
+    SHUTDOWN_REQUESTED.store(true, Ordering::Release);
+    ENABLED.store(false, Ordering::Release);
+    WAITING.store(false, Ordering::Release);
+    CUE_EPOCH.fetch_add(1, Ordering::AcqRel);
+    WAITING_EPOCH.fetch_add(1, Ordering::AcqRel);
+    PLAYBACK_AVAILABLE.store(false, Ordering::Release);
+    let Some(sender) = SENDER.get() else {
+        return;
+    };
+    let deadline = std::time::Instant::now() + Duration::from_millis(300);
+    let mut message = AudioMessage::Shutdown;
+    loop {
+        match sender.try_send(message) {
+            Ok(()) => break,
+            Err(TrySendError::Disconnected(_)) => break,
+            Err(TrySendError::Full(returned)) => message = returned,
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while !SHUTDOWN_COMPLETE.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
+    ENABLED.load(Ordering::Acquire)
 }
 
 /// Describes whether supplied original sounds cover all cues or use fallback tones.
@@ -103,26 +173,212 @@ pub fn source_status() -> String {
         .filter(|cue| cue_path(*cue).is_file())
         .count();
     if original == Cue::ALL.len() {
-        "Local sound files: 4 of 4 cues".into()
+        format!("Wii U system sounds: {original} of {} cues", Cue::ALL.len())
     } else if original == 0 {
-        "Generated tone approximations; add original WAV cues to the system-ui folder".into()
+        "Wii U system sounds unavailable; using generated tones".into()
     } else {
-        format!("Local sound files: {original} of 4 cues; others use generated tones")
+        format!(
+            "Wii U system sounds: {original} of {} cues; others use generated tones",
+            Cue::ALL.len()
+        )
     }
 }
 
 pub fn playback_available() -> bool {
-    player().is_some()
+    PLAYBACK_AVAILABLE.load(Ordering::Acquire)
+}
+
+fn wake_worker() {
+    if let Some(sender) = SENDER.get() {
+        let _ = sender.try_send(AudioMessage::Wake);
+    }
+}
+
+fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
+    let mut stream = match DeviceSinkBuilder::open_default_sink() {
+        Ok(mut stream) => {
+            stream.log_on_drop(false);
+            PLAYBACK_AVAILABLE.store(true, Ordering::Release);
+            Some(stream)
+        }
+        Err(error) => {
+            eprintln!("Wii U UI audio output unavailable: {error}");
+            None
+        }
+    };
+    let Some(output) = stream.as_ref() else {
+        while !SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
+            match receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(AudioMessage::Shutdown) => break,
+                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        PLAYBACK_AVAILABLE.store(false, Ordering::Release);
+        SHUTDOWN_COMPLETE.store(true, Ordering::Release);
+        return;
+    };
+    let mixer = output.mixer().clone();
+    let mut cues = Vec::new();
+    let mut waiting = Player::connect_new(&mixer);
+    let mut observed_cue_epoch = CUE_EPOCH.load(Ordering::Acquire);
+    let mut observed_waiting_epoch = WAITING_EPOCH.load(Ordering::Acquire);
+    let mut observed_enabled = enabled();
+    let mut waiting_playing = false;
+    let mut waiting_attempted = false;
+    let mut last_navigate = None;
+
+    loop {
+        if SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
+            PLAYBACK_AVAILABLE.store(false, Ordering::Release);
+            drop(cues);
+            drop(waiting);
+            drop(stream.take());
+            SHUTDOWN_COMPLETE.store(true, Ordering::Release);
+            return;
+        }
+        let cue_epoch = CUE_EPOCH.load(Ordering::Acquire);
+        if cue_epoch != observed_cue_epoch {
+            cues.clear();
+            observed_cue_epoch = cue_epoch;
+        }
+        let waiting_epoch = WAITING_EPOCH.load(Ordering::Acquire);
+        if waiting_epoch != observed_waiting_epoch {
+            drop(waiting);
+            waiting = Player::connect_new(&mixer);
+            waiting_playing = false;
+            waiting_attempted = false;
+            observed_waiting_epoch = waiting_epoch;
+        }
+        let is_enabled = enabled();
+        if !is_enabled && observed_enabled {
+            cues.clear();
+            drop(waiting);
+            waiting = Player::connect_new(&mixer);
+            waiting_playing = false;
+            waiting_attempted = false;
+        }
+        observed_enabled = is_enabled;
+        if is_enabled && WAITING.load(Ordering::Acquire) && !waiting_playing && !waiting_attempted {
+            waiting_attempted = true;
+            match wav_for_path(named_path("SE_CMN_WAITING.wav")) {
+                Ok(path) => match decode(path) {
+                    Ok(source) => {
+                        waiting.append(source.repeat_infinite());
+                        waiting.play();
+                        waiting_playing = true;
+                    }
+                    Err(error) => eprintln!("Could not prepare Wii U waiting sound: {error}"),
+                },
+                Err(error) => eprintln!("Could not find Wii U waiting sound: {error}"),
+            }
+        }
+
+        let message = match receiver.recv_timeout(Duration::from_millis(20)) {
+            Ok(message) => message,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        match message {
+            AudioMessage::Play { cue, epoch } => {
+                if !enabled() || epoch != CUE_EPOCH.load(Ordering::Acquire) {
+                    continue;
+                }
+                if cue == Cue::Navigate
+                    && last_navigate.is_some_and(|at: std::time::Instant| {
+                        at.elapsed() < Duration::from_millis(80)
+                    })
+                {
+                    continue;
+                }
+                match wav_for(cue) {
+                    Ok(path) => match decode(path) {
+                        Ok(source) => {
+                            append_cue(&mixer, &mut cues, source);
+                        }
+                        Err(error) => eprintln!("Could not decode Wii U UI sound: {error}"),
+                    },
+                    Err(error) => eprintln!("Could not prepare Wii U UI sound: {error}"),
+                }
+                if cue == Cue::Navigate {
+                    last_navigate = Some(std::time::Instant::now());
+                }
+            }
+            AudioMessage::Wake => {}
+            AudioMessage::Shutdown => {
+                drop(cues);
+                drop(waiting);
+                PLAYBACK_AVAILABLE.store(false, Ordering::Release);
+                drop(stream.take());
+                SHUTDOWN_COMPLETE.store(true, Ordering::Release);
+                return;
+            }
+        }
+    }
+}
+
+fn append_cue(
+    mixer: &rodio::mixer::Mixer,
+    cues: &mut Vec<Player>,
+    source: impl Source + Send + 'static,
+) {
+    cues.retain(|player| !player.empty());
+    if cues.len() >= 16 {
+        return;
+    }
+    let player = Player::connect_new(mixer);
+    player.append(source);
+    cues.push(player);
+}
+
+fn decode(path: PathBuf) -> io::Result<Decoder<BufReader<File>>> {
+    let file = File::open(path)?;
+    Decoder::try_from(BufReader::new(file))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 fn cue_path(cue: Cue) -> PathBuf {
-    if let Some(path) = std::env::var_os("WIIU_UI_ASSETS").filter(|directory| !directory.is_empty())
-    {
-        return PathBuf::from(path).join(cue.filename());
+    let named = match cue {
+        Cue::Navigate => "SE_CMN_SELECT_DPD.wav",
+        Cue::Confirm => "SE_CMN_DECIDE_2.wav",
+        Cue::Back => "SE_CMN_CANCEL_2.wav",
+        Cue::Startup => "SE_MEN_CUBE_APPEAR.wav",
+        Cue::Connected => "SE_CMN_FINISH_2.wav",
+        Cue::Dialog => "SE_MEN_DIALOG_PRESENT.wav",
+    };
+    for root in asset_roots() {
+        for filename in [named, cue.filename()] {
+            let path = root.join(filename);
+            if path.is_file() {
+                return path;
+            }
+        }
     }
-    crate::settings::data_directory()
-        .join("system-ui")
-        .join(cue.filename())
+    named_path(named)
+}
+
+fn asset_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(path) = std::env::var_os("WIIU_UI_ASSETS").filter(|p| !p.is_empty()) {
+        roots.push(PathBuf::from(path));
+    }
+    roots.push(crate::settings::data_directory().join("system-ui"));
+    roots.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/system-sounds/wiiu-menu/named"),
+    );
+    roots
+}
+
+fn named_path(name: &str) -> PathBuf {
+    asset_roots()
+        .into_iter()
+        .map(|root| root.join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../build/system-sounds/wiiu-menu/named")
+                .join(name)
+        })
 }
 
 fn fallback_path(cue: Cue) -> PathBuf {
@@ -136,14 +392,28 @@ fn wav_for(cue: Cue) -> io::Result<PathBuf> {
     if supplied.is_file() {
         return Ok(supplied);
     }
-    let generated = fallback_path(cue);
-    if !generated.is_file() {
-        if let Some(parent) = generated.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&generated, synthesize(cue))?;
+    wav_for_path(fallback_path(cue))
+}
+
+fn wav_for_path(path: PathBuf) -> io::Result<PathBuf> {
+    if path.is_file() {
+        return Ok(path);
     }
-    Ok(generated)
+    // Only cue fallback files are synthesized. Waiting audio must come from the supplied assets.
+    let cue = Cue::ALL
+        .into_iter()
+        .find(|cue| fallback_path(*cue) == path)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("sound file not found: {}", path.display()),
+            )
+        })?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&path, synthesize(cue))?;
+    Ok(path)
 }
 
 fn synthesize(cue: Cue) -> Vec<u8> {
@@ -183,85 +453,11 @@ fn synthesize(cue: Cue) -> Vec<u8> {
     wav
 }
 
-fn player() -> Option<&'static Path> {
-    PLAYER
-        .get_or_init(|| {
-            [
-                "/run/current-system/sw/bin/pw-play",
-                "/run/current-system/sw/bin/paplay",
-                "/usr/bin/paplay",
-                "/usr/bin/afplay",
-            ]
-            .into_iter()
-            .map(PathBuf::from)
-            .find(|path| path.is_file())
-            .or_else(|| {
-                std::env::var_os("PATH").and_then(|paths| {
-                    std::env::split_paths(&paths)
-                        .flat_map(|dir| ["pw-play", "paplay", "afplay"].map(|name| dir.join(name)))
-                        .find(|path| path.is_file())
-                })
-            })
-        })
-        .as_deref()
-}
-
-fn play_blocking(cue: Cue) {
-    let Some(player) = player() else {
-        return;
-    };
-    let path = match wav_for(cue) {
-        Ok(path) => path,
-        Err(error) => {
-            eprintln!("Could not prepare Wii U UI sound: {error}");
-            return;
-        }
-    };
-    let mut child = match Command::new(player)
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            eprintln!("Could not start UI audio player: {error}");
-            return;
-        }
-    };
-    if let Err(error) = wait_bounded(&mut child) {
-        eprintln!("UI audio player stopped: {error}");
-    }
-}
-
-fn wait_bounded(child: &mut Child) -> io::Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(io::Error::other(format!(
-                    "audio player exited with {status}"
-                )))
-            };
-        }
-        if Instant::now() >= deadline {
-            child.kill()?;
-            let _ = child.wait();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "playback exceeded 3 seconds",
-            ));
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rodio::mixer::mixer as create_mixer;
+    use std::num::NonZero;
 
     #[test]
     fn generated_fallbacks_are_small_pcm_wavs() {
@@ -281,22 +477,67 @@ mod tests {
     }
 
     #[test]
-    fn each_cue_uses_a_separate_original_and_fallback_name() {
-        let originals = Cue::ALL.map(Cue::filename);
-        let fallbacks = Cue::ALL.map(Cue::fallback_filename);
-        assert_eq!(
-            originals,
-            ["navigate.wav", "confirm.wav", "back.wav", "startup.wav"]
+    fn a_new_effect_overlaps_without_cutting_off_the_previous_effect() {
+        let (mixer, mut output) =
+            create_mixer(NonZero::new(1).unwrap(), NonZero::new(44_100).unwrap());
+        let mut cues = Vec::new();
+        let samples = |value, count| {
+            rodio::buffer::SamplesBuffer::new(
+                NonZero::new(1).unwrap(),
+                NonZero::new(44_100).unwrap(),
+                vec![value; count],
+            )
+        };
+        append_cue(&mixer, &mut cues, samples(0.2, 8_820));
+        for _ in 0..1_000 {
+            let _ = output.next().unwrap();
+        }
+        append_cue(&mixer, &mut cues, samples(0.3, 2_205));
+        let mixed: Vec<_> = (0..10_000).filter_map(|_| output.next()).collect();
+        assert!(mixed.iter().any(|sample| (*sample - 0.5).abs() < 0.001));
+        let first_effect_samples = mixed
+            .iter()
+            .filter(|sample| (**sample - 0.2).abs() < 0.001)
+            .count();
+        assert!(
+            first_effect_samples > 4_000,
+            "the first effect lost its tail"
         );
-        assert_eq!(
-            fallbacks,
-            [
-                "generated-navigate.wav",
-                "generated-confirm.wav",
-                "generated-back.wav",
-                "generated-startup.wav",
-            ]
+        cues.clear();
+        for _ in 0..2_000 {
+            let _ = output.next();
+        }
+        assert!(output.next().is_none());
+    }
+
+    #[test]
+    fn cue_and_waiting_players_mix_and_can_be_cleared_without_hardware() {
+        let (mixer, mut source) =
+            create_mixer(NonZero::new(2).unwrap(), NonZero::new(44_100).unwrap());
+        let cue = Player::connect_new(&mixer);
+        let waiting = Player::connect_new(&mixer);
+        let cue_buf = rodio::buffer::SamplesBuffer::new(
+            NonZero::new(1).unwrap(),
+            NonZero::new(44_100).unwrap(),
+            vec![0.2_f32; 32],
         );
-        assert_ne!(originals, fallbacks);
+        let waiting_buf = rodio::buffer::SamplesBuffer::new(
+            NonZero::new(1).unwrap(),
+            NonZero::new(44_100).unwrap(),
+            vec![0.3_f32; 32],
+        );
+        cue.append(cue_buf);
+        waiting.append(waiting_buf.repeat_infinite());
+
+        let mixed: Vec<_> = (0..2_048).filter_map(|_| source.next()).collect();
+        assert!(mixed.iter().any(|sample| *sample > 0.3), "{mixed:?}");
+        drop(waiting);
+        drop(cue);
+        for _ in 0..2_000 {
+            if source.next().is_none() {
+                return;
+            }
+        }
+        panic!("stopped player sources remained in the mixer");
     }
 }

@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, BspLedStatus, LedStatus, LogFile,
-    LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH, MemoryRead, MemoryRegion, Message,
-    Request, SD_LIST_LIMIT, SdList, SdRead,
+    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime,
+    LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH, MemoryRead,
+    MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -226,6 +226,15 @@ impl Client {
     pub fn bsp_led_status(&mut self) -> Result<BspLedStatus, Error> {
         match self.request(Request::BspLedStatus)? {
             Message::BspLedStatus(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Reads each PowerPC core's accumulated idle time. Older agents answer with an
+    /// unknown-request error.
+    pub fn cpu_times(&mut self) -> Result<[CpuCoreTime; CPU_CORES], Error> {
+        match self.request(Request::CpuTimes)? {
+            Message::CpuTimes(cores) => Ok(cores),
             other => Err(unexpected(&other)),
         }
     }

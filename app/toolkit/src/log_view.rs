@@ -16,7 +16,7 @@ use crate::log_service::LogService;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, dimmed, empty_state, notice_bar, tooltip};
+use crate::widgets::{button, chip, dimmed, notice_bar, tooltip};
 
 /// How near the end of the list counts as being at the end
 const END_TOLERANCE: f32 = 2.;
@@ -124,6 +124,7 @@ pub struct LogView {
     scroll: UniformListScrollHandle,
     scrollbar: Scrollbar,
     following: bool,
+    show_filters: bool,
     show_uptime: bool,
     /// The list was scrolled by a jump that the next render has not drawn yet, so it still shows the end
     jumped: bool,
@@ -180,6 +181,7 @@ impl LogView {
             scroll,
             scrollbar,
             following: content.following,
+            show_filters: false,
             show_uptime: false,
             jumped: false,
             viewport_width: 1100.,
@@ -704,6 +706,48 @@ impl LogView {
     }
 
     fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(self.search.clone())
+            .child(
+                button(
+                    "log-filters",
+                    if self.show_filters {
+                        "Hide filters"
+                    } else {
+                        "Filters"
+                    },
+                )
+                .when(self.show_filters, |button| button.bg(theme::panel_hover()))
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.show_filters = !view.show_filters;
+                    cx.notify();
+                })),
+            )
+            .child(
+                button("copy-visible", "Copy matching")
+                    .on_click(cx.listener(|view, _, _, cx| view.copy_visible(cx))),
+            )
+            .child(
+                button("clear-log", "Clear")
+                    .tooltip(crate::widgets::tooltip(
+                        "Clears the current log buffer. Saved sessions are kept.",
+                    ))
+                    .on_click(cx.listener(|view, _, _, cx| view.clear(cx))),
+            )
+            .child(div().flex_1())
+            .child(div().text_color(theme::muted()).child(format!(
+                "{} of {} lines",
+                self.visible_lines,
+                self.log.total_lines()
+            )))
+            .child(self.crash_button(cx))
+    }
+
+    fn advanced_filters(&self, cx: &mut Context<Self>) -> Div {
         let level = |id: &'static str, label: &'static str, filter: LevelFilter, tint: Rgba| {
             chip(id, label, self.filter.level == filter, tint)
                 .on_click(cx.listener(move |view, _, _, cx| view.set_level(filter, cx)))
@@ -713,18 +757,6 @@ impl LogView {
             .flex_wrap()
             .items_center()
             .gap_3()
-            .child(self.search.clone())
-            .child(
-                button("copy-visible", "Copy filtered")
-                    .on_click(cx.listener(|view, _, _, cx| view.copy_visible(cx))),
-            )
-            .child(
-                button("clear-log", "Clear displayed logs")
-                    .tooltip(crate::widgets::tooltip(
-                        "Clears the current log buffer. Saved sessions are kept.",
-                    ))
-                    .on_click(cx.listener(|view, _, _, cx| view.clear(cx))),
-            )
             .child(
                 div()
                     .flex()
@@ -764,13 +796,7 @@ impl LogView {
                         ),
                     ),
             )
-            .child(div().text_color(theme::muted()).child(format!(
-                "{} of {} lines",
-                self.visible_lines,
-                self.log.total_lines()
-            )))
-            .child(div().flex_1())
-            .child(self.crash_button(cx))
+            .child(self.origin_bar(cx))
     }
 
     fn crash_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -997,32 +1023,37 @@ impl Render for LogView {
                 .scroll_to_item(self.rows.len() - 1, ScrollStrategy::Bottom);
         }
         let rows = self.rows.len();
-        let empty = (rows == 0).then(|| {
-            empty_state(if self.log.total_lines() == 0 {
-                "No log lines yet"
-            } else {
-                "No lines match the filters"
-            })
-        });
-        let body = if rows == 0 {
-            div().flex_1().into_any_element()
+        let empty_heading = if self.log.total_lines() > 0 {
+            "No lines match these filters"
+        } else if matches!(self.status, Status::Receiving { connected: true }) {
+            "Waiting for the first log line"
         } else {
-            let mut list = div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .py_2()
-                .overflow_hidden()
-                .rounded(px(theme::PANEL_RADIUS))
-                .bg(theme::panel())
-                .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
-                    let upwards = event.delta.pixel_delta(px(theme::ROW_HEIGHT)).y > px(0.);
-                    if upwards && view.following {
-                        view.following = false;
-                        cx.notify();
-                    }
-                }))
-                .child(
+            "Waiting for system logs"
+        };
+        let empty_detail = if self.log.total_lines() > 0 {
+            "Try another search or adjust the filters to see more output."
+        } else if matches!(self.status, Status::Receiving { connected: true }) {
+            "Console output will appear here automatically."
+        } else {
+            "System logs use a separate connection. Output appears when the console starts sending it."
+        };
+        let mut list = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .py_2()
+            .overflow_hidden()
+            .rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
+            .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
+                let upwards = event.delta.pixel_delta(px(theme::ROW_HEIGHT)).y > px(0.);
+                if upwards && view.following {
+                    view.following = false;
+                    cx.notify();
+                }
+            }))
+            .when(rows > 0, |list| {
+                list.child(
                     uniform_list(
                         "log-rows",
                         rows,
@@ -1035,19 +1066,43 @@ impl Render for LogView {
                     .track_scroll(self.scroll.clone())
                     .size_full(),
                 )
-                .child(self.scrollbar.element());
-            if !self.following {
-                list = list.child(
-                    div().absolute().bottom_3().right_6().child(
-                        button("jump-to-latest", "Jump to latest")
-                            .bg(theme::heading())
-                            .text_color(theme::ink())
-                            .on_click(cx.listener(|view, _, _, cx| view.jump_to_latest(cx))),
-                    ),
-                );
-            }
-            list.into_any_element()
-        };
+            })
+            .when(rows > 0, |list| list.child(self.scrollbar.element()))
+            .when(rows == 0, |list| {
+                list.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(theme::BODY_SIZE + 2.))
+                                .text_color(theme::text())
+                                .child(empty_heading),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child(empty_detail),
+                        ),
+                )
+            });
+        if rows > 0 && !self.following {
+            list = list.child(
+                div().absolute().bottom_3().right_6().child(
+                    button("jump-to-latest", "Jump to latest")
+                        .bg(theme::heading())
+                        .text_color(theme::ink())
+                        .on_click(cx.listener(|view, _, _, cx| view.jump_to_latest(cx))),
+                ),
+            );
+        }
+        let body = list;
         div()
             .relative()
             .flex()
@@ -1064,12 +1119,20 @@ impl Render for LogView {
                 )
             })
             .child(self.filter_bar(cx))
+            .when(self.show_filters, |view| {
+                view.child(self.advanced_filters(cx))
+            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().flex_1().child(self.origin_bar(cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(theme::muted())
+                            .child("System log"),
+                    )
                     .when(self.session.is_none(), |row| {
                         row.child(
                             div()
@@ -1085,7 +1148,6 @@ impl Render for LogView {
             .when_some(self.command_error.clone(), |view, error| {
                 view.child(div().text_color(theme::nose()).child(error))
             })
-            .children(empty)
     }
 }
 

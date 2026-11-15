@@ -1,6 +1,7 @@
 mod archive;
 mod args;
 mod bsp;
+mod cpu;
 mod dump;
 mod render;
 mod run;
@@ -98,6 +99,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Info => info(&mut client),
         Command::Regions => regions(&mut client),
         Command::Led => led(&mut client),
+        Command::Cpu { seconds } => cpu::run(&mut client, seconds),
         Command::Read {
             address,
             length,

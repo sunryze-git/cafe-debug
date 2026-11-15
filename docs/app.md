@@ -13,7 +13,7 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
 | `history` | `app/history` | The recorder that writes what the receiver gets into sessions, and the store that reads them back (`History`) |
 | `runner` | `app/runner` | Shared upload, log capture, marker/settle handling and host cancellation |
-| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `read`, `crash`, `restart`, `archive`, `sd`, `watch`, `run` |
+| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `cpu`, `read`, `crash`, `restart`, `archive`, `sd`, `watch`, `run` |
 | `wiiu-debug-mcp` | `app/mcp` | Stdio MCP server for AI clients, including run-and-wait and SD access |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
@@ -21,32 +21,63 @@ Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
 
 ## Desktop workspace
 
-The native GPUI app opens to a Wii U styled channel grid with nine workspaces. Its bottom dock
-switches tools; Escape or Wii U Menu returns to the grid. Ctrl+1 through Ctrl+9 switch views.
-Sound and motion controls are in the bottom bar. The [design guide](design.md) covers local system
-font/WAV loading and the remaining differences from the console interface.
+The native GPUI app opens to console selection. Enter an address or select one of the last eight
+successfully connected consoles. Once connected, the Wii U styled Home grid offers six areas:
+Console, Launch, Logs, Inspect, Files and History. The labeled dock stays available in every workspace. Escape or Home
+returns to the grid; Ctrl+1 through Ctrl+6 select the six areas. Launch groups New run and Run
+results. Inspect groups Memory, Crash report, Hardware and Performance. Ctrl+Tab and Ctrl+Shift+Tab cycle the
+subviews; returning to an area restores its last subview. Existing saved workspace keys retain
+their original view.
+
+Each area keeps its main task visible. Console separates connection and capture activity from
+expandable agent details and console controls. New run starts with a program and success marker;
+run options hold timing, output folder and uploader settings. Logs keeps search and copy actions
+visible, with detailed filters behind a toggle. Memory, Crash report and Hardware disclose their
+secondary tools separately. Run results and History switch from side-by-side lists and details to
+list-first navigation at compact widths, with a back button in the detail view.
+
+Settings (Ctrl+,) contains sound, motion, font/sound import, and output/results folder preferences.
+The [design guide](design.md) covers local system assets and the remaining differences from the
+console interface. The header shows the console address and connection state; clicking it opens
+Console, where the address editor and Change console control live.
+
+Connection attempts open a Wii U styled dialog with a loading ring and retry until successful.
+The workspace requires a connection; there is no offline action. Escape or Choose another console
+returns to console selection. Tab selects between changing consoles and muting sound; Enter or
+Space activates the selected action. The dialog closes when the agent connects and opens again
+if that connection is lost. Reduced motion uses a static indicator.
+
+The desktop loads named WAVs from `build/system-sounds/wiiu-menu/named/` in this checkout.
+`WIIU_UI_ASSETS` and the app's `system-ui` data directory also accept the named files. The
+asset importer copies the selected navigation, confirmation, cancel, startup, dialog, finish,
+and waiting sounds. `SE_CMN_WAITING.wav` repeats during connection attempts and stops on
+connection, console selection, mute, or normal app shutdown. One native audio output stays active for
+the whole app session, including idle periods and mute. Effects mix concurrently so a new cue
+does not cut off an earlier one. Missing short cues use generated tones;
+a missing waiting file stays silent. Original sounds remain local and are not bundled in the app.
 
 | View | Controls and data |
 |---|---|
-| Console | Connection state, agent version, crash count, crash LED diagnostics, permitted IOSU memory ranges, capture activity and program ELF selection |
-| Live log | Search, severity and origin filters, copy filtered lines, clear the visible buffer, follow the latest entry and inspect grouped crashes |
-| Crash report | Stack, registers and source locations from the selected ELF; import a raw crash log, copy or save the readable report or raw crash text |
-| Memory | Range presets, saved addresses, bounded page reads, hex/text search, typed byte inspection, snapshot comparisons, copy hex and export binary |
+| Console | Connection controls, agent version, crash count, crash LED diagnostics, capture summary and console actions |
+| Logs | Search, severity and origin filters, copy filtered lines, clear the visible buffer, follow the latest entry and inspect grouped crashes |
+| Inspect / Crash report | Stack, registers and source locations from the selected ELF; import a raw crash log, copy or save the readable report or raw crash text |
+| Inspect / Memory | Range presets, saved addresses, bounded page reads, hex/text search, typed byte inspection, snapshot comparisons, copy hex and export binary |
 | History | Recorded sessions and crashes, plus the console's fatal log archive |
-| Run results | Browse saved bundles, filter outcomes including cancellation, inspect logs and uploader output, and open saved crashes |
+| Launch / Run results | Browse saved bundles, filter outcomes including cancellation, inspect logs and uploader output, and open saved crashes |
 | Launch | Choose a WUHB/RPX and launch it, or run with a log marker and save a capture bundle |
 | Files | Browse SD folders, load directory pages and download files through the agent |
-| Hardware | Clock and fan-state graphs, named BSP readings, and timed notification-LED previews |
+| Inspect / Hardware | Clock and fan-state graphs, named BSP readings, and timed notification-LED previews |
+| Inspect / Performance | Saved frame captures, frame-budget comparisons, named zones and recorded thread lanes; optional synthetic demo |
 
-The top bar connects or disconnects the selected `host` or `host:port`. Disconnect stops automatic
-reconnection and releases the log receiver's ports, allowing the CLI runner to use them. An unexpected
-connection loss keeps automatic reconnection enabled. Restart retains a separate confirmation control.
+Console connects to the selected `host` or `host:port`. Change console returns to selection and
+releases the log receiver's ports. Connection loss keeps retrying. Test runs temporarily take over
+the connection and log ports, then the desktop reconnects. Restart has a separate confirmation.
 The app requests memory permissions on connection and polls crash LED diagnostics every two seconds.
 Older agents can reject these optional diagnostics without losing their connection.
 
 Preferences are stored in `$XDG_CONFIG_HOME/wiiu-debug/toolkit.json`, defaulting to
-`~/.config/wiiu-debug/toolkit.json`. They retain the console, ELF, active view, run directory and whether
-to reconnect on startup. Launch fields and saved memory addresses are retained too. `WIIU_CONSOLE` overrides the saved console. ELF and run paths can be typed or
+`~/.config/wiiu-debug/toolkit.json`. They retain recent consoles, ELF, active view and run directory.
+Startup always shows console selection. Launch fields and saved memory addresses are retained too. `WIIU_CONSOLE` overrides the saved console. ELF and run paths can be typed or
 selected with native file dialogs. Text fields support selection, clipboard shortcuts and Unicode edits.
 
 Desktop capture uses `logs::capture` and stores per-console files under the toolkit's data directory.
@@ -94,6 +125,96 @@ The log must contain the unrecoverable-error marker. It opens as a recorded repo
 using the selected ELF for source locations. Back to live restores the live report. Readable report
 exports are intended for reading and are not raw import files.
 
+## Performance captures
+
+Inspect → Performance opens saved captures in a task-manager-style view. Overview shows three per-core CPU history graphs, MEM1 and MEM2 memory graphs, frame
+statistics and recent frame times. CPU & memory opens the resource graphs on their own.
+Frames lets you page through the capture and select a frame;
+Zones ranks named spans by total elapsed time; Threads shows recorded thread totals. Thread lanes
+show spans intersecting the selected frame. Choose a 30 or 60 fps frame budget for comparison.
+Zone totals include nested spans and waits, so they are not CPU utilization or exclusive CPU time.
+
+Open capture reads and validates a local JSON file in the background. Invalid files leave the
+previous capture open. Files are limited to 8 MiB, 5,000 ordered nonoverlapping frames, 20,000 zones
+and 256 threads, plus up to 5,000 ordered resource samples. Names are limited to 128 characters. View demo loads generated data and keeps a
+synthetic-data label visible. Clear removes the current capture.
+
+Start live subscribes to an instrumented application on the connected console, using UDP 7971.
+The GX2 quad sample and instrumented Celeste port provide this stream. Launch `build/gx2-quad/gx2-quad.wuhb` from
+Launch, then return to Inspect → Performance and choose Start live while the sample runs.
+The sample returns to the menu after 3,600 frames. The viewer refreshes at most ten times per
+second and retains the latest 600 frames and up to 60 seconds of resource measurements. Stop capture freezes the retained frames for inspection;
+Save capture writes them as JSON for later use. Importing, clearing, viewing a demo or changing
+consoles stops the subscription. Missing frames produce a loss warning, and a new application
+session starts a fresh capture. If no frames arrive for five seconds, recording stops with an error.
+
+The sample records source-clock intervals between render completions and four named regions: begin render,
+TV commands, GamePad commands and finish render. Begin and finish render can wait for graphics or
+presentation, so these are elapsed durations rather than CPU utilization or GPU execution times.
+The stream covers the instrumented application's main thread. Celeste's instrumented FNA3D build
+reports intervals between presents, presentation commands, vsync waits and waits for the previous
+GPU frame. The between-presents interval includes game update, drawing, loader contention and any
+other work between calls; it does not isolate those activities. It requires the separate
+`celeste-toolkit.wuhb` build from the port's `scripts/build-celeste-toolkit.sh`; existing game bundles
+do not acquire instrumentation through an IOSU agent update. Arbitrary-title profiling,
+performance registers, PC sampling and GPU timing remain open. The IOSU agent is unchanged.
+
+System CPU (agent). Inspect → Performance has a System CPU panel with Start monitoring. It asks the
+agent for each core's idle time once a second and graphs the busy share, 0–100%, for 60 seconds. The
+agent reads the idle contexts Cafe OS keeps in coreinit's data (see `research.md`,
+"CPU counters and per-core utilization"), so the figure is whole-core time outside the idle loop:
+it includes the system menu, other processes and the kernel, not only the running application. It
+needs no instrumented application and no PowerPC code. The agent has no PowerPC clock, so elapsed
+time is measured by the desktop's clock at each reply; the error is a few milliseconds per second.
+While a core cannot be read (for example the memory is not an idle context, as happens briefly when the
+foreground application changes) it keeps asking, shows why, and measures afresh once the reading returns;
+it stops only if a request fails. A reading that cannot be right (idle time going backwards or exceeding elapsed time) restarts
+the measurement instead of drawing a value. The idle times live in the PowerPC's write-back cache, which
+the IOSU cannot see. The figure is correct while the console writes them back (the Wii U menu's own memory traffic
+does this) and was verified against known loads only with a program that flushed them every 100 ms
+(`research.md`, "Calibration attempt"); under a light application it can read stale. The Aroma plugin `samples/cpu-flusher`
+(`scripts/build-cpu-flusher.sh`) does that flush in every application; it is installed to the SD card with
+`samples/plugin-install` and takes effect after the plugin system reloads. On hardware it kept the figures in agreement with a known load
+in a homebrew application and the menu; retail games have not been tried. It needs an agent that supports `CpuTimes` and
+is separate from the frame-capture CPU graphs below, which stay Unavailable for sources without CPU data.
+
+Resource graphs use a fixed 60-second time axis and break at missing samples rather than drawing
+through gaps. CPU uses a fixed 0–100% scale for each of Espresso's three cores. A source without
+verified CPU counters shows Unavailable; frame duration and zone time are never converted into
+CPU utilization. MEM1 measures the graphics driver's allocated target memory. MEM2 measures
+`malloc` allocations against the application's MEM2 heap capacity, not all console RAM.
+The updated instrumented Celeste source samples memory at roughly 250 ms intervals while
+subscribed. It does not yet provide verified per-core CPU counters. Older sources and saved
+captures remain readable and show resource measurements as unavailable.
+
+Wire version 3 extends Celeste's version-2 frame packet with a 40-byte big-endian trailer after
+the zones: u64 sample timestamp, u32 flags (bit 0 means CPU available), three u32 CPU values in
+hundredths of a percent, then four u32 byte counts for MEM1 used/total and MEM2 used/total.
+Version-1 and version-2 sources remain supported.
+
+Schema 1 uses raw source ticks and an explicit tick frequency. Zone thread IDs must refer to a
+listed thread; intervals must have positive length, and zones must lie within the capture's frame
+extent. Optional `resources` entries contain `at` (source ticks), `cpu_percent` (three percentages
+or null), and byte counts `mem1_used`, `mem1_total`, `mem2_used`, `mem2_total`. Samples have unique
+increasing timestamps and can precede the retained frame window. Missing `resources` defaults to
+an empty history. `dropped_events` defaults to zero and displays an incompleteness warning when nonzero.
+For example, this synthetic capture has one 20 ms frame and a nested 3 ms physics zone:
+
+```json
+{
+  "schema": 1,
+  "program": "Synthetic example",
+  "tick_hz": 1000000,
+  "dropped_events": 0,
+  "threads": [{"id": 1, "name": "Main"}],
+  "frames": [{"id": 0, "start": 0, "end": 20000}],
+  "zones": [
+    {"thread_id": 1, "name": "Update", "start": 0, "end": 10000},
+    {"thread_id": 1, "name": "Physics", "start": 2000, "end": 5000}
+  ]
+}
+```
+
 ## Built-in program upload
 
 The runner sends uncompressed WIILOAD 0.4 frames directly to Aroma's receiver on TCP 4299. This removes the
@@ -122,7 +243,7 @@ can leave the receiver waiting; the runner does not retry or restart the console
 
 ## SD files
 
-Files (Ctrl+8) reads folders and downloads through the existing framed agent connection. It offers
+Files (Ctrl+5) reads folders and downloads through the existing framed agent connection. It offers
 Open folder, Up, Load more, Download and Cancel download. Directory replies contain up to 16 entries.
 Downloads use chunks of at most 64 KiB with a ten-second deadline per request. The desktop checks
 file size across chunks, refuses to overwrite a local destination and retains partial downloads on
@@ -153,7 +274,7 @@ support remains open.
 
 ## BSP hardware and telemetry
 
-Hardware (Ctrl+9) offers 19 fixed BSP readings and a timed notification-LED preview. Read hardware
+Inspect / Hardware (Ctrl+4, then Hardware) offers 19 fixed BSP readings and a timed notification-LED preview. Read hardware
 status queries the catalog one attribute at a time. Show BSP details displays raw values and errors.
 The main view shows the system bus reference, fan control state and explicit availability of thermals.
 
@@ -250,7 +371,7 @@ downloads remove the local file created for that request. They never replace an 
 `run_program` takes `program`, `until` and `out`, with optional `timeout_seconds` (default 60,
 maximum 600) and `settle_seconds` (default 2). It uses the shared runner and built-in uploader,
 saves a result bundle, and returns the outcome, logs location and any error. Calls run sequentially.
-Disconnect the desktop before using console tools because the agent serves one client at a time.
+Use Change console to return to console selection before using console tools, because the agent serves one client at a time.
 Starting the MCP server does not contact the console until a console tool is called. This repository
 supplies the server; it does not automatically register it in the current chat's tool list.
 
@@ -290,6 +411,7 @@ Requests from the PC, and the agent's replies:
 | `0x0b` ReadBsp | u32 attribute ID | `0x8b` | i32 BSP status, then exactly the catalog size on success |
 | `0x0c` PulseLed | u32 raw color, u32 duration ms | `0x8c` | i32 status, u32 request ticket (0 on error) |
 | `0x0d` BspLedStatus | none | `0x8d` | u32 ticket, u32 state, i32 last error, u32 requested color, u32 original byte, u32 requested duration ms |
+| `0x0f` CpuTimes | none | `0x8f` | u32 count (3), then per core 20 bytes: u32 status (0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable), u64 idle ticks, u64 idle start time (both 0 unless status is 0). Ticks are the PowerPC timebase, 62,156,250 Hz. Idle ticks cover finished idle periods; the start time is nonzero while the core's idle loop is running |
 
 Messages the agent sends on its own:
 
@@ -380,6 +502,7 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | `info` | Prints the agent's name, protocol version and the crash count |
 | `regions` | Prints the agent's permitted IOSU address ranges, exclusive ends and read methods; requires an agent with `MemoryRegions` support |
 | `led` | Prints the crash LED worker's state, last error, verified transition count and last verified byte; requires an updated agent |
+| `cpu [seconds]` | Prints each PowerPC core's busy percentage once a second (default 5 seconds); requires an updated agent |
 | `read <address> <length> [--out FILE]` | Prints a hex dump, or writes the raw bytes to `FILE`; reads over 0x10000 bytes take several requests |
 | `crash [--raw] [--elf FILE] [--file FILE]` | Prints the last crash as the crash screen shows it: title, detail, where, facts, the stack trace, the registers and MCP's crash count. `--raw` prints the crash number and the syslog text instead, `--elf` adds source lines from the program's ELF, `--file` reads the syslog text from `FILE` and does not connect |
 | `restart` | Restarts the console |
@@ -747,13 +870,25 @@ console has them.
   thumb stops following the end.
 - The sidebar shows connection state. Console shows agent diagnostics and both boot and lifetime crash counts when available.
 
-## Dashboard power controls and agent updates
+## Console power controls and agent updates
 
-Dashboard provides Reset console, Power off and Update agent. Each operation requires an explicit
+Console provides Reset console, Power off and Update agent. Each operation requires an explicit
 confirmation showing the connected console. Power off is a low-level IOSU shutdown; it does not ask
 Cafe OS applications to save or exit. It is enabled only for identified agent builds supporting the
-new command. An acknowledged power-off request pauses reconnection. Reset to Wii Mode remains
-disabled because the agent has no verified implementation of that launch path.
+new command. An acknowledged power-off request pauses reconnection.
+
+Reset to Wii Mode does not use the agent. After a confirmation it uploads `vwii-launch.wuhb`
+(`samples/vwii-launch`) through the built-in uploader, like a Launch run, and waits for the log line
+`vwii-launch: launching`. The launcher initializes WPAD, checks the screen with `CMPTCheckScreenState`
+and calls `CMPTLaunchMenu`, which starts the vWii System Menu through MCP. It never sets the screen
+type. If the check fails (for example no TV detected) or the call returns an error, the line never
+appears and the run times out after 30 seconds; the launcher's lines are in the run's `game.log`. The
+desktop stays disconnected afterwards because the agent does not run in Wii Mode. The launcher is found
+in `$WIIU_WII_MODE_DIR`, then `wii-mode/` next to the desktop, then `build/vwii-launch`. Build it with
+`powerpc-eabi-cmake -S samples/vwii-launch -B build/vwii-launch -G Ninja && cmake --build build/vwii-launch`
+inside the Wii U development shell. Hardware: a launch from `samples/vwii-launch` reached
+`MCP_EnterCompatMode()` and the vWii System Menu appeared on 2026-11-14; the desktop button itself
+has host tests only.
 
 Power off uses syscall `0x72(0)`. The captured zero-type branch at `0xffffde74..0xffffdf54`
 source-correlates with minute's power-off sequence; see the

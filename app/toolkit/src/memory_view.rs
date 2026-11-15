@@ -65,6 +65,7 @@ pub struct MemoryView {
     find_text_mode: bool,
     regions: Option<Vec<MemoryRegion>>,
     connected: bool,
+    tools_expanded: bool,
     request_id: u64,
     pending_id: Option<u64>,
     message: Option<String>,
@@ -358,6 +359,7 @@ impl MemoryView {
             find_text_mode: false,
             regions: None,
             connected: false,
+            tools_expanded: false,
             request_id: 0,
             pending_id: None,
             message: None,
@@ -802,6 +804,20 @@ impl Render for MemoryView {
                     .when(enabled, |button| {
                         button.on_click(cx.listener(|view, _, _, cx| view.page(1, cx)))
                     }),
+            )
+            .child(
+                button(
+                    "memory-tools-toggle",
+                    if self.tools_expanded {
+                        "Hide tools"
+                    } else {
+                        "More tools"
+                    },
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.tools_expanded = !view.tools_expanded;
+                    cx.notify();
+                })),
             );
         let mut controls = div()
             .flex()
@@ -908,7 +924,7 @@ impl Render for MemoryView {
             .p_4()
             .gap_3()
             .child(read_controls)
-            .child(controls);
+            .when(self.tools_expanded, |view| view.child(controls));
         if let Some(dump) = &self.dump {
             let changed = self
                 .compare_enabled
@@ -946,7 +962,7 @@ impl Render for MemoryView {
                     .child(message.clone()),
             );
         }
-        if !self.bookmarks.is_empty() {
+        if self.tools_expanded && !self.bookmarks.is_empty() {
             content =
                 content.child(
                     div()
@@ -991,7 +1007,9 @@ impl Render for MemoryView {
                         )),
                 );
         }
-        if let Some(regions) = &self.regions {
+        if self.tools_expanded
+            && let Some(regions) = &self.regions
+        {
             let description = format!(
                 "{} permitted IOSU memory region{} · reads are limited to agent-reported ranges",
                 regions.len(),
@@ -1003,7 +1021,7 @@ impl Render for MemoryView {
                     .text_color(theme::muted())
                     .child(description),
             );
-        } else {
+        } else if self.tools_expanded {
             content = content.child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Enter IOSU addresses only. Available reads depend on the agent and console state."));
         }
         if let (Some(dump), Some(offset)) = (&self.dump, self.inspect_offset)
@@ -1066,12 +1084,17 @@ impl Render for MemoryView {
             );
         }
         if self.dump.is_none() {
+            let guidance = if self.connected {
+                "Enter a permitted IOSU address and size, then choose Read."
+            } else {
+                "Connect to a console to read an IOSU memory range."
+            };
             return content.child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(empty_state("Read a memory range to inspect its bytes")),
+                    .child(empty_state(guidance)),
             );
         }
         content.child(

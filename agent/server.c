@@ -39,6 +39,28 @@
 #define SD_ENTRY_MAX (4 + 4 + 1 + MAX_SD_PATH)
 #define SD_LIST_BUFFER (12 + SD_LIST_LIMIT * SD_ENTRY_MAX)
 
+/*
+ * Cafe OS keeps one idle OSContext per core, tagged "iDlEcNtX", three in a row in coreinit's data,
+ * and adds the time the core spends idle to coretime[core] (docs/research.md, "CPU counters and
+ * per-core utilization"). They sit at 0x10055e90 in the coreinit this was measured on; elsewhere the
+ * start of the PowerPC application area is searched. That area, [0x10000000, 0x50000000), is read at
+ * physical effective + 0x40000000.
+ */
+#define CPU_CORES 3
+#define CPU_KNOWN_CONTEXTS 0x10055e90
+#define CPU_SEARCH_START 0x10000000
+#define CPU_SEARCH_END 0x10100000
+#define CPU_TAG_ALIGNMENT 0x10
+#define CPU_IDLE_CONTEXT_BYTES 0x320
+#define CPU_CORETIME_OFFSET 0x2e0
+#define CPU_STARTTIME_OFFSET 0x2f8
+#define CPU_TIMES_BYTES 0x20
+#define CPU_APP_EFFECTIVE_START 0x10000000
+#define CPU_APP_EFFECTIVE_END 0x50000000
+#define CPU_APP_PHYSICAL_DELTA 0x40000000
+#define CPU_READ_ATTEMPTS 4
+#define CPU_CORE_REPLY 20
+
 typedef enum {
 	METHOD_KERNEL = 0,
 	METHOD_LOADS = 1,
@@ -106,6 +128,117 @@ static void read_memory (const Range *range, uint32_t address, uint8_t *out, uin
 		read_through_kernel (address, out, length);
 	else
 		read_through_loads (address, out, length);
+}
+
+typedef void (*ReadFunction) (uint32_t address, uint8_t *out, uint32_t length);
+
+static const uint8_t idle_tag[8] = { 'i', 'D', 'l', 'E', 'c', 'N', 't', 'X' };
+
+/* Where the idle context of a core is readable, or a CPU_ status explaining why not */
+static uint32_t idle_context_address (uint32_t first, uint32_t core, uint32_t *physical)
+{
+	uint32_t effective = first + core * CPU_IDLE_CONTEXT_BYTES;
+	if (first < CPU_APP_EFFECTIVE_START || first >= CPU_APP_EFFECTIVE_END
+	    || effective > CPU_APP_EFFECTIVE_END - CPU_IDLE_CONTEXT_BYTES)
+		return CPU_NOT_FOUND;
+	*physical = effective + CPU_APP_PHYSICAL_DELTA;
+	return find_range (*physical, CPU_IDLE_CONTEXT_BYTES) ? CPU_OK : CPU_UNREADABLE;
+}
+
+static int has_idle_tag (const uint8_t *bytes)
+{
+	for (uint32_t i = 0; i < sizeof idle_tag; i++) {
+		if (bytes[i] != idle_tag[i])
+			return 0;
+	}
+	return 1;
+}
+
+/* Whether all cores' idle contexts are readable from first and carry the tag */
+static int idle_contexts_at (uint32_t first, ReadFunction read_loads)
+{
+	for (uint32_t core = 0; core < CPU_CORES; core++) {
+		uint32_t physical;
+		uint8_t tag[sizeof idle_tag];
+		if (idle_context_address (first, core, &physical) != CPU_OK)
+			return 0;
+		read_loads (physical, tag, sizeof tag);
+		if (!has_idle_tag (tag))
+			return 0;
+	}
+	return 1;
+}
+
+/* The address of core 0's idle context, or 0. Tries the last one found, the known one, then searches. */
+static uint32_t locate_idle_contexts (ReadFunction read_loads)
+{
+	static uint32_t found;
+	if (found && idle_contexts_at (found, read_loads))
+		return found;
+	found = 0;
+	if (idle_contexts_at (CPU_KNOWN_CONTEXTS, read_loads))
+		return found = CPU_KNOWN_CONTEXTS;
+	for (uint32_t block = CPU_SEARCH_START; block < CPU_SEARCH_END; block += CHUNK_SIZE) {
+		read_loads (block + CPU_APP_PHYSICAL_DELTA, chunk, CHUNK_SIZE);
+		for (uint32_t offset = 0; offset < CHUNK_SIZE; offset += CPU_TAG_ALIGNMENT) {
+			if (has_idle_tag (chunk + offset) && idle_contexts_at (block + offset, read_loads))
+				return found = block + offset;
+		}
+	}
+	return 0;
+}
+
+/*
+ * One core's idle time: coretime[core] and starttime of its idle context, in PowerPC timebase
+ * ticks. starttime is nonzero while the idle context is running; its running part is not yet in
+ * coretime. The pair is read until two reads agree, since the kernel updates it from the core.
+ */
+static uint32_t read_idle_times (uint32_t first, uint32_t core, ReadFunction read_loads,
+				 uint64_t *coretime, uint64_t *start)
+{
+	uint32_t context;
+	uint32_t status = idle_context_address (first, core, &context);
+	if (status != CPU_OK)
+		return status;
+	uint8_t tag[sizeof idle_tag];
+	read_loads (context, tag, sizeof tag);
+	if (!has_idle_tag (tag))
+		return CPU_BAD_TAG;
+	uint8_t reads[2][CPU_TIMES_BYTES];
+	for (uint32_t attempt = 0; attempt < CPU_READ_ATTEMPTS; attempt++) {
+		read_loads (context + CPU_CORETIME_OFFSET, reads[0], CPU_TIMES_BYTES);
+		read_loads (context + CPU_CORETIME_OFFSET, reads[1], CPU_TIMES_BYTES);
+		uint32_t same = 1;
+		for (uint32_t i = 0; i < CPU_TIMES_BYTES; i++)
+			same &= reads[0][i] == reads[1][i];
+		if (!same)
+			continue;
+		const uint8_t *slot = reads[0] + core * 8;
+		*coretime = (uint64_t) get_u32 (slot) << 32 | get_u32 (slot + 4);
+		const uint8_t *begun = reads[0] + (CPU_STARTTIME_OFFSET - CPU_CORETIME_OFFSET);
+		*start = (uint64_t) get_u32 (begun) << 32 | get_u32 (begun + 4);
+		return CPU_OK;
+	}
+	return CPU_UNSTABLE;
+}
+
+/* One 20-byte reply entry per core: u32 status, u64 coretime, u64 starttime */
+static void cpu_times (uint8_t *reply, ReadFunction read_loads)
+{
+	uint32_t first = locate_idle_contexts (read_loads);
+	for (uint32_t core = 0; core < CPU_CORES; core++) {
+		uint8_t *entry = reply + core * CPU_CORE_REPLY;
+		uint64_t coretime = 0, start = 0;
+		uint32_t status = first ? read_idle_times (first, core, read_loads, &coretime, &start)
+					: CPU_NOT_FOUND;
+		if (status != CPU_OK)
+			coretime = start = 0;
+		put_u32 (entry, status);
+		put_u32 (entry + 4, coretime >> 32);
+		put_u32 (entry + 8, coretime);
+		put_u32 (entry + 12, start >> 32);
+		put_u32 (entry + 16, start);
+	}
 }
 
 static int send_header (int client, uint8_t type, uint32_t payload_length)
@@ -197,6 +330,15 @@ static int handle_memory_regions (int client)
 			return -1;
 	}
 	return 0;
+}
+
+static int handle_cpu_times (int client)
+{
+	uint8_t reply[CPU_CORES * CPU_CORE_REPLY];
+	cpu_times (reply, read_through_loads);
+	if (send_with_word (client, REPLY_CPU_TIMES, CPU_CORES, sizeof reply) < 0)
+		return -1;
+	return net_send_all (client, reply, sizeof reply);
 }
 
 static int handle_read_bsp (int client, const uint8_t *payload)
@@ -723,6 +865,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_bsp_led_status (client);
 	case REQUEST_POWER_OFF:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
+	case REQUEST_CPU_TIMES:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_cpu_times (client);
 	case REQUEST_LIST_SD:
 		return handle_list_sd (client, payload, length);
 	case REQUEST_READ_SD:
