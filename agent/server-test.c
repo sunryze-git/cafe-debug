@@ -88,6 +88,11 @@ int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket)
 	return 0;
 }
 
+int led_pulse_restore (uint32_t ticket)
+{
+	return ticket == 7 ? 0 : LED_PULSE_INVALID;
+}
+
 void led_pulse_status (LedPulseStatus *status)
 {
 	*status = (LedPulseStatus) { 7, LED_PULSE_RESTORED, 0, 0x20, 0x08, 1000 };
@@ -198,6 +203,22 @@ int main (void)
 	assert (handle_request (42, REQUEST_BSP_LED_STATUS, 0, 0) == 0);
 	assert (output[3] == REPLY_BSP_LED_STATUS && get_u32 (output + 4) == 24);
 	assert (get_u32 (output + 8) == 7 && get_u32 (output + 12) == LED_PULSE_RESTORED);
+	put_u32 (bsp_payload, 7);
+	used = 0;
+	assert (handle_request (42, REQUEST_RESTORE_LED, bsp_payload, 4) == 0);
+	assert (used == HEADER_SIZE + 4 && output[3] == REPLY_RESTORE_LED && get_u32 (output + 4) == 4);
+	assert (get_u32 (output + HEADER_SIZE) == 0);
+	put_u32 (bsp_payload, 8);
+	used = 0;
+	assert (handle_request (42, REQUEST_RESTORE_LED, bsp_payload, 4) == 0);
+	assert (output[3] == REPLY_RESTORE_LED);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == LED_PULSE_INVALID);
+	static const uint32_t bad_restore_lengths[] = { 0, 3, 8 };
+	for (uint32_t i = 0; i < sizeof bad_restore_lengths / sizeof bad_restore_lengths[0]; i++) {
+		used = 0;
+		assert (handle_request (42, REQUEST_RESTORE_LED, bsp_payload, bad_restore_lengths[i]) == 0);
+		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	}
 	used = 0;
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 1) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
@@ -206,7 +227,7 @@ int main (void)
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
 	fail_send = 0;
 	assert (used == 0);
-	assert (handle_request (42, 0x10, 0, 0) == 0);
+	assert (handle_request (42, 0x11, 0, 0) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_UNKNOWN_TYPE);
 	used = 0;
 

@@ -18,7 +18,7 @@
 
 #define LED_BLUE 0x20
 #define LED_RED 0x08
-#define LED_PURPLE 0x28
+#define LED_BITS 0x3fu
 #define STATUS_RETRY_US 1000
 #define LED_READBACK_MISMATCH -1001
 
@@ -31,6 +31,8 @@ volatile uint32_t led_value;
 
 static volatile LedPulseStatus pulse_status;
 static volatile uint32_t pulse_revision;
+/* Written only by the server thread; tickets skip zero, so 0 asks for nothing. */
+static volatile uint32_t pulse_restore_ticket;
 
 static void publication_barrier (void)
 {
@@ -76,8 +78,8 @@ void led_pulse_status (LedPulseStatus *status)
 
 int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket)
 {
-	if (!ticket || (color != LED_BLUE && color != LED_RED && color != LED_PURPLE)
-		|| duration_ms < 100 || duration_ms > 5000)
+	if (!ticket || (color & ~LED_BITS)
+		|| (duration_ms && (duration_ms < 100 || duration_ms > 5000)))
 		return LED_PULSE_INVALID;
 	if (crash_number || led_state != LED_WAITING)
 		return LED_PULSE_UNAVAILABLE;
@@ -103,6 +105,17 @@ int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket)
 		return LED_PULSE_UNAVAILABLE;
 	}
 	*ticket = status.ticket;
+	return 0;
+}
+
+int led_pulse_restore (uint32_t ticket)
+{
+	LedPulseStatus status;
+	led_pulse_status (&status);
+	if (status.ticket != ticket
+		|| (status.state != LED_PULSE_QUEUED && status.state != LED_PULSE_ACTIVE))
+		return LED_PULSE_INVALID;
+	pulse_restore_ticket = ticket;
 	return 0;
 }
 
@@ -210,12 +223,27 @@ static void pulse_failed (Led *led, LedPulseStatus *status, int error, int resto
 	stop_after_error (led, error, (uint8_t) status->original, restore);
 }
 
+static int restore_requested (const LedPulseStatus *status)
+{
+	return pulse_restore_ticket == status->ticket;
+}
+
+static void finish_pulse (Led *led, LedPulseStatus *status, uint32_t state)
+{
+	led_close (led);
+	status->state = state;
+	publish_pulse (status);
+}
+
 static void run_pulse (LedPulseStatus *status)
 {
 	Led led = { -1, 0 };
 	if (crash_number) {
-		status->state = LED_PULSE_CANCELLED;
-		publish_pulse (status);
+		finish_pulse (&led, status, LED_PULSE_CANCELLED);
+		return;
+	}
+	if (restore_requested (status)) {
+		finish_pulse (&led, status, LED_PULSE_RESTORED);
 		return;
 	}
 	int result = led_open (&led);
@@ -228,30 +256,32 @@ static void run_pulse (LedPulseStatus *status)
 	status->original = original;
 	led_value = original;
 	if (crash_number) {
-		led_close (&led);
-		status->state = LED_PULSE_CANCELLED;
-		publish_pulse (status);
+		finish_pulse (&led, status, LED_PULSE_CANCELLED);
 		return;
 	}
 	status->state = LED_PULSE_ACTIVE;
 	publish_pulse (status);
+	if (crash_number || restore_requested (status)) {
+		finish_pulse (&led, status, crash_number ? LED_PULSE_CANCELLED : LED_PULSE_RESTORED);
+		return;
+	}
 	result = write_and_verify (&led, (uint8_t) status->color);
 	if (result)
 		pulse_failed (&led, status, result, 1);
 	led_value = status->color;
+	int hold = status->duration_ms == 0;
 	uint32_t remaining = status->duration_ms * 1000;
-	while (remaining && !crash_number) {
-		uint32_t delay = remaining < POLL_US ? remaining : POLL_US;
+	while ((hold || remaining) && !crash_number && !restore_requested (status)) {
+		uint32_t delay = hold || remaining > POLL_US ? POLL_US : remaining;
 		mcp_usleep (delay);
-		remaining -= delay;
+		if (!hold)
+			remaining -= delay;
 	}
 	result = write_and_verify (&led, original);
 	if (result)
 		pulse_failed (&led, status, result, 0);
 	led_value = original;
-	led_close (&led);
-	status->state = crash_number ? LED_PULSE_CANCELLED : LED_PULSE_RESTORED;
-	publish_pulse (status);
+	finish_pulse (&led, status, crash_number ? LED_PULSE_CANCELLED : LED_PULSE_RESTORED);
 }
 
 int led_run (void *argument)

@@ -118,6 +118,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Bsp(BspCommand::LedPulse { color, duration_ms }) => {
             bsp::pulse(&mut client, color, duration_ms)
         }
+        Command::Bsp(BspCommand::LedRestore { ticket }) => bsp::restore(&mut client, ticket),
         Command::Bsp(BspCommand::LedStatus) => bsp::status(&mut client),
         Command::Watch => watch(&mut client),
         Command::Help => Ok(()),

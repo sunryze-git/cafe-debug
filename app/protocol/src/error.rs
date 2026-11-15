@@ -94,7 +94,7 @@ impl fmt::Display for Error {
             }
             Error::InvalidBspPulse { color, duration_ms } => write!(
                 f,
-                "unsupported LED pulse color {color:#x} or duration {duration_ms} ms (allowed colors: 0x20, 0x08, 0x28; duration: 100..=5000 ms)"
+                "unsupported LED pulse color {color:#x} or duration {duration_ms} ms (allowed colors: 0x00..=0x3f; duration: 0 to hold, or 100..=5000 ms)"
             ),
         }
     }

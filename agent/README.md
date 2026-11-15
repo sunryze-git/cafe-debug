@@ -11,9 +11,10 @@ the worker state, last error, verified transitions and last readback through pro
 The LED is unchanged before a crash. The [controller research](../docs/architecture/research-groups/12-system-controllers.md#10-toolkit-crash-led-investigation-2026-11-13)
 records the source comparison and hardware test.
 
-`bsp.c` adds 19 fixed read/query attributes through `/dev/bsp`. `led.c` also accepts queued, timed
-notification-LED previews before a crash. The same LED worker saves/restores the original byte,
-verifies writes and gives crash indication priority. The updated RPX was installed on 2026-11-14 and all 19 reads succeeded on the console.
+`bsp.c` adds 19 fixed read/query attributes through `/dev/bsp`. `led.c` also accepts queued
+notification-LED previews before a crash: any byte from `0x00` to `0x3f`, for 100 to 5000 ms or held
+until `RestoreLed`, which can also end a timed preview early. The same LED worker saves/restores the
+original byte, verifies writes and gives crash indication priority. The updated RPX was installed on 2026-11-14 and all 19 reads succeeded on the console.
 Manual LED previews remain host-tested only. SD reads currently fail because `/vol/external01`
 is not mounted visibly to the agent after reboot. See the [deployment checkpoint](../docs/research-resume.md).
 

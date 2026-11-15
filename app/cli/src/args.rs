@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use logs::Ports;
 use protocol::{
-    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, DEFAULT_CONSOLE, DEFAULT_PORT,
+    BSP_LED_BLUE, BSP_LED_MASK, BSP_LED_ORANGE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute,
+    DEFAULT_CONSOLE, DEFAULT_PORT,
 };
 pub use runner::RunOptions;
 
@@ -32,7 +33,10 @@ commands:
   sd get <path> <file>           read an SD card file into a new local file
   bsp list                       show the fixed BSP attribute catalog (offline)
   bsp read <name>                read one BSP attribute as raw bytes
-  bsp led pulse <color> [ms]     queue a blue, red or purple LED pulse (default 1000 ms)
+  bsp led pulse <color> [ms|hold]
+                                 queue an LED pulse: blue, red, purple, orange or raw 0x00..0x3f,
+                                 for 100..5000 ms (default 1000) or held until restored
+  bsp led restore <ticket>       restore the original LED byte of a queued or active pulse now
   bsp led status                 show the last LED pulse state
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
@@ -91,8 +95,17 @@ pub enum SdCommand {
 #[derive(Debug, PartialEq, Eq)]
 pub enum BspCommand {
     List,
-    Read { attribute: BspAttribute },
-    LedPulse { color: u32, duration_ms: u32 },
+    Read {
+        attribute: BspAttribute,
+    },
+    /// `duration_ms` 0 holds the color until restored
+    LedPulse {
+        color: u32,
+        duration_ms: u32,
+    },
+    LedRestore {
+        ticket: u32,
+    },
     LedStatus,
 }
 
@@ -231,16 +244,23 @@ fn parse_bsp(arguments: &[String]) -> Result<Command, String> {
         }
         [led, action, color, duration] if led == "led" && action == "pulse" => {
             let color = parse_bsp_color(color)?;
-            let duration_ms = duration
-                .parse::<u32>()
-                .map_err(|_| "pulse duration must be an integer from 100 to 5000 ms")?;
-            if !(100..=5000).contains(&duration_ms) {
-                return Err("pulse duration must be from 100 to 5000 ms".into());
-            }
+            let duration_ms = match duration.as_str() {
+                "hold" => 0,
+                duration => duration
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|duration_ms| (100..=5000).contains(duration_ms))
+                    .ok_or("pulse duration must be `hold` or an integer from 100 to 5000 ms")?,
+            };
             Ok(Command::Bsp(BspCommand::LedPulse { color, duration_ms }))
         }
+        [led, action, ticket] if led == "led" && action == "restore" => {
+            let ticket = parse_number(ticket)?;
+            Ok(Command::Bsp(BspCommand::LedRestore { ticket }))
+        }
         _ => Err(
-            "expected `bsp list`, `bsp read NAME`, `bsp led pulse COLOR [MS]`, or `bsp led status`"
+            "expected `bsp list`, `bsp read NAME`, `bsp led pulse COLOR [MS|hold]`, \
+`bsp led restore TICKET`, or `bsp led status`"
                 .into(),
         ),
     }
@@ -251,7 +271,14 @@ fn parse_bsp_color(color: &str) -> Result<u32, String> {
         "blue" => Ok(BSP_LED_BLUE),
         "red" => Ok(BSP_LED_RED),
         "purple" => Ok(BSP_LED_PURPLE),
-        _ => Err("LED pulse color must be blue, red, or purple".into()),
+        "orange" => Ok(BSP_LED_ORANGE),
+        raw => parse_number(raw)
+            .ok()
+            .filter(|value| value & !BSP_LED_MASK == 0)
+            .ok_or_else(|| {
+                "LED pulse color must be blue, red, purple, orange, or a value from 0x00 to 0x3f"
+                    .into()
+            }),
     }
 }
 
@@ -741,16 +768,46 @@ mod tests {
             })
         );
         assert_eq!(
+            parse_words("bsp led pulse orange hold", None)
+                .unwrap()
+                .command,
+            Command::Bsp(BspCommand::LedPulse {
+                color: BSP_LED_ORANGE,
+                duration_ms: 0
+            })
+        );
+        for (word, color) in [("0x3f", 0x3f), ("0x00", 0), ("12", 12)] {
+            assert_eq!(
+                parse_words(&format!("bsp led pulse {word} 100"), None)
+                    .unwrap()
+                    .command,
+                Command::Bsp(BspCommand::LedPulse {
+                    color,
+                    duration_ms: 100
+                })
+            );
+        }
+        assert_eq!(
+            parse_words("bsp led restore 0x2a", None).unwrap().command,
+            Command::Bsp(BspCommand::LedRestore { ticket: 42 })
+        );
+        assert_eq!(
             parse_words("bsp led status", None).unwrap().command,
             Command::Bsp(BspCommand::LedStatus)
         );
         for line in [
             "bsp read unknown",
             "bsp led pulse green",
+            "bsp led pulse 0x40",
+            "bsp led pulse 64",
+            "bsp led pulse red 0",
             "bsp led pulse red 99",
             "bsp led pulse red 5001",
             "bsp led pulse red nope",
             "bsp led pulse",
+            "bsp led restore",
+            "bsp led restore nope",
+            "bsp led restore 1 2",
             "bsp led status extra",
             "bsp",
         ] {

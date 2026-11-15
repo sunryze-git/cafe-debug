@@ -47,8 +47,11 @@ typedef struct {
 	uint32_t duration_ms;
 } LedPulseStatus;
 
-/* One server producer queues a blue/red/purple pulse for 100..5000 ms. */
+/* One server producer queues a pulse of any LED bits (0x00..0x3f) for 100..5000 ms, or 0 to hold
+   until restored. */
 int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket);
+/* Asks the worker to restore the original byte of the queued or active pulse `ticket` early. */
+int led_pulse_restore (uint32_t ticket);
 void led_pulse_status (LedPulseStatus *status);
 
 /* Sole LED writer: handles queued pulses, then crash alternation until a BSP error or restart. */

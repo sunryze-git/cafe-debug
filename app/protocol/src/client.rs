@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    BSP_LED_BLUE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime,
-    LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH, MemoryRead,
-    MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead,
+    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, LedStatus, LogFile, LogList,
+    LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH, MemoryRead, MemoryRegion, Message, Request,
+    SD_LIST_LIMIT, SdList, SdRead,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -210,15 +210,24 @@ impl Client {
         }
     }
 
+    /// Queues an LED preview; `duration_ms` 0 holds it until `restore_led` or a crash
     pub fn pulse_led(&mut self, color: u32, duration_ms: u32) -> Result<u32, Error> {
-        if !matches!(color, BSP_LED_BLUE | BSP_LED_RED | BSP_LED_PURPLE)
-            || !(100..=5000).contains(&duration_ms)
+        if color & !BSP_LED_MASK != 0 || (duration_ms != 0 && !(100..=5000).contains(&duration_ms))
         {
             return Err(Error::InvalidBspPulse { color, duration_ms });
         }
         match self.request(Request::PulseLed { color, duration_ms })? {
             Message::LedPulse { status: 0, ticket } => Ok(ticket),
             Message::LedPulse { status, .. } => Err(Error::BspStatus { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Asks the agent to restore the original LED byte of a queued or active preview now
+    pub fn restore_led(&mut self, ticket: u32) -> Result<(), Error> {
+        match self.request(Request::RestoreLed { ticket })? {
+            Message::LedRestore { status: 0 } => Ok(()),
+            Message::LedRestore { status } => Err(Error::BspStatus { status }),
             other => Err(unexpected(&other)),
         }
     }

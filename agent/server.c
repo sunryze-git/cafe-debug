@@ -367,6 +367,12 @@ static int handle_pulse_led (int client, const uint8_t *payload)
 	return net_send_all (client, reply, sizeof reply);
 }
 
+static int handle_restore_led (int client, const uint8_t *payload)
+{
+	int status = led_pulse_restore (get_u32 (payload));
+	return send_with_word (client, REPLY_RESTORE_LED, (uint32_t) status, 0);
+}
+
 static int handle_bsp_led_status (int client)
 {
 	LedPulseStatus status;
@@ -863,6 +869,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : handle_pulse_led (client, payload);
 	case REQUEST_BSP_LED_STATUS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_bsp_led_status (client);
+	case REQUEST_RESTORE_LED:
+		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_restore_led (client, payload);
 	case REQUEST_POWER_OFF:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
 	case REQUEST_CPU_TIMES:

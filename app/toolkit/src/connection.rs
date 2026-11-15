@@ -927,6 +927,7 @@ mod tests {
                 }
                 Wire::ReadBsp { .. }
                 | Wire::PulseLed { .. }
+                | Wire::RestoreLed { .. }
                 | Wire::BspLedStatus
                 | Wire::CpuTimes => Message::Error(protocol::ErrorCode::UnknownType),
                 Wire::Restart => Message::Restarting,

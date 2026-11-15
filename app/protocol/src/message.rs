@@ -23,6 +23,7 @@ pub mod kind {
     pub const BSP_LED_STATUS: u8 = 0x0d;
     pub const POWER_OFF: u8 = 0x0e;
     pub const CPU_TIMES: u8 = 0x0f;
+    pub const RESTORE_LED: u8 = 0x10;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -38,6 +39,7 @@ pub mod kind {
     pub const BSP_LED_STATUS_REPLY: u8 = 0x8d;
     pub const POWERING_OFF_REPLY: u8 = 0x8e;
     pub const CPU_TIMES_REPLY: u8 = 0x8f;
+    pub const RESTORE_LED_REPLY: u8 = 0x90;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -65,6 +67,9 @@ const CPU_CORE_SIZE: usize = 20;
 pub const BSP_LED_BLUE: u32 = 0x20;
 pub const BSP_LED_RED: u32 = 0x08;
 pub const BSP_LED_PURPLE: u32 = 0x28;
+pub const BSP_LED_ORANGE: u32 = 0x02;
+/// Blue, red and orange on (0x20, 0x08, 0x02) and blink (0x10, 0x04, 0x01) bits
+pub const BSP_LED_MASK: u32 = 0x3f;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -310,9 +315,13 @@ pub enum Request {
     ReadBsp {
         id: u32,
     },
+    /// `duration_ms` 0 holds the color until `RestoreLed`
     PulseLed {
         color: u32,
         duration_ms: u32,
+    },
+    RestoreLed {
+        ticket: u32,
     },
     BspLedStatus,
     CpuTimes,
@@ -397,6 +406,7 @@ pub enum Message {
     SdRead(SdRead),
     BspRead { status: i32, bytes: Vec<u8> },
     LedPulse { status: i32, ticket: u32 },
+    LedRestore { status: i32 },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
     Crash { number: u32 },
@@ -588,6 +598,9 @@ impl Request {
                 payload.extend_from_slice(&duration_ms.to_be_bytes());
                 Frame::new(kind::PULSE_LED, payload)
             }
+            Request::RestoreLed { ticket } => {
+                Frame::new(kind::RESTORE_LED, ticket.to_be_bytes().to_vec())
+            }
             Request::BspLedStatus => Frame::new(kind::BSP_LED_STATUS, Vec::new()),
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
         }
@@ -652,6 +665,9 @@ impl Request {
                 color: word(&frame.payload),
                 duration_ms: word(&frame.payload[4..]),
             }),
+            (kind::RESTORE_LED, 4) => Ok(Request::RestoreLed {
+                ticket: word(&frame.payload),
+            }),
             (kind::BSP_LED_STATUS, 0) => Ok(Request::BspLedStatus),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
             (
@@ -668,7 +684,9 @@ impl Request {
                 _,
             ) => Err(bad_payload(frame)),
             (kind::LIST_SD | kind::READ_SD, _) => Err(bad_payload(frame)),
-            (kind::READ_BSP | kind::PULSE_LED | kind::BSP_LED_STATUS, _) => Err(bad_payload(frame)),
+            (kind::READ_BSP | kind::PULSE_LED | kind::RESTORE_LED | kind::BSP_LED_STATUS, _) => {
+                Err(bad_payload(frame))
+            }
             (other, _) => Err(Error::UnknownType(other)),
         }
     }
@@ -784,6 +802,9 @@ impl Message {
                 let mut payload = status.to_be_bytes().to_vec();
                 payload.extend_from_slice(&if *status == 0 { *ticket } else { 0 }.to_be_bytes());
                 Frame::new(kind::PULSE_LED_REPLY, payload)
+            }
+            Message::LedRestore { status } => {
+                Frame::new(kind::RESTORE_LED_REPLY, status.to_be_bytes().to_vec())
             }
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
@@ -982,6 +1003,9 @@ impl Message {
                 }
                 Ok(Message::LedPulse { status, ticket })
             }
+            kind::RESTORE_LED_REPLY if payload.len() == 4 => Ok(Message::LedRestore {
+                status: i32::from_be_bytes(payload[..4].try_into().unwrap()),
+            }),
             kind::BSP_LED_STATUS_REPLY if payload.len() == BSP_LED_STATUS_SIZE => {
                 let state = match word(&payload[4..]) {
                     0 => BspLedState::Idle,
@@ -1018,6 +1042,7 @@ impl Message {
             | kind::READ_SD_REPLY
             | kind::READ_BSP_REPLY
             | kind::PULSE_LED_REPLY
+            | kind::RESTORE_LED_REPLY
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
@@ -1100,6 +1125,11 @@ mod tests {
             color: BSP_LED_BLUE,
             duration_ms: 1000,
         });
+        request_round_trip(Request::PulseLed {
+            color: BSP_LED_MASK,
+            duration_ms: 0,
+        });
+        request_round_trip(Request::RestoreLed { ticket: 0x1234 });
         request_round_trip(Request::BspLedStatus);
     }
 
@@ -1413,6 +1443,8 @@ mod tests {
             status: -5,
             ticket: 0,
         });
+        message_round_trip(Message::LedRestore { status: 0 });
+        message_round_trip(Message::LedRestore { status: -1004 });
         message_round_trip(Message::BspLedStatus(BspLedStatus {
             ticket: 1,
             state: BspLedState::Active,
@@ -1471,6 +1503,14 @@ mod tests {
             .to_frame(),
             Frame::new(0x8c, vec![0, 0, 0, 0, 0, 0, 0, 7])
         );
+        assert_eq!(
+            Request::RestoreLed { ticket: 7 }.to_frame(),
+            Frame::new(0x10, vec![0, 0, 0, 7])
+        );
+        assert_eq!(
+            Message::LedRestore { status: -1004 }.to_frame(),
+            Frame::new(0x90, vec![0xff, 0xff, 0xfc, 0x14])
+        );
         let status = BspLedStatus {
             ticket: 7,
             state: BspLedState::Active,
@@ -1491,6 +1531,8 @@ mod tests {
             Frame::new(0x8b, vec![0xff, 0xff, 0xff, 0xfb, 1]),
             Frame::new(0x8c, vec![0; 7]),
             Frame::new(0x8c, vec![0, 0, 0, 1, 0, 0, 0, 1]),
+            Frame::new(0x90, vec![0; 3]),
+            Frame::new(0x90, vec![0; 5]),
             Frame::new(0x8d, vec![0; 23]),
             Frame::new(
                 0x8d,
@@ -1516,6 +1558,12 @@ mod tests {
             Request::from_frame(&Frame::new(0x0d, vec![0])),
             Err(Error::BadPayload { .. })
         ));
+        for length in [0, 3, 8] {
+            assert!(matches!(
+                Request::from_frame(&Frame::new(0x10, vec![0; length])),
+                Err(Error::BadPayload { .. })
+            ));
+        }
     }
 
     #[test]

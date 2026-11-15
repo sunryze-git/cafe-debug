@@ -320,10 +320,15 @@ core utilization. The sizes and operation support match the captured descriptor 
 | 18 | `fan_mode` | `GPIO/FanSpeed` | 4 |
 | 19 | `fan_power` | `GPIO/FanPower` | 4 |
 
-LED previews accept blue (`0x20`), red (`0x08`) or purple (`0x28`) for a requested 100–5000 ms. The
+LED previews accept any byte from `0x00` to `0x3f` for 100 to 5000 ms, or duration 0 to hold it until
+restored. The bits are blue on `0x20`, blue blink `0x10`, red on `0x08`, red blink `0x04`, orange on
+`0x02` and orange blink `0x01`; a blink shows only with its color bit set (from the
+[wiiubrew /dev/bsp SMC page](https://wiiubrew.org/wiki//dev/bsp/SMC), not verified on hardware). The
 server queues the request to the existing LED worker. That worker saves the original byte, writes
-and reads back the requested value, then restores and verifies the original. It checks for a crash
-between sleep slices; crash indication takes priority. Queued/active previews reject another request.
+and reads back the requested value, then restores and verifies the original. `RestoreLed` with the
+pulse's ticket ends a queued, timed or held preview early; a queued one is never written. The worker
+checks for a crash and a restore request between sleep slices; crash indication takes priority.
+Queued/active previews reject another request.
 A BSP failure disables further LED writes after the permitted restoration attempt. The worker
 continues independently of the client connection. Pulse duration is simulated in host tests and has
 not been measured on hardware. Pause monitoring before using the desktop LED controls.
@@ -333,12 +338,14 @@ app/target/debug/wiiu-debug bsp list
 app/target/debug/wiiu-debug bsp read system_clock
 app/target/debug/wiiu-debug bsp read fan_mode
 app/target/debug/wiiu-debug bsp led pulse blue 1000
+app/target/debug/wiiu-debug bsp led pulse 0x22 hold
+app/target/debug/wiiu-debug bsp led restore 2
 app/target/debug/wiiu-debug bsp led status
 ```
 
-`bsp list` is an offline catalog. The other commands contact the console; `bsp led pulse` changes its
-physical LED. There is no arbitrary BSP write, fan setter, clock setter, power/reset, EEPROM or boot
-control in these new BSP requests. All 19 reads succeeded on the deployed agent on 2026-11-14,
+`bsp list` is an offline catalog. The other commands contact the console; `bsp led pulse` and
+`bsp led restore` change its physical LED. There is no arbitrary BSP write, fan setter, clock
+setter, power/reset, EEPROM or boot control in these new BSP requests. All 19 reads succeeded on the deployed agent on 2026-11-14,
 and live clock/fan-state graphs were displayed. Manual LED previews remain host-tested only.
 
 ## AI client connection
@@ -409,9 +416,10 @@ Requests from the PC, and the agent's replies:
 | `0x09` ListSd | u32 offset, u16 limit (16), u8 path length, path | `0x89` | u32 status, u32 next offset (`0xffffffff` for end), u32 count, then per entry u32 size, u32 directory flag (0 or 1), u8 name length, name |
 | `0x0a` ReadSd | u32 offset, u32 length (at most 0x10000), u8 path length, path | `0x8a` | u32 status; on success u32 whole-file size and requested bytes, fewer at EOF |
 | `0x0b` ReadBsp | u32 attribute ID | `0x8b` | i32 BSP status, then exactly the catalog size on success |
-| `0x0c` PulseLed | u32 raw color, u32 duration ms | `0x8c` | i32 status, u32 request ticket (0 on error) |
+| `0x0c` PulseLed | u32 raw color (`0x00..0x3f`), u32 duration ms (100..5000, or 0 to hold until restored) | `0x8c` | i32 status, u32 request ticket (0 on error) |
 | `0x0d` BspLedStatus | none | `0x8d` | u32 ticket, u32 state, i32 last error, u32 requested color, u32 original byte, u32 requested duration ms |
 | `0x0f` CpuTimes | none | `0x8f` | u32 count (3), then per core 20 bytes: u32 status (0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable), u64 idle ticks, u64 idle start time (both 0 unless status is 0). Ticks are the PowerPC timebase, 62,156,250 Hz. Idle ticks cover finished idle periods; the start time is nonzero while the core's idle loop is running |
+| `0x10` RestoreLed | u32 ticket | `0x90` | i32 status: 0 when the ticket's queued or active pulse will restore the original byte, `-1004` otherwise |
 
 Messages the agent sends on its own:
 
@@ -424,10 +432,10 @@ SD replies use status 0 for success and 1 for a refused path. Other statuses pre
 word. A failed list has count 0 and next offset `0xffffffff`; a failed read contains only the status.
 
 BSP nonzero statuses preserve signed handler errors. Unknown attribute IDs return `-1002`.
-LED errors are `-1003` busy, `-1004` invalid parameters, and `-1005` unavailable after a crash or
-worker failure. Pulse states are 0 idle, 1 queued, 2 active, 3 restored, 4 failed and 5 cancelled.
-The original byte becomes valid after the worker has read it; a request cancelled before starting
-can leave that field zero. Tickets skip zero on wrap.
+LED errors are `-1003` busy, `-1004` invalid parameters or a restore ticket that is not queued or
+active, and `-1005` unavailable after a crash or worker failure. Pulse states are 0 idle, 1 queued,
+2 active, 3 restored, 4 failed and 5 cancelled. The original byte becomes valid after the worker has
+read it; a request cancelled or restored before starting can leave that field zero. Tickets skip zero on wrap.
 
 ### Readable ranges
 
@@ -510,7 +518,8 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | `archive fetch <dir>` | Copies every listed file into `<dir>` (created when missing), reading each in requests of 0x10000 bytes, and prints the lifetime count of fatal errors from `meta.bin` |
 | `bsp list` | Prints the fixed BSP catalog without connecting |
 | `bsp read <name>` | Reads one named BSP value as raw bytes |
-| `bsp led pulse <blue\|red\|purple> [ms]` | Queues a temporary LED preview (default 1000 ms), returning its ticket |
+| `bsp led pulse <color> [ms\|hold]` | Queues an LED preview of `blue`, `red`, `purple`, `orange` or a raw `0x00..0x3f` byte for 100..5000 ms (default 1000) or held until restored, returning its ticket |
+| `bsp led restore <ticket>` | Restores the original LED byte of that queued or active preview now |
 | `bsp led status` | Reads the LED preview state and error |
 | `sd list [path]` | Lists SD entries, following directory pages; defaults to `/vol/external01` |
 | `sd get <path> <file>` | Downloads an SD file into a new local file |

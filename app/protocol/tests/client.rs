@@ -100,6 +100,24 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
             }],
         ),
         (
+            Request::PulseLed {
+                color: 0x3f,
+                duration_ms: 0,
+            },
+            vec![Message::LedPulse {
+                status: 0,
+                ticket: 12,
+            }],
+        ),
+        (
+            Request::RestoreLed { ticket: 12 },
+            vec![Message::LedRestore { status: 0 }],
+        ),
+        (
+            Request::RestoreLed { ticket: 11 },
+            vec![Message::LedRestore { status: -1004 }],
+        ),
+        (
             Request::BspLedStatus,
             vec![Message::BspLedStatus(BspLedStatus {
                 ticket: 11,
@@ -121,6 +139,12 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
         Err(Error::BspStatus { status: -7 })
     ));
     assert_eq!(client.pulse_led(BSP_LED_BLUE, 250).unwrap(), 11);
+    assert_eq!(client.pulse_led(0x3f, 0).unwrap(), 12);
+    client.restore_led(12).unwrap();
+    assert!(matches!(
+        client.restore_led(11),
+        Err(Error::BspStatus { status: -1004 })
+    ));
     assert_eq!(client.bsp_led_status().unwrap().state, BspLedState::Queued);
     mock.finish();
 
@@ -188,10 +212,20 @@ fn invalid_led_pulse_is_rejected_without_sending() {
             Ok(count) => panic!("unexpectedly received {count} request bytes"),
         }
     });
-    assert!(matches!(
-        mock.client().pulse_led(0x10, 1000),
-        Err(Error::InvalidBspPulse { .. })
-    ));
+    let mut client = mock.client();
+    for (color, duration_ms) in [
+        (0x40, 1000),
+        (0xff, 1000),
+        (0x20, 99),
+        (0x20, 5001),
+        (0x20, 1),
+    ] {
+        assert!(matches!(
+            client.pulse_led(color, duration_ms),
+            Err(Error::InvalidBspPulse { .. })
+        ));
+    }
+    drop(client);
     mock.finish();
 }
 
