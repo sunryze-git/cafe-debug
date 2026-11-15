@@ -15,7 +15,7 @@ of `tools.md`; `app.md` describes what exists.
 | 8 | Post-mortem threads | Post-mortem (saved thread contexts), Live call stacks, Crash dump file | |
 | 9 | Hangs and IOSU failures | Hang detector, IOSU panic screen, Restart countdown | |
 | 10 | Live inspector | Process list, Loaded modules, Thread list, Budgets, Heap inspector, Core use: a PowerPC module reporting through the app | |
-| 11 | Performance | Frame timeline, Zones, Sampling profiler, Performance counters | |
+| 11 | Performance | Frame timeline, Zones, Sampling profiler, Performance counters | Capture viewer, instrumented live streams and memory graphs implemented; verified per-core CPU utilization, arbitrary-title collection, GPU timing, sampling and counters remain open. See `app.md` and the slice 11 checkpoints in `research.md` |
 | 12 | Debugger | GDB bridge, Breakpoints, Stepping, Disassembly and source | |
 | 13 | Graphics, audio and input | Screen capture, Frame capture, Voice list, Input viewer and injection | |
 | 14 | Recovery | Restart only the PowerPC | research |

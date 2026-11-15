@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.13)
+project(cafe-crash C CXX ASM)
+
+option(CAFE_CAUGHT_TEST "Automatically run only the controlled caught-null test" OFF)
+
+set(LIBMOCHA_DIR "" CACHE PATH "libmocha source checkout")
+if(NOT EXISTS "${LIBMOCHA_DIR}/source/utils.cpp")
+  message(FATAL_ERROR "Set LIBMOCHA_DIR to a libmocha checkout")
+endif()
+
+add_executable(cafe-crash main.c faults.S "${LIBMOCHA_DIR}/source/utils.cpp")
+target_include_directories(cafe-crash PRIVATE "${LIBMOCHA_DIR}/include" "${LIBMOCHA_DIR}/source")
+target_compile_options(cafe-crash PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(cafe-crash PRIVATE stdc++)
+if(CAFE_CAUGHT_TEST)
+  target_compile_definitions(cafe-crash PRIVATE CAFE_CAUGHT_TEST)
+endif()
+wut_create_rpx(cafe-crash)
+if(CAFE_CAUGHT_TEST)
+  wut_create_wuhb(cafe-crash NAME "Cafe caught-null test" AUTHOR "sunryze")
+else()
+  wut_create_wuhb(cafe-crash NAME "Cafe crash laboratory" AUTHOR "sunryze")
+endif()
