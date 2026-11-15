@@ -54,6 +54,28 @@ pub fn header_surface() -> Background {
     )
 }
 
+/// A filled primary control, deep enough for white text.
+pub fn primary_surface() -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(0x1e9dbb), 0.),
+        linear_color_stop(rgb(0x0a7896), 1.),
+    )
+}
+
+pub fn primary_hover_surface() -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(0x2aaecb), 0.),
+        linear_color_stop(rgb(0x0d86a5), 1.),
+    )
+}
+
+/// The darker cyan rim of a filled primary control.
+pub fn primary_edge() -> Rgba {
+    rgb(0x086a84)
+}
+
 /// A softly raised white settings panel.
 pub fn dialog_surface() -> Background {
     linear_gradient(
@@ -106,6 +128,11 @@ pub fn ink() -> Rgba {
 /// Wii U's cyan selection and connection colour.
 pub fn cat() -> Rgba {
     rgb(0x35b6d1)
+}
+
+/// A healthy connection.
+pub fn online() -> Rgba {
+    rgb(0x2fa866)
 }
 
 /// Errors remain legible against white surfaces.

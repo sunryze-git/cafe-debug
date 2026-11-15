@@ -13,7 +13,7 @@ use crate::connection::{Connection, Request};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, destructive, dimmed, empty_state, labelled};
+use crate::widgets::{button, chip, destructive, dimmed, empty_state, labelled, primary_button};
 
 const BYTES_PER_ROW: usize = 16;
 const DEFAULT_ADDRESS: &str = "0x50000000";
@@ -772,10 +772,12 @@ impl Render for MemoryView {
             .p_3()
             .rounded(px(theme::PANEL_RADIUS))
             .bg(theme::panel())
+            .border_1()
+            .border_color(theme::border())
             .child(labelled("IOSU address", self.address.clone()))
             .child(labelled("Size", self.length.clone()))
             .child(
-                button(
+                primary_button(
                     "memory-read",
                     if enabled {
                         "Read"
@@ -921,7 +923,6 @@ impl Render for MemoryView {
             .flex()
             .flex_col()
             .size_full()
-            .p_4()
             .gap_3()
             .child(read_controls)
             .when(self.tools_expanded, |view| view.child(controls));

@@ -11,7 +11,7 @@ use crate::connection::{Connection, Request};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, dimmed, tooltip};
+use crate::widgets::{button, dimmed, primary_button, segment, segments, tooltip};
 
 pub const SD_ROOT: &str = "/vol/external01";
 
@@ -316,14 +316,12 @@ impl Render for FilesView {
         )
         .track_scroll(self.scroll.clone())
         .size_full();
-        let mut mounts = div().flex().flex_wrap().gap_2();
+        let mut mounts = segments();
         for (index, &(name, root)) in MOUNTS.iter().enumerate() {
             let selected = mount_root(&self.directory) == Some(root);
-            let item = button(("file-mount", index), name)
-                .tooltip(tooltip(format!(
-                    "{root} • Availability checked when opened"
-                )))
-                .when(selected, |item| item.bg(theme::panel_hover()));
+            let item = segment(("file-mount", index), name, selected).tooltip(tooltip(format!(
+                "{root} • Availability checked when opened"
+            )));
             mounts = mounts.child(if available {
                 item.on_click(cx.listener(move |view, _, _, cx| {
                     view.path.update(cx, |field, cx| field.set_text(root, cx));
@@ -384,13 +382,15 @@ impl Render for FilesView {
                 .when(
                     self.connected && !self.loading && self.message != "This folder is empty",
                     |empty| {
-                        empty.child(button("sd-browse-default", "Browse SD card").on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.path
-                                    .update(cx, |field, cx| field.set_text(SD_ROOT, cx));
-                                view.list(0, cx);
-                            }),
-                        ))
+                        empty.child(
+                            primary_button("sd-browse-default", "Browse SD card").on_click(
+                                cx.listener(|view, _, _, cx| {
+                                    view.path
+                                        .update(cx, |field, cx| field.set_text(SD_ROOT, cx));
+                                    view.list(0, cx);
+                                }),
+                            ),
+                        )
                     },
                 )
         } else {
@@ -420,7 +420,7 @@ impl Render for FilesView {
             .flex_col()
             .size_full()
             .gap_3()
-            .child(mounts)
+            .child(div().flex().child(mounts))
             .child(
                 div()
                     .text_size(px(theme::SMALL_SIZE))

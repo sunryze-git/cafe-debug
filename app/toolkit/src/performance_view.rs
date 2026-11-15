@@ -11,16 +11,17 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Context, PathBuilder, PathPromptOptions, ScrollHandle, Window, canvas, div, fill,
-    point, prelude::*, px, rgb, size,
+    Bounds, Context, Entity, PathBuilder, PathPromptOptions, ScrollHandle, Window, canvas, div,
+    fill, point, prelude::*, px, rgb, size,
 };
 
 use crate::connection::{Connection, Request};
 use crate::cpu_monitor::CpuMonitor;
+use crate::hardware_view::HardwareView;
 use crate::performance::{Capture, Frame, ResourceSample, ZoneStat};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::theme;
-use crate::widgets::{button, chip, dimmed, panel};
+use crate::widgets::{button, dimmed, panel, primary_button, segment, segments};
 
 const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
 const CHART_FRAMES: usize = 120;
@@ -134,10 +135,19 @@ pub struct PerformanceView {
     connection: Connection,
     cpu: CpuMonitor,
     cpu_generation: u64,
+    hardware: Entity<HardwareView>,
+    /// The monitor is on screen, so it samples
+    active: bool,
+    /// The live subscription is waiting for an instrumented application to send its first frames
+    listening: bool,
 }
 
 impl PerformanceView {
-    pub fn new(connection: Connection, _: &mut Context<Self>) -> Self {
+    pub fn new(
+        connection: Connection,
+        hardware: Entity<HardwareView>,
+        _: &mut Context<Self>,
+    ) -> Self {
         let scroll = ScrollHandle::new();
         Self {
             scrollbar: Scrollbar::new(Scrolled::Area(scroll.clone())),
@@ -156,6 +166,9 @@ impl PerformanceView {
             connection,
             cpu: CpuMonitor::default(),
             cpu_generation: 0,
+            hardware,
+            active: false,
+            listening: false,
         }
     }
 
@@ -166,6 +179,35 @@ impl PerformanceView {
                 self.cpu.stop(None);
             }
             self.console = console;
+            self.sync(cx);
+            cx.notify();
+        }
+    }
+
+    /// Monitors the console while the page is open and stops when it is left
+    pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active != active {
+            self.active = active;
+            self.hardware
+                .update(cx, |view, cx| view.set_active(active, cx));
+            self.sync(cx);
+        }
+    }
+
+    /// CPU monitoring runs while the page is open; so does listening for an instrumented
+    /// application, unless a capture is open
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.active && self.console.is_some();
+        if wanted && !self.cpu.running() {
+            self.start_cpu(cx);
+        } else if !wanted && self.cpu.running() {
+            self.cpu.stop(None);
+            cx.notify();
+        }
+        if wanted && self.loaded.is_none() && !self.loading && self.live_cancel.is_none() {
+            self.start_live_with(true, cx);
+        } else if !wanted && self.listening {
+            self.stop_live();
             cx.notify();
         }
     }
@@ -212,8 +254,7 @@ impl PerformanceView {
         cx.notify();
     }
 
-    fn cpu_panel(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let running = self.cpu.running();
+    fn cpu_panel(&self, compact: bool) -> gpui::Div {
         let now = Instant::now();
         let latest = self.cpu.latest();
         let mut graphs = div().flex().flex_wrap().gap_2();
@@ -230,38 +271,14 @@ impl PerformanceView {
         let note = self.cpu.message().map(str::to_owned).unwrap_or_else(|| {
             "Share of each core's time not spent in its idle loop, whole system, once a second. It includes the system menu and other processes, not just one application, and is timed by this computer's clock.".into()
         });
-        let toggle = button(
-            "perf-cpu",
-            if running {
-                "Stop monitoring"
-            } else {
-                "Start monitoring"
-            },
-        )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            if running {
-                view.cpu.stop(None);
-                cx.notify();
-            } else {
-                view.start_cpu(cx);
-            }
-        }));
         panel("System CPU")
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .when(self.console.is_some() || running, |row| row.child(toggle))
-                    .when(self.console.is_none() && !running, |row| {
-                        row.child(
-                            div()
-                                .text_color(theme::muted())
-                                .child("Connect to a console to monitor its CPU."),
-                        )
-                    }),
-            )
+            .when(self.console.is_none(), |panel| {
+                panel.child(
+                    div()
+                        .text_color(theme::muted())
+                        .child("Connect to a console to monitor its CPU."),
+                )
+            })
             .child(graphs)
             .child(
                 div()
@@ -271,40 +288,152 @@ impl PerformanceView {
             )
     }
 
+    /// The live view of the console while no capture is open: CPU, hardware and the notification
+    /// LED, then the ways to open a frame capture
+    fn monitor(&self, cpu_panel: gpui::Div, cx: &mut Context<Self>) -> impl IntoElement {
+        let recording = self.live_cancel.is_some();
+        let live = primary_button(
+            "perf-live",
+            if recording {
+                "Stop capture"
+            } else {
+                "Start live capture"
+            },
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if recording {
+                view.stop_live();
+                cx.notify();
+            } else {
+                view.start_live(cx);
+            }
+        }));
+        let captures = panel("Frame captures")
+            .child(div().text_color(theme::muted()).child(
+                "Frames from an instrumented application are recorded while this page is open. You can also open a saved trace or view the demo.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .when(
+                        !self.listening && (self.console.is_some() || recording),
+                        |row| row.child(live),
+                    )
+                    .child(
+                        button("perf-open", "Open capture")
+                            .on_click(cx.listener(|view, _, _, cx| view.open_capture(cx))),
+                    )
+                    .child(
+                        button("perf-demo", "View demo")
+                            .on_click(cx.listener(|view, _, _, cx| view.show_demo(cx))),
+                    ),
+            )
+            .when_some(self.live_status.clone(), |panel, status| {
+                panel.child(
+                    div()
+                        .text_color(if self.listening {
+                            theme::muted()
+                        } else {
+                            theme::value()
+                        })
+                        .child(status),
+                )
+            })
+            .when(self.loading, |panel| {
+                panel.child(div().text_color(theme::muted()).child("Opening capture…"))
+            })
+            .when_some(self.error.clone(), |panel, error| {
+                panel.child(div().text_color(theme::nose()).child(error))
+            })
+            .child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child("Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU usage or GPU timing."),
+            );
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("monitor")
+                    .track_scroll(&self.scroll)
+                    .size_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .pr_4()
+                    .pb_4()
+                    .child(cpu_panel)
+                    .child(self.hardware.clone())
+                    .child(captures),
+            )
+            .child(self.scrollbar.element())
+    }
+
     fn stop_live(&mut self) {
         if let Some(cancel) = self.live_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
-            self.live_status = Some("Capture stopped. Recorded frames are retained.".into());
+            self.live_status =
+                (!self.listening).then(|| "Capture stopped. Recorded frames are retained.".into());
+            self.listening = false;
         }
     }
 
     fn start_live(&mut self, cx: &mut Context<Self>) {
+        self.start_live_with(false, cx);
+    }
+
+    /// Subscribes to an instrumented application's frames. While `listening`, an application that
+    /// is not running or sends nothing is waited for instead of reported, until frames arrive.
+    fn start_live_with(&mut self, listening: bool, cx: &mut Context<Self>) {
         let Some(console) = self.console.clone() else {
             return;
         };
         self.stop_live();
+        self.listening = listening;
         self.generation = self.generation.wrapping_add(1);
         self.loading = false;
         self.error = None;
-        self.live_status = Some("Waiting for the instrumented application on UDP 7971…".into());
+        self.live_status = Some(if listening {
+            "Listening on UDP 7971. Recording starts when an instrumented application sends frames."
+                .into()
+        } else {
+            "Waiting for the instrumented application on UDP 7971…".into()
+        });
         let cancel = Arc::new(AtomicBool::new(false));
         self.live_cancel = Some(cancel.clone());
         let latest = Arc::new(Mutex::new(None));
         let output = latest.clone();
         let worker_cancel = cancel.clone();
         std::thread::spawn(move || {
-            let result = (|| {
-                let mut receiver = crate::performance_live::LiveReceiver::connect(&console)?;
-                while !worker_cancel.load(Ordering::Relaxed) {
-                    if let Some(capture) = receiver.poll()? {
-                        *output.lock().unwrap() = Some(Ok(LoadedCapture::new(
-                            capture,
-                            format!("Live capture · {console} · latest 600 frames"),
-                        )));
+            let mut received = false;
+            let result = loop {
+                let attempt = (|| {
+                    let mut receiver = crate::performance_live::LiveReceiver::connect(&console)?;
+                    while !worker_cancel.load(Ordering::Relaxed) {
+                        if let Some(capture) = receiver.poll()? {
+                            received = true;
+                            *output.lock().unwrap() = Some(Ok(LoadedCapture::new(
+                                capture,
+                                format!("Live capture · {console} · latest 600 frames"),
+                            )));
+                        }
                     }
+                    Ok::<(), String>(())
+                })();
+                if attempt.is_ok() || !listening || received {
+                    break attempt;
                 }
-                Ok::<(), String>(())
-            })();
+                // Nothing is sending yet: subscribe again shortly
+                std::thread::sleep(LISTEN_RETRY);
+                if worker_cancel.load(Ordering::Relaxed) {
+                    break Ok(());
+                }
+            };
             if let Err(error) = result {
                 *output.lock().unwrap() = Some(Err(error));
             }
@@ -318,6 +447,7 @@ impl PerformanceView {
                     if let Some(result) = result {
                         match result {
                             Ok(loaded) => {
+                                view.listening = false;
                                 view.loaded = Some(loaded);
                                 let count = view.loaded.as_ref().unwrap().capture.frames.len();
                                 view.selected_frame = count.checked_sub(1);
@@ -489,6 +619,7 @@ impl PerformanceView {
         self.chart_start = 0;
         self.loading = false;
         self.error = None;
+        self.sync(cx);
         cx.notify();
     }
 
@@ -556,6 +687,8 @@ fn read_capture(path: &std::path::Path) -> Result<Capture, String> {
 }
 
 const CPU_INTERVAL: Duration = Duration::from_secs(1);
+/// How long listening waits before subscribing again when no instrumented application answered
+const LISTEN_RETRY: Duration = Duration::from_secs(1);
 const RESOURCE_HISTORY_SECONDS: f64 = 60.;
 
 #[derive(Default)]
@@ -1053,8 +1186,8 @@ impl Render for PerformanceView {
             .on_click(cx.listener(|view, _, _, cx| view.open_capture(cx)));
         let demo = button("perf-demo", "View demo")
             .on_click(cx.listener(|view, _, _, cx| view.show_demo(cx)));
-        let clear =
-            button("perf-clear", "Clear").on_click(cx.listener(|view, _, _, cx| view.clear(cx)));
+        let clear = button("perf-clear", "Close capture")
+            .on_click(cx.listener(|view, _, _, cx| view.clear(cx)));
         let recording = self.live_cancel.is_some();
         let live = button(
             "perf-live",
@@ -1072,20 +1205,16 @@ impl Render for PerformanceView {
                 view.start_live(cx);
             }
         }));
-        let mut tabs = div().flex().flex_wrap().gap_1();
+        let mut tabs = segments();
         for (i, page) in Page::ALL.into_iter().enumerate() {
             tabs = tabs.child(
-                chip(
-                    ("perf-page", i),
-                    page.label(),
-                    self.page == page,
-                    theme::heading(),
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.page = page;
-                    view.scroll.set_offset(gpui::point(px(0.), px(0.)));
-                    cx.notify();
-                })),
+                segment(("perf-page", i), page.label(), self.page == page).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        view.page = page;
+                        view.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                        cx.notify();
+                    },
+                )),
             );
         }
         let mut root = div()
@@ -1107,7 +1236,7 @@ impl Render for PerformanceView {
                             .min_w_0()
                             .text_size(px(theme::TITLE_SIZE))
                             .text_color(theme::title())
-                            .child("Performance"),
+                            .child("Frame capture"),
                     )
                     .when(self.console.is_some() || recording, |row| row.child(live))
                     .child(open)
@@ -1156,23 +1285,9 @@ impl Render for PerformanceView {
                 },
             );
 
-        let cpu_panel = self.cpu_panel(compact, cx);
+        let cpu_panel = self.cpu_panel(compact);
         let Some(loaded) = self.loaded.as_ref() else {
-            return root.child(cpu_panel).child(
-                panel("Performance captures")
-                    .child(
-                        div()
-                            .p_3()
-                            .text_color(theme::muted())
-                            .child("Start live capture while an instrumented application is running, open a saved trace, or view the demo."),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .text_color(theme::muted())
-                            .child("Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU usage or GPU timing."),
-                    ),
-            );
+            return self.monitor(cpu_panel, cx).into_any_element();
         };
         let capture = &loaded.capture;
         if capture.frames.is_empty() {
@@ -1190,7 +1305,7 @@ impl Render for PerformanceView {
                             .text_color(theme::muted())
                             .child(format!("{} dropped events; missing spans may make timings incomplete.", capture.dropped_events)),
                     ),
-            );
+            ).into_any_element();
         }
         root = root.child(
             div()
@@ -1212,22 +1327,18 @@ impl Render for PerformanceView {
             .min(capture.frames.len() - 1);
         let selected = &capture.frames[selected_index];
         let selected_ms = capture.frame_ms(selected);
-        let mut budget = div().flex().flex_wrap().items_center().gap_1();
+        let mut budget = segments();
         for (i, (label, ms)) in [("30 fps", 1000. / 30.), ("60 fps", 1000. / 60.)]
             .into_iter()
             .enumerate()
         {
             budget = budget.child(
-                chip(
-                    ("perf-budget", i),
-                    label,
-                    self.target_ms == ms,
-                    theme::heading(),
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.target_ms = ms;
-                    cx.notify();
-                })),
+                segment(("perf-budget", i), label, self.target_ms == ms).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        view.target_ms = ms;
+                        cx.notify();
+                    },
+                )),
             );
         }
 
@@ -1480,7 +1591,7 @@ impl Render for PerformanceView {
                 )
                 .child(self.scrollbar.element()),
         );
-        root
+        root.into_any_element()
     }
 }
 

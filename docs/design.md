@@ -23,6 +23,8 @@ Channel icons are drawn in code for the utility's own functions.
 | Secondary text | `#697b82` |
 | Selection outline | `#35b6d1` |
 | Active text | `#0089aa` |
+| Primary action fill | `#1e9dbb` to `#0a7896` |
+| Connected | `#2fa866` |
 | Errors | `#a92f38` |
 
 Geist is the bundled interface fallback. Geist Mono remains the fixed-width font for memory, logs
@@ -32,9 +34,10 @@ console crash screen's Spleen fonts.
 
 ## Navigation and motion
 
-Home uses a three-column grid for Console, Launch, Logs, Inspect, Files and History. The same six
-areas stay visible in a labeled dock. Launch groups New run and Run results; Inspect groups Memory,
-Crash report and Hardware. The selected subview is remembered while switching areas. Escape or Home
+Home uses a three-column grid for Dashboard, Launch, Terminal, Inspect, Files and History. The same
+six areas stay visible in a labeled dock. Launch groups New run and Run results; Inspect groups
+Memory and Monitor; History groups Crash report, Crashes, Sessions and Console archive. The selected
+subview is remembered while switching areas. Escape or Home
 returns to the grid. Ctrl+1 through Ctrl+6 select an area, Ctrl+Tab cycles its subviews, and Ctrl+,
 opens Settings. Sound, motion, system assets and folder preferences live in Settings. The header's
 connection summary links to Console's connection editor.
@@ -126,3 +129,39 @@ Home and the labeled dock fit the checked 800×600 layout. Navigation, grouped t
 restoration, settings and normal close were checked with a loopback agent. Screenshots and the
 resize workload are under `build/navigation-refresh/`. The resize workload uses a software-rendered
 Xvfb session and does not establish native GPU frame rates.
+
+## Controls refresh, 2026-11-15
+
+Each view has at most one primary action, drawn with a filled cyan face and white text: Connect,
+Launch a program, Run and wait, Read, Browse SD card, Open crash log and Jump to latest. Other
+actions keep the white beveled face.
+
+Choices between pages or subviews use a segmented control: a sunken track whose selected item is a
+raised white segment. It replaces action-styled buttons for the Launch and Inspect subviews, History
+pages, Files storage locations, Hardware graph metrics and Performance pages and frame budgets.
+Filter chips are unchanged.
+
+The header's connection button shows a status dot (green connected, amber connecting or
+reconnecting, red crashed, gray disconnected), the state, then the address. Logs, Memory, Crash
+report and History no longer add their own inner padding, so every workspace starts at the same
+left edge. Console shows capture activity as tiles and keeps its panels clear of the scrollbar.
+
+Checked with the loopback mock at 1380×860, 1000×720 and 800×600. These are host UI checks, not
+console validation.
+
+## Areas and monitor, 2026-11-15
+
+Console is now Dashboard and always shows its Console, Console controls, Agent details and Capture
+activity panels in two columns, which stack when a column would be narrower than 360 pixels. Logs is now Terminal, since it
+holds the system log and the command field. Crash report moved from Inspect into History beside the
+recorded crashes, sessions and console archive, which are one row of subviews instead of a nested
+page bar.
+
+Hardware and Performance are one Inspect subview, Monitor. It samples CPU, clock, fan and LED state
+only while it is on screen, and listens for an instrumented application's frames at the same time.
+A loaded or live frame capture takes over the page until Close capture.
+The Notification LED panel draws the current and new values as lit lamps in a white bezel.
+
+The header's connection button opens a menu with recent consoles, Change console, Disconnect and
+Open dashboard. The workspace keeps 4 px below its content so the drop shadows of controls along
+the bottom edge are not clipped.

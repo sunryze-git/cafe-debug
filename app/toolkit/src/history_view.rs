@@ -42,7 +42,7 @@ pub enum HistoryEvent {
 impl EventEmitter<HistoryEvent> for HistoryView {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub enum Page {
     Sessions,
     Crashes,
     Archive,
@@ -193,6 +193,14 @@ impl HistoryView {
         self.reload(cx);
     }
 
+    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            self.program = None;
+            cx.notify();
+        }
+    }
+
     /// The fetch needs a connection, so the button is there only while there is one
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         if self.connected != connected {
@@ -302,53 +310,26 @@ impl HistoryView {
             .collect()
     }
 
-    fn page_bar(&self, cx: &mut Context<Self>) -> Div {
-        let page = |id: &'static str, label: String, page: Page| {
-            chip(id, label, self.page == page, theme::heading()).on_click(cx.listener(
-                move |view, _, _, cx| {
-                    view.page = page;
-                    view.program = None;
-                    cx.notify();
-                },
-            ))
-        };
+    /// Filters a list of crashes by program; sessions have none
+    fn program_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.page == Page::Sessions || self.all_listed().is_empty() {
+            return None;
+        }
         let mut bar = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child(page(
-                "page-sessions",
-                format!("Sessions {}", self.sessions.len()),
-                Page::Sessions,
-            ))
-            .child(page(
-                "page-crashes",
-                format!("Crashes {}", self.crashes.len()),
-                Page::Crashes,
-            ))
-            .child(page(
-                "page-archive",
-                "Console archive".to_string(),
-                Page::Archive,
-            ));
-        if self.page != Page::Sessions && !self.all_listed().is_empty() {
-            bar = bar.child(div().w(px(16.))).child(self.program_chip(
-                "program-all",
-                "All programs".to_string(),
-                None,
+            .child(self.program_chip("program-all", "All programs".to_string(), None, cx));
+        for (index, (name, count)) in self.programs().into_iter().enumerate() {
+            bar = bar.child(self.program_chip(
+                ("program", index),
+                format!("{name} {count}"),
+                Some(name),
                 cx,
             ));
-            for (index, (name, count)) in self.programs().into_iter().enumerate() {
-                bar = bar.child(self.program_chip(
-                    ("program", index),
-                    format!("{name} {count}"),
-                    Some(name),
-                    cx,
-                ));
-            }
         }
-        bar
+        Some(bar)
     }
 
     fn program_chip(
@@ -791,9 +772,8 @@ impl Render for HistoryView {
             .flex()
             .flex_col()
             .size_full()
-            .p_4()
             .gap_3()
-            .child(self.page_bar(cx))
+            .children(self.program_bar(cx))
             .when(self.page == Page::Archive, |view| {
                 view.child(self.archive_bar(cx))
             })

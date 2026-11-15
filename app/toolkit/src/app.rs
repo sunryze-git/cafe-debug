@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    Animation, AnimationExt, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, PathPromptOptions, ScrollHandle, Window, div, prelude::*, px,
+    Animation, AnimationExt, Context, Corner, Div, Entity, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, PathPromptOptions, ScrollHandle, Window, anchored, deferred, div, prelude::*, px,
 };
 use history::{Recorder, Stamp, Store};
 use logs::{Event, Level, Status};
@@ -18,7 +18,7 @@ use crate::connection::{Connection, Request, State, Update};
 use crate::crash_view::CrashView;
 use crate::files_view::FilesView;
 use crate::hardware_view::HardwareView;
-use crate::history_view::{HistoryEvent, HistoryView};
+use crate::history_view::{HistoryEvent, HistoryView, Page as HistoryPage};
 use crate::launch_view::{LaunchEvent, LaunchView};
 use crate::log_service::LogService;
 use crate::log_view::{LogView, LogViewEvent};
@@ -28,54 +28,63 @@ use crate::run_view::{RunEvent, RunView};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::settings::{Settings, data_directory};
 use crate::text_field::{TextField, TextFieldEvent};
-use crate::widgets::{button, destructive, dimmed};
+use crate::widgets::{button, button_with, destructive, dimmed, primary_button, segment, segments};
 use crate::{sound, system_assets, system_ui, theme};
+
+/// The narrowest a dashboard panel gets before the panels stack
+const DASHBOARD_COLUMN: f32 = 360.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Console,
-    Log,
+    Dashboard,
+    Terminal,
     Crash,
+    Crashes,
     History,
+    Archive,
     Memory,
+    Monitor,
     Runs,
     Launch,
     Files,
-    Hardware,
-    Performance,
     Settings,
 }
 
 const TABS: [(Tab, &str, &str); 6] = [
     (
-        Tab::Console,
-        "Console",
-        "Connection, status and console controls",
+        Tab::Dashboard,
+        "Dashboard",
+        "Connection, console controls and agent details",
     ),
     (
         Tab::Launch,
         "Launch",
         "Launch a program and review run results",
     ),
-    (Tab::Log, "Logs", "Live system and program logs"),
+    (
+        Tab::Terminal,
+        "Terminal",
+        "Live system log and console commands",
+    ),
     (
         Tab::Memory,
         "Inspect",
-        "Memory, crashes, hardware and performance",
+        "Memory and live hardware and performance monitoring",
     ),
     (Tab::Files, "Files", "Storage and downloads"),
     (
         Tab::History,
         "History",
-        "Recorded sessions and console archive",
+        "Crash reports, recorded sessions and console archive",
     ),
 ];
 
 impl Tab {
     fn area(self) -> Self {
         match self {
-            Self::Crash | Self::Hardware | Self::Performance => Self::Memory,
+            Self::Monitor => Self::Memory,
             Self::Runs => Self::Launch,
+            Self::Crash | Self::Crashes | Self::Archive => Self::History,
             tab => tab,
         }
     }
@@ -87,18 +96,19 @@ impl Tab {
                 .iter()
                 .find(|(tab, _, _)| *tab == area)
                 .map(|(_, title, _)| *title)
-                .unwrap_or("Console"),
+                .unwrap_or("Dashboard"),
         }
     }
 
     fn subviews(self) -> &'static [(Self, &'static str)] {
         match self.area() {
             Self::Launch => &[(Self::Launch, "New run"), (Self::Runs, "Run results")],
-            Self::Memory => &[
-                (Self::Memory, "Memory"),
+            Self::Memory => &[(Self::Memory, "Memory"), (Self::Monitor, "Monitor")],
+            Self::History => &[
                 (Self::Crash, "Crash report"),
-                (Self::Hardware, "Hardware"),
-                (Self::Performance, "Performance"),
+                (Self::Crashes, "Crashes"),
+                (Self::History, "Sessions"),
+                (Self::Archive, "Console archive"),
             ],
             _ => &[],
         }
@@ -106,9 +116,9 @@ impl Tab {
 
     fn icon(self) -> usize {
         match self.area() {
-            Self::Console => 0,
+            Self::Dashboard => 0,
             Self::Launch => 6,
-            Self::Log => 1,
+            Self::Terminal => 1,
             Self::Memory => 3,
             Self::Files => 7,
             Self::History => 4,
@@ -119,32 +129,46 @@ impl Tab {
 
     fn key(self) -> &'static str {
         match self {
-            Self::Console => "console",
-            Self::Log => "log",
+            Self::Dashboard => "dashboard",
+            Self::Terminal => "terminal",
             Self::Crash => "crash",
+            Self::Crashes => "crashes",
             Self::History => "history",
+            Self::Archive => "archive",
             Self::Memory => "memory",
+            Self::Monitor => "monitor",
             Self::Runs => "runs",
             Self::Launch => "launch",
             Self::Files => "files",
-            Self::Hardware => "hardware",
-            Self::Performance => "performance",
             Self::Settings => "settings",
         }
     }
+
+    /// Also reads the keys of earlier versions, which named some workspaces differently
     fn from_key(key: &str) -> Self {
         match key {
-            "log" => Self::Log,
+            "terminal" | "log" => Self::Terminal,
             "crash" => Self::Crash,
+            "crashes" => Self::Crashes,
             "history" => Self::History,
+            "archive" => Self::Archive,
             "memory" => Self::Memory,
+            "monitor" | "hardware" | "performance" => Self::Monitor,
             "runs" => Self::Runs,
             "launch" => Self::Launch,
             "files" => Self::Files,
-            "hardware" => Self::Hardware,
-            "performance" => Self::Performance,
             "settings" => Self::Settings,
-            _ => Self::Console,
+            _ => Self::Dashboard,
+        }
+    }
+
+    /// The page of the history view this subview shows
+    fn history_page(self) -> Option<HistoryPage> {
+        match self {
+            Self::Crashes => Some(HistoryPage::Crashes),
+            Self::History => Some(HistoryPage::Sessions),
+            Self::Archive => Some(HistoryPage::Archive),
+            _ => None,
         }
     }
 }
@@ -219,15 +243,18 @@ pub struct Toolkit {
     /// The console's count of fatal errors over its life, from the last report
     lifetime_crashes: Option<u32>,
     tab: Tab,
-    console_details_open: bool,
-    console_controls_open: bool,
     focus_workspace: bool,
     inspect_tab: Tab,
     launch_tab: Tab,
+    history_tab: Tab,
     menu_open: bool,
     confirmation: Option<Confirmation>,
     connection_dialog_open: bool,
     console_picker_open: bool,
+    console_menu_open: bool,
+    /// Where the press that last closed the console menu was, so the same press on its button does
+    /// not open it again
+    console_menu_dismissed: Option<gpui::Point<gpui::Pixels>>,
     connection_choice: usize,
     agent_update: Result<crate::agent_update::Package, String>,
     wii_mode: Result<PathBuf, String>,
@@ -293,6 +320,7 @@ impl Toolkit {
         let tab = match area {
             Tab::Memory => self.inspect_tab,
             Tab::Launch => self.launch_tab,
+            Tab::History => self.history_tab,
             tab => tab,
         };
         self.select_tab(tab, cx);
@@ -305,6 +333,7 @@ impl Toolkit {
         match tab.area() {
             Tab::Memory => self.inspect_tab = tab,
             Tab::Launch => self.launch_tab = tab,
+            Tab::History => self.history_tab = tab,
             _ => {}
         }
         self.view_generation = self.view_generation.wrapping_add(1);
@@ -314,13 +343,24 @@ impl Toolkit {
         sound::play(sound::Cue::Confirm);
         self.settings.tab = tab.key().into();
         self.save_settings();
-        if tab == Tab::History {
-            self.history.update(cx, |view, cx| view.reload(cx));
+        if let Some(page) = tab.history_page() {
+            self.history.update(cx, |view, cx| {
+                view.set_page(page, cx);
+                view.reload(cx);
+            });
         }
         if tab == Tab::Runs {
             self.runs.update(cx, |view, cx| view.reload(cx));
         }
+        self.sync_monitor(cx);
         cx.notify();
+    }
+
+    /// The console is monitored only while the Monitor page is on screen
+    fn sync_monitor(&mut self, cx: &mut Context<Self>) {
+        let active = self.tab == Tab::Monitor && !self.menu_open && !self.console_picker_open;
+        self.performance
+            .update(cx, |view, cx| view.set_active(active, cx));
     }
 
     fn connect(&mut self, cx: &mut Context<Self>) {
@@ -390,6 +430,7 @@ impl Toolkit {
         self.console_picker_open = true;
         self.menu_open = true;
         self.focus_workspace = true;
+        self.sync_monitor(cx);
         cx.notify();
     }
 
@@ -625,7 +666,8 @@ impl Toolkit {
         });
         let files = cx.new(|cx| FilesView::new(connection.clone(), cx));
         let hardware = cx.new(|cx| HardwareView::new(connection.clone(), cx));
-        let performance = cx.new(|cx| PerformanceView::new(connection.clone(), cx));
+        let performance =
+            cx.new(|cx| PerformanceView::new(connection.clone(), hardware.clone(), cx));
         let runs = cx.new(|cx| RunView::new(settings.runs_directory.clone(), cx));
         let launch = cx.new(|cx| LaunchView::new(settings.launch.clone(), cx));
         memory.update(cx, |view, cx| {
@@ -821,12 +863,14 @@ impl Toolkit {
             state,
             lifetime_crashes: None,
             tab: Tab::from_key(&settings.tab),
-            console_details_open: false,
-            console_controls_open: false,
             focus_workspace: false,
             inspect_tab: match Tab::from_key(&settings.tab) {
-                tab @ (Tab::Memory | Tab::Crash | Tab::Hardware | Tab::Performance) => tab,
+                tab @ (Tab::Memory | Tab::Monitor) => tab,
                 _ => Tab::Memory,
+            },
+            history_tab: match Tab::from_key(&settings.tab) {
+                tab if tab.area() == Tab::History => tab,
+                _ => Tab::Crash,
             },
             launch_tab: if settings.tab == "runs" {
                 Tab::Runs
@@ -837,6 +881,8 @@ impl Toolkit {
             confirmation: None,
             connection_dialog_open: false,
             console_picker_open: true,
+            console_menu_open: false,
+            console_menu_dismissed: None,
             connection_choice: 0,
             agent_update: crate::agent_update::Package::load(),
             wii_mode: crate::wii_mode::launcher(),
@@ -930,7 +976,7 @@ impl Toolkit {
                 toolkit
                     .log
                     .update(cx, |log, cx| log.open_session(label, lines, cx));
-                toolkit.select_tab(Tab::Log, cx);
+                toolkit.select_tab(Tab::Terminal, cx);
             });
         })
         .detach();
@@ -1045,6 +1091,9 @@ impl Toolkit {
             Update::BspPulse { id, result } => self
                 .hardware
                 .update(cx, |view, cx| view.pulse_reply(id, result, cx)),
+            Update::BspRestore { id, result } => self
+                .hardware
+                .update(cx, |view, cx| view.restore_reply(id, result, cx)),
             Update::BspLedStatus { id, result } => self
                 .hardware
                 .update(cx, |view, cx| view.pulse_status(id, result, cx)),
@@ -1091,9 +1140,9 @@ impl Toolkit {
     fn state_title(&self) -> (&'static str, gpui::Rgba) {
         match self.state {
             State::Connecting => ("Connecting", theme::value()),
-            State::Connected => ("Connected", theme::title()),
+            State::Connected => ("Connected", theme::online()),
             State::Crashed => ("The console crashed", theme::nose()),
-            State::Disconnected => ("Reconnecting", theme::muted()),
+            State::Disconnected => ("Reconnecting", theme::value()),
             State::Paused => ("Disconnected", theme::muted()),
         }
     }
@@ -1107,7 +1156,7 @@ impl Toolkit {
                 .child(crate::widgets::panel("Console address").child(
                     div().flex().items_center().flex_wrap().gap_3()
                         .child(self.address.clone())
-                        .child(button("console-picker-connect", "Connect").on_click(cx.listener(|view, _, _, cx| view.connect(cx))))))
+                        .child(primary_button("console-picker-connect", "Connect").on_click(cx.listener(|view, _, _, cx| view.connect(cx))))))
                 .child(crate::widgets::panel("Recent consoles")
                     .when(self.settings.recent_consoles.is_empty(), |panel| panel.child(
                         div().text_color(theme::muted()).child("Consoles appear here after a successful connection.")))
@@ -1438,7 +1487,7 @@ impl Toolkit {
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> Div {
-        let (state, _) = self.state_title();
+        let (state, tint) = self.state_title();
         let state = if self.launch.read(cx).is_busy() {
             "Run active"
         } else {
@@ -1477,22 +1526,197 @@ impl Toolkit {
             )
             .when(!self.console_picker_open, |bar| {
                 bar.child(
-                    button(
-                        "console-connection",
-                        format!("{}  •  {state}", self.settings.console),
-                    )
-                    .max_w(px(360.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .tooltip(crate::widgets::tooltip(
-                        "Open console connection and controls",
-                    ))
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.select_tab(Tab::Console, cx);
-                        view.focus.focus(window);
-                    })),
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            button_with(
+                                "console-connection",
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .whitespace_nowrap()
+                                    .child(div().flex_none().size(px(9.)).rounded_full().bg(tint))
+                                    .child(div().flex_none().child(state))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .text_color(theme::muted())
+                                            .child(self.settings.console.clone()),
+                                    ),
+                            )
+                            .max_w(px(360.))
+                            .overflow_hidden()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
+                                    if view.console_menu_dismissed.take() == Some(event.position) {
+                                        return;
+                                    }
+                                    view.console_menu_open = !view.console_menu_open;
+                                    sound::play(if view.console_menu_open {
+                                        sound::Cue::Dialog
+                                    } else {
+                                        sound::Cue::Back
+                                    });
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .when(self.console_menu_open, |pill| {
+                            pill.child(
+                                div().absolute().top_full().right_0().child(deferred(
+                                    anchored()
+                                        .anchor(Corner::TopRight)
+                                        .snap_to_window_with_margin(px(8.))
+                                        .child(self.console_menu(cx)),
+                                )),
+                            )
+                        }),
                 )
             })
+    }
+
+    /// The list that opens under the header's console button: switch to a recent console, choose
+    /// another or disconnect
+    fn console_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (state, tint) = self.state_title();
+        let busy = self.launch.read(cx).is_busy() || self.files.read(cx).is_busy();
+        let connected = self.state != State::Paused;
+        let item = |id: gpui::ElementId, label: String| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .min_h(px(36.))
+                .px_3()
+                .rounded(px(theme::CONTROL_RADIUS - 6.))
+                .text_color(theme::text())
+                .when(busy, |item| item.opacity(0.45))
+                .when(!busy, |item| {
+                    item.cursor_pointer()
+                        .hover(|style| style.bg(theme::panel_hover()).text_color(theme::ink()))
+                })
+                .child(label)
+        };
+        let recent = self
+            .settings
+            .recent_consoles
+            .iter()
+            .filter(|console| **console != self.settings.console)
+            .cloned()
+            .enumerate()
+            .map(|(index, console)| {
+                item(
+                    ("console-menu-recent", index).into(),
+                    format!("Switch to {console}"),
+                )
+                .when(!busy, |item| {
+                    item.on_click(cx.listener(move |view, _, _, cx| {
+                        view.console_menu_open = false;
+                        view.address
+                            .update(cx, |field, cx| field.set_text(&console, cx));
+                        view.connect(cx);
+                    }))
+                })
+            })
+            .collect::<Vec<_>>();
+        let has_recent = !recent.is_empty();
+        div()
+            .id("console-menu")
+            .occlude()
+            .mt_2()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .bg(theme::dialog_surface())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_xl()
+            .text_color(theme::text())
+            .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
+                view.console_menu_open = false;
+                view.console_menu_dismissed = Some(event.position);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(div().flex_none().size(px(10.)).rounded_full().bg(tint))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_color(theme::title())
+                                    .child(self.settings.console.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_color(theme::muted())
+                                    .child(state),
+                            ),
+                    ),
+            )
+            .child(div().h(px(1.)).mx_2().bg(theme::border()))
+            .children(recent)
+            .when(has_recent, |menu| {
+                menu.child(div().h(px(1.)).mx_2().bg(theme::border()))
+            })
+            .child(
+                item("console-menu-change".into(), "Change console…".into()).when(!busy, |item| {
+                    item.on_click(cx.listener(|view, _, _, cx| {
+                        view.console_menu_open = false;
+                        view.choose_console(cx);
+                    }))
+                }),
+            )
+            .child(
+                item(
+                    "console-menu-connection".into(),
+                    if connected { "Disconnect" } else { "Connect" }.into(),
+                )
+                .when(!busy, |item| {
+                    item.on_click(cx.listener(move |view, _, _, cx| {
+                        view.console_menu_open = false;
+                        if connected {
+                            view.pause_connection(cx);
+                        } else {
+                            view.connect(cx);
+                        }
+                    }))
+                }),
+            )
+            .child(
+                div()
+                    .id("console-menu-dashboard")
+                    .flex()
+                    .items_center()
+                    .min_h(px(36.))
+                    .px_3()
+                    .rounded(px(theme::CONTROL_RADIUS - 6.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::panel_hover()).text_color(theme::ink()))
+                    .child("Open dashboard")
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.console_menu_open = false;
+                        view.select_tab(Tab::Dashboard, cx);
+                        view.focus.focus(window);
+                    })),
+            )
     }
 
     fn show_menu(&mut self, cx: &mut Context<Self>) {
@@ -1501,6 +1725,7 @@ impl Toolkit {
             self.focus_workspace = true;
             self.view_generation = self.view_generation.wrapping_add(1);
             sound::play(sound::Cue::Back);
+            self.sync_monitor(cx);
             cx.notify();
         }
     }
@@ -1694,22 +1919,13 @@ impl Toolkit {
         let tabs = self.tab.subviews();
         div()
             .flex()
-            .items_center()
-            .gap_2()
-            .flex_none()
-            .children(tabs.iter().map(|(tab, label)| {
+            .child(segments().children(tabs.iter().map(|(tab, label)| {
                 let tab = *tab;
-                button(tab.key(), *label)
+                segment(tab.key(), *label, self.tab == tab)
+                    .min_h(px(32.))
                     .px_5()
-                    .min_h(px(38.))
-                    .when(self.tab == tab, |button| {
-                        button
-                            .border_color(theme::heading())
-                            .text_color(theme::heading())
-                            .bg(theme::panel())
-                    })
                     .on_click(cx.listener(move |view, _, _, cx| view.select_tab(tab, cx)))
-            }))
+            })))
     }
 
     fn choose_folder(&mut self, results: bool, cx: &mut Context<Self>) {
@@ -1884,6 +2100,84 @@ impl Toolkit {
             .child(div().flex_1().min_w_0().child(value.into()))
     }
 
+    /// A row of dashboard panels that wraps into one column when the window is narrow
+    fn columns() -> Div {
+        div().flex().flex_wrap().gap_4()
+    }
+
+    fn connection_panel(&self, cx: &mut Context<Self>) -> Div {
+        let (state, tint) = self.state_title();
+        let busy = self.launch.read(cx).is_busy();
+        let connected = self.state != State::Paused;
+        let change = button("dashboard-change-console", "Change console");
+        let toggle = button(
+            "dashboard-connection",
+            if connected { "Disconnect" } else { "Connect" },
+        );
+        crate::widgets::panel("Console")
+            .flex_1()
+            .min_w(px(DASHBOARD_COLUMN))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_none().size(px(12.)).rounded_full().bg(tint))
+                    .child(
+                        div()
+                            .text_size(px(theme::BODY_SIZE + 6.))
+                            .text_color(theme::title())
+                            .child(self.settings.console.clone()),
+                    )
+                    .child(div().text_color(theme::muted()).child(state)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(if busy {
+                        dimmed(change).tooltip(crate::widgets::tooltip(
+                            "Finish the active run before changing consoles.",
+                        ))
+                    } else {
+                        change.on_click(cx.listener(|view, _, _, cx| view.choose_console(cx)))
+                    })
+                    .child(if busy {
+                        dimmed(toggle)
+                    } else if connected {
+                        toggle.on_click(cx.listener(|view, _, _, cx| view.pause_connection(cx)))
+                    } else {
+                        toggle.on_click(cx.listener(|view, _, _, cx| view.connect(cx)))
+                    }),
+            )
+    }
+
+    /// A small tile with a muted label above a prominent value
+    fn stat(label: &str, value: impl Into<String>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w(px(180.))
+            .px_4()
+            .py_3()
+            .rounded(px(theme::PANEL_RADIUS - 4.))
+            .bg(theme::panel_sunken())
+            .child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child(label.to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::BODY_SIZE + 4.))
+                    .text_color(theme::title())
+                    .child(value.into()),
+            )
+    }
+
     fn power_panel(&self, cx: &mut Context<Self>) -> Div {
         let available = self.can_restart()
             && !self.closing
@@ -1965,6 +2259,8 @@ impl Toolkit {
             },
         );
         crate::widgets::panel("Console controls")
+            .flex_1()
+            .min_w(px(DASHBOARD_COLUMN))
             .child(actions)
             .when(self.installation_uncertain() && !self.launch.read(cx).is_busy(), |panel| panel
                 .child(div().text_color(theme::value()).child("Installation completion is unknown. Check the console before resetting or powering off."))
@@ -2034,7 +2330,9 @@ impl Toolkit {
             && !self.launch.read(cx).is_busy()
             && !self.files.read(cx).is_busy();
         let refresh = button("refresh-diagnostics", "Refresh status");
-        let mut diagnostics = crate::widgets::panel("Agent diagnostics")
+        let mut diagnostics = crate::widgets::panel("Agent details")
+            .flex_1()
+            .min_w(px(DASHBOARD_COLUMN))
             .child(div().flex().child(if can_refresh {
                 refresh.on_click(cx.listener(|view, _, _, _| {
                     view.connection.send(Request::RefreshDiagnostics);
@@ -2084,147 +2382,88 @@ impl Toolkit {
             Some(Err(error)) => diagnostics.child(Self::fact("Crash LED", error.clone())),
             None => diagnostics.child(Self::fact("Crash LED", "Waiting for agent")),
         };
-        let content =
-            div()
-                .id("console-overview")
-                .track_scroll(&self.overview_scroll)
-                .flex()
-                .flex_col()
-                .size_full()
-                .overflow_y_scroll()
-                .gap_4()
-                .pb_4()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .py_3()
-                        .child(
-                            div()
-                                .text_size(px(29.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tint)
-                                .child(heading),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(740.))
-                                .text_color(theme::muted())
-                                .child(description),
-                        )
-                        .when_some(self.connection_error.clone(), |d, error| {
-                            d.child(div().text_color(theme::nose()).child(error))
-                        }),
-                )
-                .child(
-                    crate::widgets::panel("Connection").child(
+        let content = div()
+            .id("console-overview")
+            .track_scroll(&self.overview_scroll)
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .gap_4()
+            .pb_4()
+            .pr_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .py_3()
+                    .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(self.address.clone())
-                            .child(if self.launch.read(cx).is_busy() {
-                                dimmed(button("connection-in-use", "Run active"))
-                            } else if matches!(
-                                self.state,
-                                State::Connected
-                                    | State::Crashed
-                                    | State::Connecting
-                                    | State::Disconnected
-                            ) {
-                                button("disconnect", "Change console")
-                                    .on_click(cx.listener(|view, _, _, cx| view.choose_console(cx)))
-                            } else {
-                                button("connect", "Connect")
-                                    .on_click(cx.listener(|view, _, _, cx| view.connect(cx)))
-                            }),
-                    ),
-                )
-                .child(
-                    crate::widgets::panel("Start working").child(
+                            .text_size(px(29.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(tint)
+                            .child(heading),
+                    )
+                    .child(
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(
-                                button("console-launch", "Launch a program")
-                                    .border_color(theme::heading())
-                                    .text_color(theme::heading())
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.select_tab(Tab::Launch, cx)
-                                    })),
-                            )
-                            .child(button("console-logs", "View logs").on_click(
-                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Log, cx)),
-                            ))
-                            .child(button("console-crash", "Open crash report").on_click(
-                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Crash, cx)),
-                            ))
-                            .child(button("console-inspect", "Inspect memory").on_click(
-                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Memory, cx)),
-                            )),
-                    ),
-                )
-                .child(
+                            .max_w(px(740.))
+                            .text_color(theme::muted())
+                            .child(description),
+                    )
+                    .when_some(self.connection_error.clone(), |d, error| {
+                        d.child(div().text_color(theme::nose()).child(error))
+                    }),
+            )
+            .child(
+                Self::columns()
+                    .child(self.connection_panel(cx))
+                    .child(self.power_panel(cx)),
+            )
+            .child(
+                Self::columns().child(diagnostics).child(
                     crate::widgets::panel("Capture activity")
+                        .flex_1()
+                        .min_w(px(DASHBOARD_COLUMN))
                         .child(
                             div()
                                 .flex()
                                 .flex_wrap()
-                                .gap_5()
-                                .child(Self::fact("System log", capture_state))
-                                .child(Self::fact("Received lines", self.line_count.to_string()))
-                                .child(Self::fact(
-                                    "Warnings / errors",
+                                .gap_3()
+                                .child(Self::stat("System log", capture_state))
+                                .child(Self::stat("Received lines", self.line_count.to_string()))
+                                .child(Self::stat(
+                                    "Warnings and errors",
                                     self.warning_count.to_string(),
                                 )),
                         )
                         .when_some(capture_error, |panel, error| {
                             panel.child(div().text_color(theme::nose()).child(error))
                         }),
-                )
-                .child(
+                ),
+            )
+            .child(
+                crate::widgets::panel("Start working").child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap_3()
                         .child(
-                            button(
-                                "console-details",
-                                if self.console_details_open {
-                                    "Hide agent details"
-                                } else {
-                                    "Agent details"
-                                },
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.console_details_open = !view.console_details_open;
-                                cx.notify();
-                            })),
+                            primary_button("console-launch", "Launch a program").on_click(
+                                cx.listener(|view, _, _, cx| view.select_tab(Tab::Launch, cx)),
+                            ),
                         )
-                        .child(
-                            button(
-                                "console-controls",
-                                if self.console_controls_open {
-                                    "Hide console controls"
-                                } else {
-                                    "Console controls"
-                                },
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.console_controls_open = !view.console_controls_open;
-                                cx.notify();
-                            })),
-                        ),
-                )
-                .when(self.console_details_open, |content| {
-                    content.child(diagnostics)
-                })
-                .when(
-                    self.console_controls_open || self.installation_uncertain(),
-                    |content| content.child(self.power_panel(cx)),
-                );
+                        .child(button("console-terminal", "Open terminal").on_click(
+                            cx.listener(|view, _, _, cx| view.select_tab(Tab::Terminal, cx)),
+                        ))
+                        .child(button("console-crash", "Open crash report").on_click(
+                            cx.listener(|view, _, _, cx| view.select_tab(Tab::Crash, cx)),
+                        ))
+                        .child(button("console-monitor", "Monitor the console").on_click(
+                            cx.listener(|view, _, _, cx| view.select_tab(Tab::Monitor, cx)),
+                        )),
+                ),
+            );
         div()
             .relative()
             .size_full()
@@ -2253,16 +2492,17 @@ impl Render for Toolkit {
             self.system_menu(compact, cx).into_any_element()
         } else {
             match self.tab {
-                Tab::Console => self.overview(cx).into_any_element(),
-                Tab::Log => self.log.clone().into_any_element(),
+                Tab::Dashboard => self.overview(cx).into_any_element(),
+                Tab::Terminal => self.log.clone().into_any_element(),
                 Tab::Crash => self.crash.clone().into_any_element(),
-                Tab::History => self.history.clone().into_any_element(),
+                Tab::Crashes | Tab::History | Tab::Archive => {
+                    self.history.clone().into_any_element()
+                }
                 Tab::Memory => self.memory.clone().into_any_element(),
                 Tab::Runs => self.runs.clone().into_any_element(),
                 Tab::Launch => self.launch.clone().into_any_element(),
                 Tab::Files => self.files.clone().into_any_element(),
-                Tab::Hardware => self.hardware.clone().into_any_element(),
-                Tab::Performance => self.performance.clone().into_any_element(),
+                Tab::Monitor => self.performance.clone().into_any_element(),
                 Tab::Settings => self.preferences(cx).into_any_element(),
             }
         };
@@ -2322,6 +2562,11 @@ impl Render for Toolkit {
                     return;
                 }
                 if event.keystroke.key == "escape" {
+                    if view.console_menu_open {
+                        view.console_menu_open = false;
+                        cx.notify();
+                        return;
+                    }
                     view.show_menu(cx);
                 }
                 if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
@@ -2380,7 +2625,7 @@ impl Render for Toolkit {
                     .when(
                         !self.console_picker_open
                             && !self.menu_open
-                            && matches!(self.tab.area(), Tab::Launch | Tab::Memory),
+                            && !self.tab.subviews().is_empty(),
                         |d| d.child(self.workspace_tabs(cx)),
                     )
                     .when(
@@ -2395,6 +2640,8 @@ impl Render for Toolkit {
                             .min_h_0()
                             .min_w_0()
                             .overflow_hidden()
+                            // Room for the drop shadow of controls along the bottom edge
+                            .pb_1()
                             .child(content)
                             .into_any_element()
                     } else {
@@ -2405,6 +2652,8 @@ impl Render for Toolkit {
                             .min_h_0()
                             .min_w_0()
                             .overflow_hidden()
+                            // Room for the drop shadow of controls along the bottom edge
+                            .pb_1()
                             .child(content)
                             .with_animation(
                                 ("workspace", self.view_generation),
@@ -2442,14 +2691,28 @@ mod tests {
             ("runs", Tab::Launch),
             ("launch", Tab::Launch),
             ("memory", Tab::Memory),
-            ("crash", Tab::Memory),
-            ("hardware", Tab::Memory),
-            ("performance", Tab::Memory),
+            ("monitor", Tab::Memory),
+            ("crash", Tab::History),
+            ("crashes", Tab::History),
+            ("history", Tab::History),
+            ("archive", Tab::History),
         ] {
             let tab = Tab::from_key(saved);
             assert_eq!(tab.key(), saved);
             assert_eq!(tab.area(), area);
             assert!(tab.subviews().iter().any(|(subview, _)| *subview == tab));
+        }
+    }
+
+    #[test]
+    fn workspaces_saved_under_earlier_names_still_open() {
+        for (saved, tab) in [
+            ("console", Tab::Dashboard),
+            ("log", Tab::Terminal),
+            ("hardware", Tab::Monitor),
+            ("performance", Tab::Monitor),
+        ] {
+            assert_eq!(Tab::from_key(saved), tab);
         }
     }
 

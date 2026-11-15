@@ -23,23 +23,26 @@ Everything on the PC builds with `cargo` inside `nix develop ~/flake#wiiu`.
 
 The native GPUI app opens to console selection. Enter an address or select one of the last eight
 successfully connected consoles. Once connected, the Wii U styled Home grid offers six areas:
-Console, Launch, Logs, Inspect, Files and History. The labeled dock stays available in every workspace. Escape or Home
+Dashboard, Launch, Terminal, Inspect, Files and History. The labeled dock stays available in every workspace. Escape or Home
 returns to the grid; Ctrl+1 through Ctrl+6 select the six areas. Launch groups New run and Run
-results. Inspect groups Memory, Crash report, Hardware and Performance. Ctrl+Tab and Ctrl+Shift+Tab cycle the
-subviews; returning to an area restores its last subview. Existing saved workspace keys retain
-their original view.
+results. Inspect groups Memory and Monitor. History groups Crash report, Crashes, Sessions and
+Console archive. Ctrl+Tab and Ctrl+Shift+Tab cycle the subviews; returning to an area restores its
+last subview. Workspaces saved under the earlier names (Console, Logs, Hardware, Performance) open
+their new place.
 
-Each area keeps its main task visible. Console separates connection and capture activity from
-expandable agent details and console controls. New run starts with a program and success marker;
-run options hold timing, output folder and uploader settings. Logs keeps search and copy actions
-visible, with detailed filters behind a toggle. Memory, Crash report and Hardware disclose their
-secondary tools separately. Run results and History switch from side-by-side lists and details to
-list-first navigation at compact widths, with a back button in the detail view.
+Each area keeps its main task visible. Dashboard always shows the console's connection, console
+controls, agent details and capture activity. New run starts with a program and success marker;
+run options hold timing, output folder and uploader settings. Terminal keeps search, copy and the
+command field visible, with detailed filters behind a toggle. Memory and Crash report disclose
+their secondary tools separately. Run results and History switch from side-by-side lists and
+details to list-first navigation at compact widths, with a back button in the detail view.
 
 Settings (Ctrl+,) contains sound, motion, font/sound import, and output/results folder preferences.
 The [design guide](design.md) covers local system assets and the remaining differences from the
-console interface. The header shows the console address and connection state; clicking it opens
-Console, where the address editor and Change console control live.
+console interface. The header shows the connection state as a colored dot, the state and the
+console address. Clicking it opens a menu that switches to a recently connected console, changes
+console, disconnects or opens the Dashboard. Dashboard has the same Change console and Disconnect
+controls.
 
 Connection attempts open a Wii U styled dialog with a loading ring and retry until successful.
 The workspace requires a connection; there is no offline action. Escape or Choose another console
@@ -58,16 +61,15 @@ a missing waiting file stays silent. Original sounds remain local and are not bu
 
 | View | Controls and data |
 |---|---|
-| Console | Connection controls, agent version, crash count, crash LED diagnostics, capture summary and console actions |
-| Logs | Search, severity and origin filters, copy filtered lines, clear the visible buffer, follow the latest entry and inspect grouped crashes |
-| Inspect / Crash report | Stack, registers and source locations from the selected ELF; import a raw crash log, copy or save the readable report or raw crash text |
+| Dashboard | Connection controls, console controls, agent version, crash count, crash LED diagnostics and capture summary |
+| Terminal | Search, severity and origin filters, copy filtered lines, clear the visible buffer, follow the latest entry, inspect grouped crashes and send console commands |
+| History / Crash report | Stack, registers and source locations from the selected ELF; import a raw crash log, copy or save the readable report or raw crash text |
 | Inspect / Memory | Range presets, saved addresses, bounded page reads, hex/text search, typed byte inspection, snapshot comparisons, copy hex and export binary |
-| History | Recorded sessions and crashes, plus the console's fatal log archive |
+| History / Crashes, Sessions, Console archive | Recorded crashes and sessions, plus the console's fatal log archive |
 | Launch / Run results | Browse saved bundles, filter outcomes including cancellation, inspect logs and uploader output, and open saved crashes |
 | Launch | Choose a WUHB/RPX and launch it, or run with a log marker and save a capture bundle |
 | Files | Browse SD folders, load directory pages and download files through the agent |
-| Inspect / Hardware | Clock and fan-state graphs, named BSP readings, and timed notification-LED previews |
-| Inspect / Performance | Saved frame captures, frame-budget comparisons, named zones and recorded thread lanes; optional synthetic demo |
+| Inspect / Monitor | Live per-core CPU, clock and fan-state graphs, named BSP readings, notification-LED control, and frame captures with budget comparisons, named zones and thread lanes; optional synthetic demo |
 
 Console connects to the selected `host` or `host:port`. Change console returns to selection and
 releases the log receiver's ports. Connection loss keeps retrying. Test runs temporarily take over
@@ -127,7 +129,8 @@ exports are intended for reading and are not raw import files.
 
 ## Performance captures
 
-Inspect → Performance opens saved captures in a task-manager-style view. Overview shows three per-core CPU history graphs, MEM1 and MEM2 memory graphs, frame
+Inspect → Monitor opens saved captures in a task-manager-style view; Close capture returns to the
+live monitor. Overview shows three per-core CPU history graphs, MEM1 and MEM2 memory graphs, frame
 statistics and recent frame times. CPU & memory opens the resource graphs on their own.
 Frames lets you page through the capture and select a frame;
 Zones ranks named spans by total elapsed time; Threads shows recorded thread totals. Thread lanes
@@ -137,16 +140,21 @@ Zone totals include nested spans and waits, so they are not CPU utilization or e
 Open capture reads and validates a local JSON file in the background. Invalid files leave the
 previous capture open. Files are limited to 8 MiB, 5,000 ordered nonoverlapping frames, 20,000 zones
 and 256 threads, plus up to 5,000 ordered resource samples. Names are limited to 128 characters. View demo loads generated data and keeps a
-synthetic-data label visible. Clear removes the current capture.
+synthetic-data label visible. Close capture removes the current capture.
 
-Start live subscribes to an instrumented application on the connected console, using UDP 7971.
-The GX2 quad sample and instrumented Celeste port provide this stream. Launch `build/gx2-quad/gx2-quad.wuhb` from
-Launch, then return to Inspect → Performance and choose Start live while the sample runs.
+While Monitor is open and no capture is loaded, the desktop listens for an instrumented application
+on the connected console, using UDP 7971: it sends the subscription once a second and starts
+recording when frames arrive. An application that is not running or sends nothing is waited for
+silently. The GX2 quad sample and instrumented Celeste port provide this stream. Launch
+`build/gx2-quad/gx2-quad.wuhb` from Launch, then open Inspect → Monitor while the sample runs.
+Leaving the page stops listening; a recording in progress continues until it is stopped or ends.
+Start live capture subscribes on request when listening is not running, for example after an error.
 The sample returns to the menu after 3,600 frames. The viewer refreshes at most ten times per
 second and retains the latest 600 frames and up to 60 seconds of resource measurements. Stop capture freezes the retained frames for inspection;
 Save capture writes them as JSON for later use. Importing, clearing, viewing a demo or changing
 consoles stops the subscription. Missing frames produce a loss warning, and a new application
-session starts a fresh capture. If no frames arrive for five seconds, recording stops with an error.
+session starts a fresh capture. If frames stop arriving for five seconds, recording stops with an
+error and keeps the recorded frames; Close capture returns to listening.
 
 The sample records source-clock intervals between render completions and four named regions: begin render,
 TV commands, GamePad commands and finish render. Begin and finish render can wait for graphics or
@@ -159,7 +167,7 @@ other work between calls; it does not isolate those activities. It requires the 
 do not acquire instrumentation through an IOSU agent update. Arbitrary-title profiling,
 performance registers, PC sampling and GPU timing remain open. The IOSU agent is unchanged.
 
-System CPU (agent). Inspect → Performance has a System CPU panel with Start monitoring. It asks the
+System CPU (agent). Inspect → Monitor has a System CPU panel that runs while the page is open. It asks the
 agent for each core's idle time once a second and graphs the busy share, 0–100%, for 60 seconds. The
 agent reads the idle contexts Cafe OS keeps in coreinit's data (see `research.md`,
 "CPU counters and per-core utilization"), so the figure is whole-core time outside the idle loop:
@@ -274,15 +282,22 @@ support remains open.
 
 ## BSP hardware and telemetry
 
-Inspect / Hardware (Ctrl+4, then Hardware) offers 19 fixed BSP readings and a timed notification-LED preview. Read hardware
-status queries the catalog one attribute at a time. Show BSP details displays raw values and errors.
-The main view shows the system bus reference, fan control state and explicit availability of thermals.
+Inspect / Monitor (Ctrl+4, then Monitor) shows 19 fixed BSP readings and controls the notification
+LED. The main view shows the system bus reference and fan control states; Show all values lists
+every reading with its raw value or error.
 
-Start monitoring samples `Sys/ClockInfo`, `GPIO/FanSpeed` and `GPIO/FanPower`, with a two-second pause
-between completed sample sets. The graph uses host monotonic timestamps, starts with a ten-second
+While Monitor is open it samples `Sys/ClockInfo`, `GPIO/FanSpeed`, `GPIO/FanPower` and
+`SMC/NotificationLED` (all 19 readings while Show all values is on), with a two-second pause
+between completed sample sets. Leaving the page stops sampling. The graph uses host monotonic timestamps, starts with a ten-second
 window and grows to two minutes, retaining at most 61 sample sets. Clock graphs use MHz and a zero
-baseline. Fan graphs use binary steps. Failed readings and long gaps break the line. Pause stops new
-samples; disconnect stops monitoring and clears the history. Monitoring does not start on connection.
+baseline. Fan graphs use binary steps. Failed readings and long gaps break the line. Disconnect stops
+monitoring and clears the history.
+
+The Notification LED panel shows the LED's current byte as a lamp and sets Off, On or Blink for
+blue, red and orange, kept for 1 s, 5 s or until Restore original. Restore original ends a held or
+timed value early and writes back the byte read before the change. The LED controls work while
+monitoring runs. Agents built before this change accept only blue, red and purple for up to five
+seconds and cannot restore early; the panel says so when the console refuses a value.
 
 The system-bus interpretation comes from the original [BSP Sys research](https://wiiubrew.org/wiki//dev/bsp/Sys),
 corroborated by the captured `ClockInfo` callback at `0xe6001920..0xe6001a1c`. It returns a reference
@@ -331,7 +346,7 @@ checks for a crash and a restore request between sleep slices; crash indication 
 Queued/active previews reject another request.
 A BSP failure disables further LED writes after the permitted restoration attempt. The worker
 continues independently of the client connection. Pulse duration is simulated in host tests and has
-not been measured on hardware. Pause monitoring before using the desktop LED controls.
+not been measured on hardware.
 
 ```sh
 app/target/debug/wiiu-debug bsp list

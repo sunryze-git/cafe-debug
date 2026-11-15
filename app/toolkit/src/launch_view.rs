@@ -16,7 +16,7 @@ use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::settings;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, labelled};
+use crate::widgets::{button, labelled, primary_button};
 
 const MAX_TIMEOUT_SECONDS: f64 = 24. * 60. * 60.;
 const PROGRESS_TEXT_LIMIT: usize = 180;
@@ -755,9 +755,7 @@ impl LaunchView {
     }
 
     fn run_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        button("launch-run", "Run and wait")
-            .border_color(theme::heading())
-            .text_color(theme::heading())
+        primary_button("launch-run", "Run and wait")
             .min_h(px(40.))
             .px_5()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RequestStart)))

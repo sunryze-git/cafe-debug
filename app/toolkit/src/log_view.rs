@@ -16,7 +16,7 @@ use crate::log_service::LogService;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, dimmed, notice_bar, tooltip};
+use crate::widgets::{button, chip, dimmed, notice_bar, primary_button, tooltip};
 
 /// How near the end of the list counts as being at the end
 const END_TOLERANCE: f32 = 2.;
@@ -1095,9 +1095,7 @@ impl Render for LogView {
         if rows > 0 && !self.following {
             list = list.child(
                 div().absolute().bottom_3().right_6().child(
-                    button("jump-to-latest", "Jump to latest")
-                        .bg(theme::heading())
-                        .text_color(theme::ink())
+                    primary_button("jump-to-latest", "Jump to latest")
                         .on_click(cx.listener(|view, _, _, cx| view.jump_to_latest(cx))),
                 ),
             );
@@ -1108,7 +1106,6 @@ impl Render for LogView {
             .flex()
             .flex_col()
             .size_full()
-            .p_4()
             .gap_3()
             .when_some(self.session.as_ref(), |view, opened| {
                 view.child(

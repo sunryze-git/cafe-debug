@@ -1,35 +1,156 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, ScrollHandle, div, prelude::*, px};
+use gpui::{Context, Rgba, div, prelude::*, px, rgb};
 use protocol::{BspAttribute, BspLedState, BspLedStatus};
 
 use crate::connection::{Connection, Request};
-use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::telemetry::{History, Metric, Sample, word};
-use crate::text_field::TextField;
 use crate::theme;
-use crate::widgets::{button, dimmed, tooltip};
+use crate::widgets::{button, dimmed, panel, primary_button, segment, segments, tooltip};
+
+/// How often the open monitor reads the console's hardware status
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
+/// The notification LED's attribute; read with every sample so the panel shows the LED as it is
+const LED_ATTRIBUTE: u32 = 8;
+
+/// What one colour of the notification LED does
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lamp {
+    Off,
+    On,
+    Blink,
+}
+
+/// The colours of the notification LED with their on and blink bits, as wiiubrew's /dev/bsp/SMC
+/// page lists them. A blink bit shows only together with its colour bit.
+const COLOURS: [(&str, u8, u8, u32); 3] = [
+    ("Blue", 0x20, 0x10, 0x3d8bff),
+    ("Red", 0x08, 0x04, 0xff3b3b),
+    ("Orange", 0x02, 0x01, 0xffa020),
+];
+
+/// How long a new LED value stays; 0 keeps it until Restore original
+const HOLDS: [(&str, u32); 3] = [("1 s", 1000), ("5 s", 5000), ("Until restored", 0)];
+
+fn led_value(lamps: [Lamp; 3]) -> u8 {
+    COLOURS
+        .iter()
+        .zip(lamps)
+        .map(|(&(_, on, blink, _), lamp)| match lamp {
+            Lamp::Off => 0,
+            Lamp::On => on,
+            Lamp::Blink => on | blink,
+        })
+        .fold(0, |value, bits| value | bits)
+}
+
+fn lamps(value: u8) -> [Lamp; 3] {
+    COLOURS.map(
+        |(_, on, blink, _)| match (value & on != 0, value & blink != 0) {
+            (false, _) => Lamp::Off,
+            (true, false) => Lamp::On,
+            (true, true) => Lamp::Blink,
+        },
+    )
+}
+
+fn describe(lamps: [Lamp; 3]) -> String {
+    let lit = COLOURS
+        .iter()
+        .zip(lamps)
+        .filter(|(_, lamp)| *lamp != Lamp::Off)
+        .map(|((name, ..), lamp)| match lamp {
+            Lamp::Blink => format!("{name} blinking"),
+            _ => (*name).to_string(),
+        })
+        .collect::<Vec<_>>();
+    if lit.is_empty() {
+        "Off".into()
+    } else {
+        lit.join(", ")
+    }
+}
+
+/// A round lamp in a white bezel, lit with the mix of its colours
+fn lamp(lamps: [Lamp; 3], extent: f32) -> impl IntoElement {
+    let lit = COLOURS
+        .iter()
+        .zip(lamps)
+        .filter(|(_, lamp)| *lamp != Lamp::Off)
+        .map(|(&(.., colour), _)| rgb(colour))
+        .collect::<Vec<Rgba>>();
+    let face = if lit.is_empty() {
+        rgb(0x4d5a60)
+    } else {
+        let count = lit.len() as f32;
+        Rgba {
+            r: lit.iter().map(|c| c.r).sum::<f32>() / count,
+            g: lit.iter().map(|c| c.g).sum::<f32>() / count,
+            b: lit.iter().map(|c| c.b).sum::<f32>() / count,
+            a: 1.,
+        }
+    };
+    div()
+        .flex_none()
+        .size(px(extent))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::control_surface())
+        .border_1()
+        .border_color(theme::border())
+        .shadow(theme::control_shadow())
+        .child(
+            div()
+                .size(px(extent * 0.62))
+                .rounded_full()
+                .bg(face)
+                .border_1()
+                .border_color(gpui::rgba(0x00000033))
+                .when(!lit.is_empty(), |light| {
+                    light.shadow(vec![gpui::BoxShadow {
+                        color: face.into(),
+                        offset: gpui::point(px(0.), px(0.)),
+                        blur_radius: px(extent * 0.3),
+                        spread_radius: px(0.),
+                    }])
+                })
+                .child(
+                    div()
+                        .mt(px(extent * 0.06))
+                        .mx_auto()
+                        .w(px(extent * 0.3))
+                        .h(px(extent * 0.16))
+                        .rounded_full()
+                        .bg(gpui::rgba(0xffffff8c)),
+                ),
+        )
+}
 
 pub struct HardwareView {
     connection: Connection,
     connected: bool,
+    /// The monitor is on screen, so it samples
+    active: bool,
     generation: u64,
     remaining: Vec<BspAttribute>,
     reading: bool,
     values: BTreeMap<u32, Result<Vec<u8>, String>>,
-    duration: Entity<TextField>,
-    pulse_busy: bool,
-    ticket: Option<u32>,
-    message: String,
     history: History,
     metric: Metric,
     tracking: bool,
     telemetry_cycle: bool,
     details: bool,
-    led_controls: bool,
-    scroll: ScrollHandle,
-    scrollbar: Scrollbar,
+    message: String,
+    /// Separate from `generation`, so LED requests carry on while sampling restarts
+    led_generation: u64,
+    led_choice: [Lamp; 3],
+    hold_ms: u32,
+    pulse_busy: bool,
+    ticket: Option<u32>,
+    led_message: String,
 }
 
 fn label(attribute: BspAttribute) -> &'static str {
@@ -82,38 +203,40 @@ fn value_text(attribute: BspAttribute, bytes: &[u8]) -> String {
 }
 
 impl HardwareView {
-    pub fn new(connection: Connection, cx: &mut Context<Self>) -> Self {
-        let duration = cx.new(|cx| TextField::new("1000", "100–5000", 100., true, cx).sunken());
-        let scroll = ScrollHandle::new();
+    pub fn new(connection: Connection, _: &mut Context<Self>) -> Self {
         Self {
             connection,
             connected: false,
+            active: false,
             generation: 0,
             remaining: Vec::new(),
             reading: false,
             values: BTreeMap::new(),
-            duration,
-            pulse_busy: false,
-            ticket: None,
-            message: "Connect to read hardware status".into(),
             history: History::default(),
             metric: Metric::BusClock,
             tracking: false,
             telemetry_cycle: false,
             details: false,
-            led_controls: false,
-            scrollbar: Scrollbar::new(Scrolled::Area(scroll.clone())),
-            scroll,
+            message: "Connect to a console to monitor its hardware".into(),
+            led_generation: 0,
+            led_choice: [Lamp::On, Lamp::Off, Lamp::Off],
+            hold_ms: 1000,
+            pulse_busy: false,
+            ticket: None,
+            led_message: String::new(),
         }
     }
 
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
-        if connected && !self.connected {
-            self.message = "Read hardware status to query BSP".into();
-        }
         self.connected = connected;
-        if !connected {
+        if connected {
+            self.message = "Waiting for the first reading…".into();
+            if self.active {
+                self.start(cx);
+            }
+        } else {
             self.generation = self.generation.wrapping_add(1);
+            self.led_generation = self.led_generation.wrapping_add(1);
             self.tracking = false;
             self.telemetry_cycle = false;
             self.history.clear();
@@ -122,31 +245,46 @@ impl HardwareView {
             self.pulse_busy = false;
             self.ticket = None;
             self.values.clear();
-            self.message = "Connect to read hardware status".into();
+            self.message = "Connect to a console to monitor its hardware".into();
+            self.led_message.clear();
         }
         cx.notify();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.connected || self.reading || self.tracking || self.pulse_busy {
+    /// Samples while the monitor is open and stops when it is left
+    pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active == active {
             return;
         }
-        self.telemetry_cycle = true;
-        self.generation = self.generation.wrapping_add(1);
-        self.remaining = BspAttribute::ALL.iter().copied().rev().collect();
-        self.next(cx);
+        self.active = active;
+        if active {
+            self.start(cx);
+        } else if self.tracking {
+            self.tracking = false;
+            self.telemetry_cycle = false;
+            self.generation = self.generation.wrapping_add(1);
+            self.remaining.clear();
+            self.reading = false;
+        }
+        cx.notify();
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
+        if self.connected && !self.tracking {
+            self.tracking = true;
+            self.generation = self.generation.wrapping_add(1);
+            self.begin_sample(cx);
+        }
     }
 
     fn next(&mut self, cx: &mut Context<Self>) {
         if self.connected {
             if let Some(attribute) = self.remaining.pop() {
                 self.reading = true;
-                self.message = format!("Reading {}…", label(attribute).to_lowercase());
                 self.connection.send(Request::ReadBsp {
                     id: self.generation,
                     attribute,
                 });
-                cx.notify();
                 return;
             }
         }
@@ -168,10 +306,15 @@ impl HardwareView {
             self.telemetry_cycle = false;
         }
         if self.tracking {
-            self.message = format!("Monitoring hardware. {} samples", self.history.len());
+            let samples = self.history.len();
+            self.message = format!(
+                "Live · every {} s · {samples} {}",
+                SAMPLE_INTERVAL.as_secs(),
+                if samples == 1 { "sample" } else { "samples" }
+            );
             let generation = self.generation;
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
+                cx.background_executor().timer(SAMPLE_INTERVAL).await;
                 let _ = this.update(cx, |view, cx| {
                     if view.connected && view.tracking && view.generation == generation {
                         view.begin_sample(cx);
@@ -179,37 +322,21 @@ impl HardwareView {
                 });
             })
             .detach();
-        } else {
-            self.message = "Hardware status read. Values are separate observations".into();
         }
         cx.notify();
     }
 
+    /// Reads the graphed values and the LED, or every value while the raw readings are shown
     fn begin_sample(&mut self, cx: &mut Context<Self>) {
         self.telemetry_cycle = true;
+        let details = self.details;
         self.remaining = BspAttribute::ALL
             .iter()
             .copied()
-            .filter(|attribute| matches!(attribute.id(), 17..=19))
+            .filter(|attribute| details || matches!(attribute.id(), LED_ATTRIBUTE | 17..=19))
             .rev()
             .collect();
         self.next(cx);
-    }
-
-    fn toggle_monitoring(&mut self, cx: &mut Context<Self>) {
-        if self.tracking {
-            self.tracking = false;
-            self.telemetry_cycle = false;
-            self.generation = self.generation.wrapping_add(1);
-            self.remaining.clear();
-            self.reading = false;
-            self.message = "Monitoring paused".into();
-        } else if self.connected && !self.reading && !self.pulse_busy {
-            self.tracking = true;
-            self.generation = self.generation.wrapping_add(1);
-            self.begin_sample(cx);
-        }
-        cx.notify();
     }
 
     pub fn show(
@@ -226,47 +353,80 @@ impl HardwareView {
         self.next(cx);
     }
 
-    fn pulse(&mut self, color: u32, cx: &mut Context<Self>) {
-        if !self.connected || self.pulse_busy || self.reading || self.tracking {
+    fn current_led(&self) -> Option<u8> {
+        self.values
+            .get(&LED_ATTRIBUTE)
+            .and_then(|value| value.as_ref().ok())
+            .and_then(|bytes| bytes.first().copied())
+    }
+
+    fn set_led(&mut self, cx: &mut Context<Self>) {
+        if !self.connected || self.pulse_busy {
             return;
         }
-        let duration = self.duration.read(cx).text().parse::<u32>();
-        let Ok(duration_ms @ 100..=5000) = duration else {
-            self.message = "Enter a preview duration from 100 to 5000 milliseconds".into();
-            cx.notify();
+        self.pulse_busy = true;
+        self.ticket = None;
+        self.led_message = "Sending…".into();
+        self.connection.send(Request::PulseLed {
+            id: self.led_generation,
+            color: u32::from(led_value(self.led_choice)),
+            duration_ms: self.hold_ms,
+        });
+        cx.notify();
+    }
+
+    fn restore_led(&mut self, cx: &mut Context<Self>) {
+        let Some(ticket) = self.ticket.filter(|_| self.connected && self.pulse_busy) else {
             return;
         };
-        self.pulse_busy = true;
-        self.message = "Requesting LED preview…".into();
-        self.connection.send(Request::PulseLed {
-            id: self.generation,
-            color,
-            duration_ms,
+        self.led_message = "Restoring the original value…".into();
+        self.connection.send(Request::RestoreLed {
+            id: self.led_generation,
+            ticket,
         });
         cx.notify();
     }
 
     pub fn pulse_reply(&mut self, id: u64, result: Result<u32, String>, cx: &mut Context<Self>) {
-        if id != self.generation || !self.connected {
+        if id != self.led_generation || !self.connected {
             return;
         }
         match result {
             Ok(ticket) => {
                 self.ticket = Some(ticket);
-                self.message = "LED preview queued".into();
+                self.led_message = "Queued".into();
                 self.poll(cx);
             }
             Err(error) => {
                 self.pulse_busy = false;
-                self.message = format!("LED preview refused. {error}");
+                let legacy = matches!(led_value(self.led_choice), 0x20 | 0x08 | 0x28);
+                self.led_message = if legacy && self.hold_ms != 0 {
+                    format!("The console refused the LED value. {error}")
+                } else {
+                    format!(
+                        "The console refused the LED value. Off, orange, blinking and Until restored need the updated agent. {error}"
+                    )
+                };
             }
         }
         cx.notify();
     }
 
+    pub fn restore_reply(&mut self, id: u64, result: Result<(), String>, cx: &mut Context<Self>) {
+        if id != self.led_generation || !self.connected {
+            return;
+        }
+        if let Err(error) = result {
+            self.led_message = format!(
+                "Restoring early needs the updated agent. A timed value still ends on its own. {error}"
+            );
+            cx.notify();
+        }
+    }
+
     fn poll(&mut self, _: &mut Context<Self>) {
         self.connection.send(Request::BspLedStatus {
-            id: self.generation,
+            id: self.led_generation,
         });
     }
 
@@ -276,39 +436,50 @@ impl HardwareView {
         result: Result<BspLedStatus, String>,
         cx: &mut Context<Self>,
     ) {
-        if id != self.generation || !self.connected {
+        if id != self.led_generation || !self.connected {
             return;
         }
         match result {
             Ok(status) => {
-                let pending = matches!(status.state, BspLedState::Queued | BspLedState::Active);
-                self.pulse_busy = pending;
-                self.message = match status.state {
-                    BspLedState::Idle => "No LED preview requested".into(),
-                    BspLedState::Queued => "LED preview queued".into(),
-                    BspLedState::Active => {
-                        "LED preview active. The original value will be restored".into()
-                    }
-                    BspLedState::Restored => "Original LED value restored and verified".into(),
-                    BspLedState::Failed => {
-                        format!("LED preview failed. BSP status {}", status.error)
-                    }
-                    BspLedState::Cancelled => "LED preview stopped for crash handling".into(),
-                };
                 if self.ticket.is_some_and(|ticket| ticket != status.ticket) {
                     self.pulse_busy = false;
-                    self.message = "LED preview status belongs to another request".into();
+                    self.led_message = "The LED was changed by another request".into();
                     cx.notify();
                     return;
                 }
+                let pending = matches!(status.state, BspLedState::Queued | BspLedState::Active);
+                self.pulse_busy = pending;
+                self.led_message = match status.state {
+                    BspLedState::Idle => String::new(),
+                    BspLedState::Queued => "Queued".into(),
+                    BspLedState::Active if status.duration_ms == 0 => {
+                        format!(
+                            "Showing until restored. Original value {:#04x}",
+                            status.original
+                        )
+                    }
+                    BspLedState::Active => format!(
+                        "Showing for {:.1} s. Original value {:#04x}",
+                        f64::from(status.duration_ms) / 1000.,
+                        status.original
+                    ),
+                    BspLedState::Restored => "Original value restored and verified".into(),
+                    BspLedState::Failed => {
+                        format!("The LED write failed. BSP status {}", status.error)
+                    }
+                    BspLedState::Cancelled => "Stopped for crash indication".into(),
+                };
                 if pending {
-                    let generation = self.generation;
+                    let generation = self.led_generation;
                     cx.spawn(async move |this, cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(250))
                             .await;
                         let _ = this.update(cx, |view, cx| {
-                            if view.connected && view.generation == generation && view.pulse_busy {
+                            if view.connected
+                                && view.led_generation == generation
+                                && view.pulse_busy
+                            {
                                 view.poll(cx);
                             }
                         });
@@ -318,10 +489,132 @@ impl HardwareView {
             }
             Err(error) => {
                 self.pulse_busy = false;
-                self.message = format!("Cannot read LED preview status. {error}");
+                self.led_message = format!("Cannot read the LED request's status. {error}");
             }
         }
         cx.notify();
+    }
+
+    fn led_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let current = self.current_led();
+        let choice = self.led_choice;
+        let mut rows = div().flex().flex_col().gap_2();
+        for (index, &(name, ..)) in COLOURS.iter().enumerate() {
+            let mut modes = segments();
+            for (mode_index, (mode, label)) in
+                [(Lamp::Off, "Off"), (Lamp::On, "On"), (Lamp::Blink, "Blink")]
+                    .into_iter()
+                    .enumerate()
+            {
+                modes = modes.child(
+                    segment(
+                        ("led-mode", index * 3 + mode_index),
+                        label,
+                        choice[index] == mode,
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.led_choice[index] = mode;
+                        cx.notify();
+                    })),
+                );
+            }
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().w(px(72.)).child(name))
+                    .child(modes),
+            );
+        }
+        let mut holds = segments();
+        for (index, (label, ms)) in HOLDS.into_iter().enumerate() {
+            holds = holds.child(
+                segment(("led-hold", index), label, self.hold_ms == ms).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        view.hold_ms = ms;
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        let set = primary_button("led-set", "Set LED");
+        let restore = button("led-restore", "Restore original");
+        let can_set = self.connected && !self.pulse_busy;
+        let can_restore = self.connected && self.pulse_busy && self.ticket.is_some();
+        let indicator = |title: &'static str, value: Option<u8>| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(lamp(lamps(value.unwrap_or(0)), 44.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child(title),
+                        )
+                        .child(value.map_or_else(
+                            || "Not read".to_string(),
+                            |value| format!("{}  ·  {value:#04x}", describe(lamps(value))),
+                        )),
+                )
+        };
+        panel("Notification LED")
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_6()
+                    .child(indicator("Now", current))
+                    .child(indicator("New value", Some(led_value(choice)))),
+            )
+            .child(rows)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().w(px(72.)).child("Keep for"))
+                    .child(holds),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(if can_set {
+                        set.on_click(cx.listener(|view, _, _, cx| view.set_led(cx)))
+                    } else {
+                        dimmed(set).tooltip(tooltip(if self.connected {
+                            "Restore the original value before setting another."
+                        } else {
+                            "Connect to a console first."
+                        }))
+                    })
+                    .child(if can_restore {
+                        restore.on_click(cx.listener(|view, _, _, cx| view.restore_led(cx)))
+                    } else {
+                        dimmed(restore)
+                    })
+                    .child(
+                        div()
+                            .text_color(theme::muted())
+                            .child(self.led_message.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child("The original value is restored when the time ends or on Restore original. Crash indication takes priority. Colour bits follow wiiubrew and are not yet verified on hardware."),
+            )
     }
 }
 
@@ -330,11 +623,13 @@ fn metric_card(title: &str, value: String, detail: &str) -> gpui::Div {
         .flex()
         .flex_col()
         .flex_1()
-        .min_w_0()
+        .min_w(px(200.))
         .gap_1()
         .p_3()
         .rounded(px(theme::PANEL_RADIUS))
         .bg(theme::panel())
+        .border_1()
+        .border_color(theme::border())
         .child(div().text_color(theme::muted()).child(title.to_string()))
         .child(
             div()
@@ -352,75 +647,6 @@ fn metric_card(title: &str, value: String, detail: &str) -> gpui::Div {
 
 impl Render for HardwareView {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let available = self.connected && !self.reading && !self.pulse_busy && !self.tracking;
-        let mut rows = div().flex().flex_col().gap_1();
-        for attribute in BspAttribute::ALL {
-            let (value, color) = match self.values.get(&attribute.id()) {
-                Some(Ok(bytes)) => (value_text(attribute, bytes), theme::text()),
-                Some(Err(error)) => (error.clone(), theme::nose()),
-                None => ("Not read".into(), theme::muted()),
-            };
-            let read = button(("bsp-read", attribute.id() as usize), "Read");
-            rows = rows.child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .items_center()
-                    .py_2()
-                    .child(div().w(px(160.)).flex_shrink_0().child(label(attribute)))
-                    .child(
-                        div()
-                            .id(("bsp-value", attribute.id() as usize))
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .font_family(theme::data_font())
-                            .text_size(theme::data_size())
-                            .text_color(color)
-                            .tooltip(tooltip(value.clone()))
-                            .child(value),
-                    )
-                    .child(if available {
-                        read.on_click(cx.listener(move |view, _, _, cx| {
-                            view.generation = view.generation.wrapping_add(1);
-                            view.telemetry_cycle = false;
-                            view.remaining = vec![attribute];
-                            view.next(cx);
-                        }))
-                    } else {
-                        dimmed(read)
-                    }),
-            );
-        }
-        let refresh = button("bsp-refresh", "Refresh readings");
-        let monitor = button(
-            "bsp-monitor",
-            if self.tracking {
-                "Pause monitoring"
-            } else {
-                "Start monitoring"
-            },
-        );
-        let mut controls = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .child(div().child("LED preview duration"))
-            .child(self.duration.clone())
-            .child(div().text_color(theme::muted()).child("ms"));
-        for (color, name) in [(0x20, "Blue"), (0x08, "Red"), (0x28, "Purple")] {
-            let preview = button(
-                ("bsp-led", color as usize),
-                format!("Preview {}", name.to_lowercase()),
-            );
-            controls = controls.child(if available {
-                preview.on_click(cx.listener(move |view, _, _, cx| view.pulse(color, cx)))
-            } else {
-                dimmed(preview)
-            });
-        }
         let latest = self.history.latest();
         let bus = latest
             .and_then(|sample| sample.bus_hz)
@@ -434,7 +660,15 @@ impl Render for HardwareView {
                 other => format!("Unknown ({other})"),
             })
             .unwrap_or_else(|| "Not read".into());
-        let mut metrics = div().flex().flex_wrap().gap_2();
+        let fan_power = latest
+            .and_then(|sample| sample.fan_power)
+            .map(|value| match value {
+                0 => "Off".into(),
+                1 => "On".into(),
+                other => format!("Unknown ({other})"),
+            })
+            .unwrap_or_else(|| "Not read".into());
+        let mut metrics = segments();
         for (index, (metric, name)) in [
             (Metric::BusClock, "Bus clock"),
             (Metric::TimerClock, "Timer reference"),
@@ -445,47 +679,134 @@ impl Render for HardwareView {
         .enumerate()
         {
             metrics = metrics.child(
-                button(("telemetry-metric", index), name)
-                    .text_color(if self.metric == metric {
-                        theme::heading()
-                    } else {
-                        theme::muted()
-                    })
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                segment(("telemetry-metric", index), name, self.metric == metric).on_click(
+                    cx.listener(move |view, _, _, cx| {
                         view.metric = metric;
                         cx.notify();
-                    })),
+                    }),
+                ),
             );
         }
-        div().flex().flex_col().size_full().min_w_0().gap_3()
-            .when(!self.connected, |view| view.child(
-                div().p_3().rounded(px(theme::PANEL_RADIUS)).bg(theme::panel())
-                    .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Connect to a console, then refresh readings to inspect hardware status."))
-            ))
-            .child(div().flex().items_center().flex_wrap().gap_2()
-                .child(if self.tracking || available { monitor.on_click(cx.listener(|view, _, _, cx| view.toggle_monitoring(cx))) } else { dimmed(monitor) })
-                .child(if available { refresh.on_click(cx.listener(|view, _, _, cx| view.refresh(cx))) } else { dimmed(refresh) })
-                .child(button("hardware-details", if self.details { "Show graphs" } else { "Show raw readings" }).on_click(cx.listener(|view, _, _, cx| { view.details = !view.details; cx.notify(); }))))
-            .when(!self.details, |view| view.child(div().flex().gap_3()
-                .child(metric_card("System bus", bus, "BSP ClockInfo reference"))
-                .child(metric_card("Fan mode", fan, "Control state; RPM unavailable"))))
-            .child(div().text_color(theme::muted()).child(self.message.clone()))
-            .child(div().relative().flex().flex_col().flex_1().min_h_0().overflow_hidden().rounded(px(theme::PANEL_RADIUS)).bg(theme::panel())
-                .when(self.details, |panel| panel.child(div().id("bsp-readings").size_full().p_4().overflow_y_scroll().track_scroll(&self.scroll).child(rows)).child(self.scrollbar.element()))
-                .when(!self.details, |panel| panel.p_3().gap_2().child(metrics)
-                    .child(self.history.chart(self.metric, Instant::now()))
-                    .when(self.history.len() == 0, |panel| panel.child(div().text_color(theme::muted()).text_size(px(theme::SMALL_SIZE)).child("Start monitoring to collect readings. Missing samples leave gaps.")))))
-            .child(div().rounded(px(theme::PANEL_RADIUS)).p_3().bg(theme::panel()).flex().flex_col().gap_2()
-                .child(button("hardware-led-toggle", if self.led_controls { "Hide LED preview" } else { "LED preview" })
-                    .on_click(cx.listener(|view, _, _, cx| { view.led_controls = !view.led_controls; cx.notify(); })))
-                .when(self.led_controls, |panel| panel.child(controls)
-                    .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Temporarily changes the console's notification LED, then restores its original value. Crash handling takes priority."))))
+        let mut rows = div().flex().flex_col();
+        for attribute in BspAttribute::ALL {
+            let (value, color) = match self.values.get(&attribute.id()) {
+                Some(Ok(bytes)) => (value_text(attribute, bytes), theme::text()),
+                Some(Err(error)) => (error.clone(), theme::nose()),
+                None => ("Not read".into(), theme::muted()),
+            };
+            rows = rows.child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .items_center()
+                    .py_1()
+                    .child(div().w(px(200.)).flex_shrink_0().child(label(attribute)))
+                    .child(
+                        div()
+                            .id(("bsp-value", attribute.id() as usize))
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .font_family(theme::data_font())
+                            .text_size(theme::data_size())
+                            .text_color(color)
+                            .tooltip(tooltip(value.clone()))
+                            .child(value),
+                    ),
+            );
+        }
+        let details = button(
+            "hardware-details",
+            if self.details {
+                "Hide all values"
+            } else {
+                "Show all values"
+            },
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.details = !view.details;
+            cx.notify();
+        }));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .child(metric_card("System bus", bus, "BSP ClockInfo reference"))
+                    .child(metric_card(
+                        "Fan",
+                        fan,
+                        "GPIO control latch; RPM unavailable",
+                    ))
+                    .child(metric_card("Fan power", fan_power, "GPIO control latch")),
+            )
+            .child(
+                panel("Hardware")
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(metrics)
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_color(theme::muted())
+                                    .child(self.message.clone()),
+                            )
+                            .child(details),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .h(px(200.))
+                            .child(self.history.chart(self.metric, Instant::now())),
+                    )
+                    .when(self.details, |panel| {
+                        panel.child(
+                            div()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(theme::border())
+                                .child(rows),
+                        )
+                    }),
+            )
+            .child(self.led_panel(cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn led_choices_map_to_the_colour_and_blink_bits() {
+        assert_eq!(led_value([Lamp::On, Lamp::Off, Lamp::Off]), 0x20);
+        assert_eq!(led_value([Lamp::On, Lamp::On, Lamp::Off]), 0x28);
+        assert_eq!(led_value([Lamp::Blink, Lamp::Blink, Lamp::Blink]), 0x3f);
+        assert_eq!(led_value([Lamp::Off, Lamp::Off, Lamp::Off]), 0);
+        for value in 0..=0x3f_u8 {
+            let decoded = lamps(value);
+            // A blink bit without its colour bit shows nothing, so only valid bytes round trip
+            if COLOURS
+                .iter()
+                .all(|&(_, on, blink, _)| value & blink == 0 || value & on != 0)
+            {
+                assert_eq!(led_value(decoded), value);
+            }
+        }
+        assert_eq!(describe(lamps(0x2c)), "Blue, Red blinking");
+        assert_eq!(describe(lamps(0)), "Off");
+    }
     #[test]
     fn bsp_values_do_not_invent_units_or_decode_unresolved_fields() {
         let battery = BspAttribute::ALL

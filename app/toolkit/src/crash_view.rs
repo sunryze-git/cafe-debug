@@ -13,7 +13,7 @@ use report::{Frame, Kind, Report};
 
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::theme;
-use crate::widgets::{self, button, notice_bar, tooltip};
+use crate::widgets::{self, button, notice_bar, primary_button, tooltip};
 
 const MAX_IMPORT_SIZE: u64 = 1024 * 1024;
 
@@ -611,9 +611,7 @@ impl Render for CrashView {
                     .child("The program's ELF could not be read"),
             );
         }
-        let view = div().relative().flex().flex_col().size_full().p_4().gap_3();
-        let open_report = button("open-report", "Open crash log")
-            .on_click(cx.listener(|view, _, _, cx| view.choose_report(cx)));
+        let view = div().relative().flex().flex_col().size_full().gap_3();
         let Some(shown) = self.current() else {
             let status = self.action_status.as_ref().map(|(text, failed)| {
                 div()
@@ -629,23 +627,23 @@ impl Render for CrashView {
             return view
                 .child(notes)
                 .child(
-                    div()
-                        .p_3()
-                        .rounded(px(theme::PANEL_RADIUS))
-                        .bg(theme::panel())
+                    widgets::panel("Crash report")
+                        .child(div().text_color(theme::muted()).child(
+                            "Review the latest console crash or open a saved raw crash log.",
+                        ))
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(div().text_color(theme::heading()).child("Crash report"))
-                                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Review the latest console crash or open a saved raw crash log."))
-                                .child(open_report),
+                                .child(primary_button("open-report", "Open crash log").on_click(
+                                    cx.listener(|view, _, _, cx| view.choose_report(cx)),
+                                )),
                         ),
                 )
                 .when_some(status, |view, status| view.child(status))
                 .child(widgets::empty_state("No crash report loaded"));
         };
+        let open_report = button("open-report", "Open crash log")
+            .on_click(cx.listener(|view, _, _, cx| view.choose_report(cx)));
         let body = if self.raw {
             raw_text(&shown.text, &self.raw_scroll, &self.raw_scrollbar).into_any_element()
         } else {

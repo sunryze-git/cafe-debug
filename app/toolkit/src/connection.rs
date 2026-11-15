@@ -57,6 +57,11 @@ pub enum Request {
         color: u32,
         duration_ms: u32,
     },
+    /// End the LED request with this ticket early and put the original value back
+    RestoreLed {
+        id: u64,
+        ticket: u32,
+    },
     BspLedStatus {
         id: u64,
     },
@@ -121,6 +126,10 @@ pub enum Update {
     BspPulse {
         id: u64,
         result: Result<u32, String>,
+    },
+    BspRestore {
+        id: u64,
+        result: Result<(), String>,
     },
     BspLedStatus {
         id: u64,
@@ -366,6 +375,13 @@ impl Worker {
                     result: Err("The console is not connected".into()),
                 }),
                 Ok(Envelope {
+                    request: Request::RestoreLed { id, .. },
+                    ..
+                }) => self.send(Update::BspRestore {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
                     request: Request::BspLedStatus { id },
                     ..
                 }) => self.send(Update::BspLedStatus {
@@ -443,6 +459,13 @@ impl Worker {
                     request: Request::PulseLed { id, .. },
                     ..
                 }) => self.send(Update::BspPulse {
+                    id,
+                    result: Err("The console is not connected".into()),
+                }),
+                Ok(Envelope {
+                    request: Request::RestoreLed { id, .. },
+                    ..
+                }) => self.send(Update::BspRestore {
                     id,
                     result: Err("The console is not connected".into()),
                 }),
@@ -692,6 +715,19 @@ impl Worker {
                 let result = client.pulse_led(color, duration_ms);
                 client.set_deadline(None);
                 self.send(Update::BspPulse {
+                    id,
+                    result: result.as_ref().copied().map_err(ToString::to_string),
+                });
+                if let Err(error @ Error::Io(_)) = result {
+                    return Err(error);
+                }
+            }
+            Request::RestoreLed { id, ticket } => {
+                self.generation = generation;
+                client.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
+                let result = client.restore_led(ticket);
+                client.set_deadline(None);
+                self.send(Update::BspRestore {
                     id,
                     result: result.as_ref().copied().map_err(ToString::to_string),
                 });
