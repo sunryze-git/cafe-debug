@@ -363,6 +363,21 @@ impl LaunchView {
         self.phase.is_some()
     }
 
+    /// The stage of the program run in progress; None while it is preparing or idle
+    pub fn stage(&self) -> Option<runner::Stage> {
+        match self.phase {
+            Some(Phase::Running(stage)) => Some(stage),
+            _ => None,
+        }
+    }
+
+    /// The last run saw its success marker
+    pub fn matched(&self) -> bool {
+        self.summary
+            .as_ref()
+            .is_some_and(|summary| summary.matched_line.is_some())
+    }
+
     pub fn set_output_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let display = path.to_string_lossy().into_owned();
         self.output_root

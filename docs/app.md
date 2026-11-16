@@ -45,10 +45,13 @@ console, disconnects or opens the Dashboard. Dashboard has the same Change conso
 controls.
 
 Connection attempts open a Wii U styled dialog with a loading ring and retry until successful.
-The workspace requires a connection; there is no offline action. Escape or Choose another console
-returns to console selection. Tab selects between changing consoles and muting sound; Enter or
-Space activates the selected action. The dialog closes when the agent connects and opens again
-if that connection is lost. Reduced motion uses a static indicator.
+The workspace requires a connection; there is no offline action. Escape, Enter, Space or Choose
+another console returns to console selection. The dialog closes when the agent connects and opens
+again if that connection is lost. Reduced motion uses a static indicator.
+
+The same dialog shows console operations in place of a Launch run: Reset console ("Resetting
+Console" until the agent answers again), Update agent and Reset to Wii Mode. While an installer or
+launcher runs, the dialog has no way out, because closing it cannot stop the program on the console.
 
 The desktop loads named WAVs from `build/system-sounds/wiiu-menu/named/` in this checkout.
 `WIIU_UI_ASSETS` and the app's `system-ui` data directory also accept the named files. The
@@ -908,7 +911,8 @@ Reset to Wii Mode does not use the agent. After a confirmation it uploads `vwii-
 `vwii-launch: launching`. The launcher initializes WPAD, checks the screen with `CMPTCheckScreenState`
 and calls `CMPTLaunchMenu`, which starts the vWii System Menu through MCP. It never sets the screen
 type. If the check fails (for example no TV detected) or the call returns an error, the line never
-appears and the run times out after 30 seconds; the launcher's lines are in the run's `game.log`. The
+appears and the run times out after 30 seconds; Launch then opens with the run, and the launcher's
+lines are in its `game.log`. The
 desktop stays disconnected afterwards because the agent does not run in Wii Mode. The launcher is found
 in `$WIIU_WII_MODE_DIR`, then `wii-mode/` next to the desktop, then `build/vwii-launch`. Build it with
 `powerpc-eabi-cmake -S samples/vwii-launch -B build/vwii-launch -G Ninja && cmake --build build/vwii-launch`
@@ -943,8 +947,12 @@ existing Aroma WIILOAD loader. It is bound to the connected console, even if the
 been edited without connecting. Current program paths, ELF symbols and capture preferences do not
 change the installer run. The installer backs up the SD setup module, verifies the backup, replaces
 the module and verifies the new bytes. Its build-specific completion marker confirms installation.
-It returns to the menu without resetting. Reset console activates the update; only a matching agent
-build reported after reconnect confirms activation. The module SHA-256 in the manifest describes the
+It returns to the menu without resetting. The dialog shows "Updating the Agent" with the installer's
+stage. When the completion marker arrives, the desktop reconnects and resets the console itself to
+activate the update; only a matching agent build reported after that reset closes the dialog and
+confirms activation. If the build still differs, a notice asks for another reset or a retry. A run
+without the marker closes the dialog and opens Launch with the installer's result, and no reset is
+sent. The module SHA-256 in the manifest describes the
 built artifact, not an independent post-reset hash of console storage.
 
 During installation, power and launch controls are blocked. Once the installer is running, closing

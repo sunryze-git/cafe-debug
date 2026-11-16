@@ -221,10 +221,26 @@ impl Confirmation {
                 "This uploads a small launcher and starts the vWii System Menu, interrupting running software. The TV must be detected by the console. The agent does not run in Wii Mode, so the desktop stays disconnected. Wii Mode ends with a reboot from the vWii menu's Wii U Menu channel. Aroma's network loader must be available."
             }
             Self::UpdateAgent => {
-                "The installer will interrupt running software and replace the Aroma setup module on SD. It verifies a backup and the replacement. Do not power off during installation. A separate reset is needed to activate the update. Aroma's network loader must be available."
+                "The installer will interrupt running software and replace the Aroma setup module on SD. It verifies a backup and the replacement. Do not power off during installation. When the installation is verified, the toolkit resets the console to activate the update. Aroma's network loader must be available."
             }
         }
     }
+}
+
+/// A console operation the loading dialog shows while it runs, instead of a program run
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    /// The agent installer is uploaded and runs on the console
+    InstallingAgent,
+    /// The installer succeeded; the console is reset once the agent answers again
+    AwaitingReset,
+    /// A reset was requested; `lost` once the connection dropped, `update` when the new agent
+    /// build is expected back
+    Resetting {
+        lost: bool,
+        update: bool,
+    },
+    StartingWiiMode,
 }
 
 struct PendingRun {
@@ -255,7 +271,7 @@ pub struct Toolkit {
     /// Where the press that last closed the console menu was, so the same press on its button does
     /// not open it again
     console_menu_dismissed: Option<gpui::Point<gpui::Pixels>>,
-    connection_choice: usize,
+    activity: Option<Activity>,
     agent_update: Result<crate::agent_update::Package, String>,
     wii_mode: Result<PathBuf, String>,
     pending_agent_build: Option<(String, String)>,
@@ -399,7 +415,6 @@ impl Toolkit {
         self.state = State::Connecting;
         self.console_picker_open = false;
         self.connection_dialog_open = true;
-        self.connection_choice = 0;
         sound::set_waiting(true);
         sound::play(sound::Cue::Dialog);
         self.memory.update(cx, |view, cx| {
@@ -426,6 +441,7 @@ impl Toolkit {
             cx.notify();
             return;
         }
+        self.activity = None;
         self.pause_connection(cx);
         self.console_picker_open = true;
         self.menu_open = true;
@@ -459,6 +475,16 @@ impl Toolkit {
         });
         self.save_settings();
         cx.notify();
+    }
+
+    /// Runs a bundled program behind the loading dialog; the Launch view keeps its details
+    fn start_activity(&mut self, activity: Activity, bundled: Bundled, cx: &mut Context<Self>) {
+        self.activity = Some(activity);
+        self.start_operation(false, Some(bundled), cx);
+        if !self.launch.read(cx).is_busy() {
+            self.activity = None;
+            self.select_tab(Tab::Launch, cx);
+        }
     }
 
     fn start_run(&mut self, upload_only: bool, cx: &mut Context<Self>) {
@@ -547,6 +573,9 @@ impl Toolkit {
             let _ = this.update(cx, |toolkit, cx| {
                 if toolkit.connection.generation() == generation && toolkit.pending_run.take().is_some() {
                     toolkit.launch.update(cx, |view, cx| view.preparation_failed("The desktop connection did not close in time. Try again when the agent responds.".into(), cx));
+                    if toolkit.activity.take().is_some() {
+                        toolkit.select_tab(Tab::Launch, cx);
+                    }
                     if toolkit.agent_update_target.take().is_some() {
                         toolkit.settings.agent_installation = None;
                         toolkit.save_settings();
@@ -686,9 +715,11 @@ impl Toolkit {
                     toolkit.settings.agent_installation = None;
                     toolkit.save_settings();
                     toolkit.pending_agent_build = Some((target.clone(), build_id.clone()));
-                    toolkit.notice = Some("Agent update installed and verified. Reset the console from Dashboard to activate it.".into());
+                    toolkit.activity = Some(Activity::AwaitingReset);
                 } else {
-                    toolkit.notice = Some("Agent update was not confirmed. Check the installer result in Launch before retrying or resetting.".into());
+                    toolkit.activity = None;
+                    toolkit.select_tab(Tab::Launch, cx);
+                    toolkit.notice = Some("Agent update was not confirmed. Check the installer result below before retrying or resetting.".into());
                 }
                 toolkit.address.update(cx, |field, cx| field.set_text(&target, cx));
                 toolkit.connect(cx);
@@ -698,6 +729,7 @@ impl Toolkit {
             LaunchEvent::RequestUpload => toolkit.start_run(true, cx),
             LaunchEvent::CancelPreparation => {
                 toolkit.pending_run = None;
+                toolkit.activity = None;
                 if toolkit.state == State::Paused && !toolkit.console_picker_open {
                     toolkit.connect(cx);
                 }
@@ -713,6 +745,13 @@ impl Toolkit {
             }
             LaunchEvent::Finished { directory } => {
                 toolkit.pending_run = None;
+                if toolkit.activity == Some(Activity::StartingWiiMode) {
+                    toolkit.activity = None;
+                    if !toolkit.launch.read(cx).matched() {
+                        toolkit.select_tab(Tab::Launch, cx);
+                        toolkit.notice = Some("Wii Mode did not start. The launcher's result is below.".into());
+                    }
+                }
                 if toolkit.state == State::Paused && !toolkit.console_picker_open {
                     toolkit.connect(cx);
                 }
@@ -883,7 +922,7 @@ impl Toolkit {
             console_picker_open: true,
             console_menu_open: false,
             console_menu_dismissed: None,
-            connection_choice: 0,
+            activity: None,
             agent_update: crate::agent_update::Package::load(),
             wii_mode: crate::wii_mode::launcher(),
             pending_agent_build: None,
@@ -991,7 +1030,6 @@ impl Toolkit {
                     && matches!(state, State::Connecting | State::Disconnected)
                 {
                     if !self.connection_dialog_open {
-                        self.connection_choice = 0;
                         sound::play(sound::Cue::Dialog);
                     }
                     self.connection_dialog_open = true;
@@ -1009,6 +1047,25 @@ impl Toolkit {
                     matches!(state, State::Connecting | State::Disconnected) && !self.closing,
                 );
                 self.state = state;
+                match self.activity {
+                    Some(Activity::AwaitingReset) if connected && self.can_restart() => {
+                        self.activity = Some(Activity::Resetting {
+                            lost: false,
+                            update: true,
+                        });
+                        self.connection.send(Request::Restart);
+                    }
+                    Some(Activity::Resetting { update, .. })
+                        if matches!(state, State::Connecting | State::Disconnected) =>
+                    {
+                        self.activity = Some(Activity::Resetting { lost: true, update });
+                    }
+                    Some(Activity::Resetting {
+                        lost: true,
+                        update: false,
+                    }) if connected => self.activity = None,
+                    _ => {}
+                }
                 if state == State::Paused {
                     if let Some(pending) = self.pending_run.take() {
                         self.launch.update(cx, |view, cx| {
@@ -1057,6 +1114,17 @@ impl Toolkit {
                     self.pending_agent_build = None;
                     self.notice = Some("Agent update is active on the console.".into());
                 }
+                if self.activity
+                    == Some(Activity::Resetting {
+                        lost: true,
+                        update: true,
+                    })
+                {
+                    self.activity = None;
+                    if self.pending_agent_build.is_some() {
+                        self.notice = Some("The console reset, but it still runs the previous agent build. Reset it again from Dashboard, or retry the update.".into());
+                    }
+                }
                 self.agent = Some((name, version));
             }
             Update::PoweringOff => {
@@ -1068,7 +1136,9 @@ impl Toolkit {
                     Some("Power off requested. Waiting for the console to power on again.".into());
             }
             Update::Restarting => {
-                self.notice = Some("Console restart requested".into());
+                if self.activity.is_none() {
+                    self.notice = Some("Console restart requested".into());
+                }
             }
             Update::Regions(regions) => {
                 self.regions = Some(regions.clone());
@@ -1169,8 +1239,53 @@ impl Toolkit {
                     }))))
     }
 
-    fn connection_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The loading dialog's title, status line and guidance for what the console is doing
+    fn dialog_text(&self, cx: &mut Context<Self>) -> (&'static str, &'static str, &'static str) {
         let retrying = self.connection_error.is_some();
+        match self.activity {
+            Some(Activity::InstallingAgent) => (
+                "Updating the Agent",
+                match self.launch.read(cx).stage() {
+                    Some(runner::Stage::Uploading) => "Sending the installer…",
+                    Some(runner::Stage::Waiting) => "Installing the update…",
+                    _ => "Preparing the installer…",
+                },
+                "The installer replaces the Aroma setup module and verifies it. Do not power off your Wii U.",
+            ),
+            Some(Activity::AwaitingReset) => (
+                "Updating the Agent",
+                "Installed. Reconnecting to reset your Wii U…",
+                "The console resets to start the new agent. Do not power it off.",
+            ),
+            Some(Activity::Resetting { update: true, .. }) => (
+                "Updating the Agent",
+                "Resetting your Wii U…",
+                "The new agent starts when the console comes back. This can take a minute.",
+            ),
+            Some(Activity::Resetting { update: false, .. }) => (
+                "Resetting Console",
+                "Resetting your Wii U…",
+                "The toolkit reconnects when the agent is running again.",
+            ),
+            Some(Activity::StartingWiiMode) => (
+                "Starting Wii Mode",
+                "Sending the launcher…",
+                "The vWii System Menu opens on the TV. The agent does not run in Wii Mode.",
+            ),
+            None if retrying => (
+                "Connecting to Console",
+                "Waiting for your Wii U…",
+                "Make sure your Wii U is on, the toolkit agent is running, and both devices are on the same network. We'll keep trying automatically.",
+            ),
+            None => (
+                "Connecting to Console",
+                "Connecting to your Wii U…",
+                "Keep your Wii U on with the toolkit agent running. We will keep trying until it connects.",
+            ),
+        }
+    }
+
+    fn connection_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let indicator = div()
             .relative()
             .size(px(64.))
@@ -1197,10 +1312,14 @@ impl Toolkit {
                     .into_any_element()
                 }
             }));
+        let (title, status, guidance) = self.dialog_text(cx);
+        // A program run on the console cannot be abandoned from here; waiting for a connection can
+        let can_leave = !matches!(
+            self.activity,
+            Some(Activity::InstallingAgent | Activity::StartingWiiMode)
+        );
         let offline = button("connection-change-console", "Choose another console")
-            .when(self.connection_choice == 0, |button| {
-                button.border_color(theme::heading())
-            })
+            .border_color(theme::heading())
             .flex_1()
             .h(px(54.))
             .flex()
@@ -1210,28 +1329,6 @@ impl Toolkit {
                 view.choose_console(cx);
                 sound::play(sound::Cue::Back);
             }));
-        let mute = button(
-            "connection-sound",
-            if sound::enabled() {
-                "Mute sounds"
-            } else {
-                "Enable sounds"
-            },
-        )
-        .when(self.connection_choice == 1, |button| {
-            button.border_color(theme::heading())
-        })
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.settings.ui_sounds = !view.settings.ui_sounds;
-            sound::set_enabled(view.settings.ui_sounds);
-            view.save_settings();
-            cx.notify();
-        }));
-        let guidance = if retrying {
-            "Make sure your Wii U is on, the toolkit agent is running, and both devices are on the same network. We'll keep trying automatically."
-        } else {
-            "Keep your Wii U on with the toolkit agent running. We will keep trying until it connects."
-        };
         let dialog = div()
             .w(px(620.))
             .max_w_full()
@@ -1249,14 +1346,10 @@ impl Toolkit {
                 div()
                     .text_size(px(27.))
                     .text_color(theme::title())
-                    .child("Connecting to Console"),
+                    .child(title),
             )
             .child(indicator)
-            .child(div().text_size(px(18.)).text_center().child(if retrying {
-                "Waiting for your Wii U…"
-            } else {
-                "Connecting to your Wii U…"
-            }))
+            .child(div().text_size(px(18.)).text_center().child(status))
             .child(
                 div()
                     .text_color(theme::heading())
@@ -1268,8 +1361,9 @@ impl Toolkit {
                     .text_color(theme::muted())
                     .child(guidance),
             )
-            .child(div().flex().w_full().gap_4().child(offline))
-            .child(mute);
+            .when(can_leave, |dialog| {
+                dialog.child(div().flex().w_full().gap_4().child(offline))
+            });
         let dialog = if self.settings.reduced_motion {
             dialog.into_any_element()
         } else {
@@ -1363,6 +1457,10 @@ impl Toolkit {
                                             view.notice = Some("Power controls unlocked. The agent update has not been verified after reset.".into());
                                         }
                                         Confirmation::Reset => {
+                                            view.activity = Some(Activity::Resetting {
+                                                lost: false,
+                                                update: false,
+                                            });
                                             view.connection.send(Request::Restart)
                                         }
                                         Confirmation::PowerOff => {
@@ -1373,15 +1471,13 @@ impl Toolkit {
                                                 if let Err(error) = package.verify() {
                                                     view.notice = Some(error);
                                                 } else {
-                                                    view.select_tab(Tab::Launch, cx);
-                                                    view.start_operation(false, Some(Bundled::AgentUpdate(package)), cx);
+                                                    view.start_activity(Activity::InstallingAgent, Bundled::AgentUpdate(package), cx);
                                                 }
                                             }
                                         }
                                         Confirmation::WiiMode => {
                                             if let Ok(launcher) = view.wii_mode.clone() {
-                                                view.select_tab(Tab::Launch, cx);
-                                                view.start_operation(false, Some(Bundled::WiiMode(launcher)), cx);
+                                                view.start_activity(Activity::StartingWiiMode, Bundled::WiiMode(launcher), cx);
                                             }
                                         }
                                     }
@@ -2517,23 +2613,15 @@ impl Render for Toolkit {
             .font_family(theme::interface_font())
             .text_size(px(theme::BODY_SIZE))
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if view.connection_dialog_open {
-                    match event.keystroke.key.as_str() {
-                        "escape" => view.choose_console(cx),
-                        "tab" => {
-                            view.connection_choice = (view.connection_choice + 1) % 2;
-                            sound::play(sound::Cue::Navigate);
-                        }
-                        "enter" | "space" => {
-                            if view.connection_choice == 0 {
-                                view.choose_console(cx);
-                            } else {
-                                view.settings.ui_sounds = !view.settings.ui_sounds;
-                                sound::set_enabled(view.settings.ui_sounds);
-                                view.save_settings();
-                            }
-                        }
-                        _ => {}
+                if view.connection_dialog_open || view.activity.is_some() {
+                    let running = matches!(
+                        view.activity,
+                        Some(Activity::InstallingAgent | Activity::StartingWiiMode)
+                    );
+                    if !running
+                        && matches!(event.keystroke.key.as_str(), "escape" | "enter" | "space")
+                    {
+                        view.choose_console(cx);
                     }
                     cx.notify();
                     cx.stop_propagation();
@@ -2672,9 +2760,10 @@ impl Render for Toolkit {
             .when(!self.console_picker_open, |root| {
                 root.child(self.system_bar(compact, cx))
             })
-            .when(self.connection_dialog_open && !self.closing, |root| {
-                root.child(self.connection_dialog(cx))
-            })
+            .when(
+                (self.connection_dialog_open || self.activity.is_some()) && !self.closing,
+                |root| root.child(self.connection_dialog(cx)),
+            )
             .when(self.confirmation.is_some(), |root| {
                 root.child(self.restart_dialog(cx))
             })
