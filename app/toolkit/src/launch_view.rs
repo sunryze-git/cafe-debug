@@ -135,13 +135,15 @@ fn parse_seconds(field: &str, name: &str, minimum: f64, maximum: f64) -> Result<
 
 fn unique_output(root: &Path) -> Result<PathBuf, String> {
     if root.as_os_str().is_empty() {
-        return Err("Choose a folder for run results".to_string());
+        return Err("Choose the folder for new run results".to_string());
     }
     let root = if root.is_absolute() {
         root.to_path_buf()
     } else {
         std::env::current_dir()
-            .map_err(|error| format!("Cannot resolve the run results folder: {error}"))?
+            .map_err(|error| {
+                format!("Cannot find the current folder to place run results in: {error}")
+            })?
             .join(root)
     };
     if root.exists() && !root.is_dir() {
@@ -151,10 +153,10 @@ fn unique_output(root: &Path) -> Result<PathBuf, String> {
     while !ancestor.exists() {
         ancestor = ancestor
             .parent()
-            .ok_or_else(|| "The run results folder has no existing parent".to_string())?;
+            .ok_or_else(|| "No part of the run results folder path exists".to_string())?;
     }
     if !ancestor.is_dir() {
-        return Err("The run results folder must be inside a folder".to_string());
+        return Err("Part of the run results folder path is a file, not a folder".to_string());
     }
 
     let nanos = SystemTime::now()
@@ -163,7 +165,7 @@ fn unique_output(root: &Path) -> Result<PathBuf, String> {
         .as_nanos();
     let output = root.join(format!("run-{nanos}-{}", std::process::id()));
     if output.exists() {
-        return Err("A run folder with this timestamp already exists; retry".to_string());
+        return Err("A run folder with this timestamp already exists. Try again.".to_string());
     }
     Ok(output)
 }
@@ -217,7 +219,7 @@ fn validate_launch(
         )?
     };
     if settle >= timeout {
-        return Err("Settle time must be less than the timeout".to_string());
+        return Err("Capture after match must be shorter than the timeout".to_string());
     }
     let output = if upload_only {
         PathBuf::new()
@@ -424,7 +426,8 @@ impl LaunchView {
                 self.pending = Some(prepared);
                 self.phase = Some(Phase::Preparing);
                 self.validation_error = None;
-                self.status = Some("Waiting for the console session to pause".to_string());
+                self.status =
+                    Some("Waiting for the toolkit to close its console connection".to_string());
                 self.latest_match = None;
                 self.summary = None;
             }
@@ -523,7 +526,7 @@ impl LaunchView {
             return;
         }
         let Some(prepared) = self.pending.take() else {
-            self.preparation_failed("The prepared run is no longer available".to_string(), cx);
+            self.preparation_failed("The run could not start. Try again.".to_string(), cx);
             return;
         };
 
@@ -544,7 +547,7 @@ impl LaunchView {
             if prepared.upload_only {
                 "Starting upload"
             } else {
-                "Starting bounded capture"
+                "Starting the run"
             }
             .to_string(),
         );
@@ -576,7 +579,7 @@ impl LaunchView {
                 let _ = result_sender.send(result);
             });
         if let Err(error) = spawn_result {
-            self.finish(Err(format!("Could not start runner thread: {error}")), cx);
+            self.finish(Err(format!("Could not start the run: {error}")), cx);
             return;
         }
 
@@ -598,7 +601,7 @@ impl LaunchView {
         cx.spawn(async move |this, cx| {
             let result = result_receiver
                 .await
-                .unwrap_or_else(|_| Err("Runner ended without a result".to_string()));
+                .unwrap_or_else(|_| Err("The run ended without a result".to_string()));
             let _ = this.update(cx, |view, cx| {
                 if view.run_generation == generation {
                     view.finish(result, cx);
@@ -653,11 +656,13 @@ impl LaunchView {
         self.shutdown_waiter = None;
         match result {
             Ok(LaunchResult::Upload(receipt)) => {
-                self.status = Some("Upload complete. Execution has not been confirmed".into());
+                self.status = Some(
+                    "Upload complete. The toolkit cannot tell whether the program started".into(),
+                );
                 self.summary = Some(RunSummary {
                     directory: None,
                     outcome: format!(
-                        "Uploaded {} bytes. Execution has not been confirmed",
+                        "Uploaded {} bytes. The toolkit cannot tell whether the program started",
                         receipt.bytes
                     ),
                     elapsed_ms: receipt.elapsed_ms,
@@ -711,7 +716,7 @@ impl LaunchView {
                 if let Some(control) = &self.control {
                     control.cancel();
                 }
-                self.status = Some("Cancelling capture and uploader".to_string());
+                self.status = Some("Stopping the log capture and the upload".to_string());
             }
             None => return,
         }
@@ -760,7 +765,8 @@ impl LaunchView {
             }
             Ok(Err(error)) => {
                 let _ = this.update(cx, |view, cx| {
-                    view.validation_error = Some(format!("Path picker failed: {error}"));
+                    view.validation_error =
+                        Some(format!("The file picker could not open: {error}"));
                     cx.notify();
                 });
             }
@@ -785,7 +791,7 @@ impl LaunchView {
                 .child(
                     div()
                         .text_color(theme::muted())
-                        .child("Inputs are locked until this run finishes or is cancelled."),
+                        .child("You can edit these fields again when the run finishes or is cancelled."),
                 )
                 .when(self.phase == Some(Phase::Preparing), |panel| {
                     panel.child(
@@ -800,21 +806,21 @@ impl LaunchView {
                     )
                 })
                 .when(self.agent_update.is_some(), |panel| panel.child(
-                    div().text_color(theme::muted()).child("Installing the console agent. Keep the Wii U powered on. Closing this window stops monitoring but does not stop the installer.")
+                    div().text_color(theme::muted()).child("Installing the agent. Keep the Wii U powered on. Closing this window stops the toolkit from watching, but the installer keeps running.")
                 ))
                 .into_any_element();
         }
 
         div().flex().flex_col().gap_3()
             .child(div().text_size(px(22.)).text_color(theme::heading()).child("Launch a program"))
-            .child(div().text_color(theme::muted()).child("Choose a Wii U program, then launch it or capture a test run."))
+            .child(div().text_color(theme::muted()).child("Choose a Wii U program, then choose Launch only, or Run and wait to record its log."))
             .child(div().flex().items_end().gap_2()
                 .child(labelled("Program (.wuhb or .rpx)", self.program.clone()).flex_1().min_w_0())
                 .child(button("launch-program-browse", "Choose program")
                     .on_click(cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)))))
             .child(labelled("Success marker for Run and wait", self.until.clone()))
             .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
-                .child("Run and wait captures logs around this marker. Launch only sends the program."))
+                .child("Run and wait records the console log until this text appears, and for the capture time after it. Launch only sends the program."))
             .child(div().flex().items_center().flex_wrap().gap_3()
                 .child(button("launch-options", if self.options_open { "Hide run options" } else { "Run options" })
                     .on_click(cx.listener(|view, _, _, cx| {
@@ -832,7 +838,7 @@ impl LaunchView {
                         .child(labelled("Save new run results in", self.output_root.clone()).flex_1().min_w_0())
                         .child(button("launch-output-browse", "Choose folder")
                             .on_click(cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::OutputRoot, cx)))))
-                    .child(labelled("Uploader (builtin or a program path)", self.wiiload.clone()))
+                    .child(labelled("Uploader (\"builtin\", or the path to an uploader program)", self.wiiload.clone()))
             ))
             .into_any_element()
     }
@@ -946,7 +952,7 @@ impl LaunchView {
                         .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted())
                         .child(
-                            "Waits for the marker and settle window. A crash or deadline ends capture. Cancel stops host capture and the uploader. The console program can keep running.",
+                            "Run and wait stops recording when the marker has appeared and the capture time has passed, when the program crashes, or when the timeout runs out. Cancel stops the recording and the upload, but the program on the console may keep running.",
                         ),
                 )
             })

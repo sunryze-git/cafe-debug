@@ -697,7 +697,7 @@ impl HistoryView {
                 format!("Fetched {total} files, {changed} changed"),
                 theme::muted(),
             ),
-            Fetch::Failed(reason) => (format!("The fetch failed, {reason}"), theme::nose()),
+            Fetch::Failed(reason) => (format!("The fetch failed: {reason}"), theme::nose()),
         };
         Some(div().text_color(tint).child(text))
     }

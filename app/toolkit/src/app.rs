@@ -69,7 +69,7 @@ const TABS: [(Tab, &str, &str); 6] = [
     (
         Tab::Memory,
         "Inspect",
-        "Memory and live hardware and performance monitoring",
+        "Memory, plus live hardware and performance monitors",
     ),
     (Tab::Files, "Files", "Storage and downloads"),
     (
@@ -192,8 +192,8 @@ impl Confirmation {
         match self {
             Self::Reset => "Reset the console?",
             Self::PowerOff => "Power off the console?",
-            Self::UpdateAgent => "Update the console agent?",
-            Self::WiiMode => "Restart into Wii Mode?",
+            Self::UpdateAgent => "Update the agent?",
+            Self::WiiMode => "Start Wii Mode?",
             Self::InstallerFinished => "Has the installer finished on the Wii U?",
         }
     }
@@ -212,16 +212,16 @@ impl Confirmation {
                 "This resets the entire Wii U and interrupts running software. Save your work first."
             }
             Self::PowerOff => {
-                "This is a low-level power off, not a graceful shutdown. Save your work and stop storage activity first. The console must be powered on locally afterwards."
+                "This is a low-level power off, not a graceful shutdown. Save your work and make sure nothing is writing to storage first. Afterwards, turn the console back on with its power button."
             }
             Self::InstallerFinished => {
-                "Only continue after checking that the installer has stopped and the Wii U has returned to its menu. This unlocks power controls; it does not confirm that the update succeeded."
+                "Continue only after you have checked that the installer has stopped and the Wii U is back at its menu. This unlocks the power controls; it does not confirm that the update worked."
             }
             Self::WiiMode => {
-                "This uploads a small launcher and starts the vWii System Menu, interrupting running software. The TV must be detected by the console. The agent does not run in Wii Mode, so the desktop stays disconnected. Wii Mode ends with a reboot from the vWii menu's Wii U Menu channel. Aroma's network loader must be available."
+                "This needs Aroma's network loader and a TV that the console has detected. It uploads a small launcher that starts the vWii System Menu and interrupts any running software. The agent does not run in Wii Mode, so the toolkit stays disconnected. To leave Wii Mode, open the Wii U Menu channel in the vWii menu; the console reboots."
             }
             Self::UpdateAgent => {
-                "The installer will interrupt running software and replace the Aroma setup module on SD. It verifies a backup and the replacement. Do not power off during installation. When the installation is verified, the toolkit resets the console to activate the update. Aroma's network loader must be available."
+                "The installer interrupts running software and replaces the Aroma setup module on the SD card. It backs up the old module and checks both the backup and the new copy. Do not power off during installation. When the installer reports success, the toolkit resets the console to start the new agent. Aroma's network loader must be available."
             }
         }
     }
@@ -328,7 +328,7 @@ fn current_events(events: Vec<(u64, Event)>, generation: u64) -> Vec<Event> {
 impl Toolkit {
     fn save_settings(&mut self) {
         if let Err(error) = self.settings.save() {
-            self.notice = Some(format!("Preferences could not be saved. {error}"));
+            self.notice = Some(format!("Settings could not be saved. {error}"));
         }
     }
 
@@ -550,12 +550,14 @@ impl Toolkit {
                 self.agent_update_target = None;
                 self.launch.update(cx, |view, cx| {
                     view.preparation_failed(
-                        "Agent update did not start because its recovery state could not be saved."
+                        "The agent update did not start because the toolkit could not save its settings, which it needs to recover from an interrupted install."
                             .into(),
                         cx,
                     )
                 });
-                self.notice = Some(format!("Cannot save agent update recovery state: {error}"));
+                self.notice = Some(format!(
+                    "Could not save settings before the agent update: {error}"
+                ));
                 cx.notify();
                 return;
             }
@@ -572,7 +574,7 @@ impl Toolkit {
             cx.background_executor().timer(Duration::from_secs(8)).await;
             let _ = this.update(cx, |toolkit, cx| {
                 if toolkit.connection.generation() == generation && toolkit.pending_run.take().is_some() {
-                    toolkit.launch.update(cx, |view, cx| view.preparation_failed("The desktop connection did not close in time. Try again when the agent responds.".into(), cx));
+                    toolkit.launch.update(cx, |view, cx| view.preparation_failed("The toolkit could not close its connection to the console in time. Try again when the agent responds.".into(), cx));
                     if toolkit.activity.take().is_some() {
                         toolkit.select_tab(Tab::Launch, cx);
                     }
@@ -620,7 +622,7 @@ impl Toolkit {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose program ELF".into()),
+            prompt: Some("Choose the program's ELF".into()),
         });
         cx.spawn(async move |this, cx| match choice.await {
             Ok(Ok(Some(paths))) => {
@@ -639,7 +641,7 @@ impl Toolkit {
             }
             Ok(Err(error)) => {
                 let _ = this.update(cx, |toolkit, cx| {
-                    toolkit.notice = Some(format!("File picker could not open. {error}"));
+                    toolkit.notice = Some(format!("The file picker could not open. {error}"));
                     cx.notify();
                 });
             }
@@ -672,7 +674,7 @@ impl Toolkit {
         let elf = cx.new(|cx| {
             TextField::new(
                 &settings.elf,
-                "Choose a program ELF for source locations",
+                "Choose the program's ELF to show source files and lines in crash reports",
                 300.,
                 true,
                 cx,
@@ -1229,7 +1231,7 @@ impl Toolkit {
                         .child(primary_button("console-picker-connect", "Connect").on_click(cx.listener(|view, _, _, cx| view.connect(cx))))))
                 .child(crate::widgets::panel("Recent consoles")
                     .when(self.settings.recent_consoles.is_empty(), |panel| panel.child(
-                        div().text_color(theme::muted()).child("Consoles appear here after a successful connection.")))
+                        div().text_color(theme::muted()).child("Consoles you have connected to are listed here.")))
                     .children(self.settings.recent_consoles.iter().enumerate().map(|(index, console)| {
                         let target = console.clone();
                         button(("recent-console", index), console.clone()).on_click(cx.listener(move |view, _, _, cx| {
@@ -1244,43 +1246,43 @@ impl Toolkit {
         let retrying = self.connection_error.is_some();
         match self.activity {
             Some(Activity::InstallingAgent) => (
-                "Updating the Agent",
+                "Updating the agent",
                 match self.launch.read(cx).stage() {
                     Some(runner::Stage::Uploading) => "Sending the installer…",
                     Some(runner::Stage::Waiting) => "Installing the update…",
                     _ => "Preparing the installer…",
                 },
-                "The installer replaces the Aroma setup module and verifies it. Do not power off your Wii U.",
+                "The installer replaces the Aroma setup module and checks the new copy. Do not power off your Wii U.",
             ),
             Some(Activity::AwaitingReset) => (
-                "Updating the Agent",
-                "Installed. Reconnecting to reset your Wii U…",
-                "The console resets to start the new agent. Do not power it off.",
+                "Updating the agent",
+                "Installed. Reconnecting so the toolkit can reset your Wii U…",
+                "The reset starts the new agent. Do not power off your Wii U.",
             ),
             Some(Activity::Resetting { update: true, .. }) => (
-                "Updating the Agent",
+                "Updating the agent",
                 "Resetting your Wii U…",
-                "The new agent starts when the console comes back. This can take a minute.",
+                "The new agent starts when your Wii U has restarted. This can take a minute.",
             ),
             Some(Activity::Resetting { update: false, .. }) => (
-                "Resetting Console",
+                "Resetting the console",
                 "Resetting your Wii U…",
-                "The toolkit reconnects when the agent is running again.",
+                "The toolkit reconnects once the agent is running again.",
             ),
             Some(Activity::StartingWiiMode) => (
                 "Starting Wii Mode",
                 "Sending the launcher…",
-                "The vWii System Menu opens on the TV. The agent does not run in Wii Mode.",
+                "The vWii System Menu opens on the TV. The toolkit loses its connection, because the agent does not run in Wii Mode.",
             ),
             None if retrying => (
-                "Connecting to Console",
+                "Connecting to the console",
                 "Waiting for your Wii U…",
-                "Make sure your Wii U is on, the toolkit agent is running, and both devices are on the same network. We'll keep trying automatically.",
+                "Check that your Wii U is on, the agent is running, and both devices are on the same network. The toolkit keeps trying in the meantime.",
             ),
             None => (
-                "Connecting to Console",
+                "Connecting to the console",
                 "Connecting to your Wii U…",
-                "Keep your Wii U on with the toolkit agent running. We will keep trying until it connects.",
+                "Keep your Wii U on with the agent running. The toolkit keeps trying until it connects.",
             ),
         }
     }
@@ -1454,7 +1456,7 @@ impl Toolkit {
                                         Confirmation::InstallerFinished => {
                                             view.settings.agent_installation = None;
                                             view.save_settings();
-                                            view.notice = Some("Power controls unlocked. The agent update has not been verified after reset.".into());
+                                            view.notice = Some("Power controls unlocked. The toolkit has not checked that the new agent runs after a reset.".into());
                                         }
                                         Confirmation::Reset => {
                                             view.activity = Some(Activity::Resetting {
@@ -1543,7 +1545,10 @@ impl Toolkit {
                 Ok(Ok(None)) => return,
                 result => {
                     let _ = this.update(cx, |view, cx| {
-                        view.notice = Some(format!("The asset picker could not open: {result:?}"));
+                        view.notice = Some(match result {
+                            Ok(Err(error)) => format!("The folder picker could not open: {error}"),
+                            _ => "The folder picker closed unexpectedly".into(),
+                        });
                         cx.notify();
                     });
                     return;
@@ -1555,8 +1560,8 @@ impl Toolkit {
             }).await;
             let _ = this.update(cx, |view, cx| {
                 view.notice = Some(match result {
-                    Ok(report) => format!("Imported {} files; {} already present. Sounds are ready. Relaunch the desktop to apply an imported font.", report.imported.len(), report.unchanged.len()),
-                    Err(error) => format!("Assets could not be imported. {error}"),
+                    Ok(report) => format!("Imported {} files ({} were already there). New sounds play from now on; restart the toolkit to use an imported font.", report.imported.len(), report.unchanged.len()),
+                    Err(error) => format!("Could not import the font and sounds. {error}"),
                 });
                 cx.notify();
             });
@@ -2031,9 +2036,9 @@ impl Toolkit {
             multiple: false,
             prompt: Some(
                 if results {
-                    "Choose saved results folder"
+                    "Choose the run results folder to browse"
                 } else {
-                    "Choose new run output folder"
+                    "Choose the folder for new run results"
                 }
                 .into(),
             ),
@@ -2166,15 +2171,15 @@ impl Toolkit {
                     "Wii U system font loaded"
                 } else { "Using the bundled interface font" }))
                 .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child(
-                    if sound::playback_available() { sound::source_status() } else { "Audio output unavailable. Check your system sound settings.".into() }))
+                    if sound::playback_available() { sound::source_status() } else { "No audio output is available. Check your system sound settings.".into() }))
                 .child(div().flex().child(button("import-system-assets", "Import font and sounds")
                     .on_click(cx.listener(|view, _, _, cx| view.import_assets(cx)))))
                 .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
-                    .child("Choose a folder of local assets. Imported fonts apply after restarting the app.")))
+                    .child("Choose a folder that holds CafeStd.ttf or Wii U menu sounds. An imported font takes effect after you restart the toolkit.")))
             .child(crate::widgets::panel("Folders")
-                .child(Self::folder_setting("Save new runs in", &self.settings.launch.output_root,
+                .child(Self::folder_setting("Save new run results in", &self.settings.launch.output_root,
                     button("choose-run-output", "Change").on_click(cx.listener(|view, _, _, cx| view.choose_folder(false, cx)))))
-                .child(Self::folder_setting("Browse saved results in", &self.settings.runs_directory,
+                .child(Self::folder_setting("Browse run results in", &self.settings.runs_directory,
                     button("choose-saved-results", "Change").on_click(cx.listener(|view, _, _, cx| view.choose_folder(true, cx)))))
                 .child(Self::folder_setting("Recorded sessions", self.store.root(),
                     button("show-recordings", "Show folder").on_click(cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root()))))))
@@ -2307,13 +2312,13 @@ impl Toolkit {
                 }))
             } else {
                 dimmed(control).tooltip(crate::widgets::tooltip(if identified {
-                    "Connect and finish active operations first."
+                    "Connect, and wait for the current operation to finish."
                 } else {
-                    "Power off requires an updated console agent."
+                    "Power off needs a newer agent. Update it from this panel."
                 }))
             });
         }
-        let wii_mode = button("dashboard-wii-mode", "Reset to Wii Mode");
+        let wii_mode = button("dashboard-wii-mode", "Start Wii Mode");
         actions = actions.child(match (&self.wii_mode, available) {
             (Ok(_), true) => wii_mode.on_click(cx.listener(|view, _, _, cx| {
                 sound::play(sound::Cue::Dialog);
@@ -2321,7 +2326,7 @@ impl Toolkit {
                 cx.notify();
             })),
             (Ok(_), false) => dimmed(wii_mode).tooltip(crate::widgets::tooltip(
-                "Connect and finish active operations first.",
+                "Connect, and wait for the current operation to finish.",
             )),
             (Err(error), _) => dimmed(wii_mode).tooltip(crate::widgets::tooltip(error.clone())),
         });
@@ -2359,8 +2364,8 @@ impl Toolkit {
             .min_w(px(DASHBOARD_COLUMN))
             .child(actions)
             .when(self.installation_uncertain() && !self.launch.read(cx).is_busy(), |panel| panel
-                .child(div().text_color(theme::value()).child("Installation completion is unknown. Check the console before resetting or powering off."))
-                .child(div().flex().child(button("installer-finished", "I've checked the installer has finished").on_click(cx.listener(|view, _, _, cx| {
+                .child(div().text_color(theme::value()).child("The toolkit could not confirm that the installer finished. Check the console before you reset or power it off."))
+                .child(div().flex().child(button("installer-finished", "I've checked that the installer finished").on_click(cx.listener(|view, _, _, cx| {
                     sound::play(sound::Cue::Dialog);
                     view.confirmation = Some(Confirmation::InstallerFinished); cx.notify();
                 })))))
@@ -2377,7 +2382,7 @@ impl Toolkit {
             State::Connected => (
                 "Ready to inspect",
                 theme::cat(),
-                "The IOSU agent is connected. Logs and inspection remain available after a PowerPC crash.",
+                "The IOSU agent is connected. You can still read logs and memory if the PowerPC side crashes.",
             ),
             State::Crashed => (
                 "PowerPC crash captured",
@@ -2390,9 +2395,9 @@ impl Toolkit {
                 "The toolkit is waiting for the IOSU agent.",
             ),
             State::Paused => (
-                "Your workspace is paused",
+                "Disconnected",
                 theme::title(),
-                "Connect when you are ready. Saved sessions and run results remain available.",
+                "Connect when you are ready. Saved sessions and run results are still available.",
             ),
             State::Disconnected => (
                 "Connection lost",

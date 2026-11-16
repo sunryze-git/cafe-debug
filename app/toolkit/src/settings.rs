@@ -74,13 +74,13 @@ impl Settings {
                 Ok(settings) => (settings, None),
                 Err(e) => (
                     Self::default(),
-                    Some(format!("Preferences could not be read. {e}")),
+                    Some(format!("Settings could not be read. {e}")),
                 ),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
             Err(e) => (
                 Self::default(),
-                Some(format!("Preferences could not be opened. {e}")),
+                Some(format!("Settings could not be opened. {e}")),
             ),
         };
         if let Ok(console) = std::env::var("WIIU_CONSOLE")

@@ -87,7 +87,7 @@ impl CpuMonitor {
             // Normal while an application starts or ends: keep asking, and measure afresh
             self.meter.sample(received, &times);
             self.message = Some(format!(
-                "Core {core} idle time is unavailable ({reason}); waiting. This is normal while an application starts."
+                "Core {core}'s idle time cannot be read ({reason}). This is normal while an application starts; the toolkit keeps trying."
             ));
             return;
         }

@@ -109,7 +109,7 @@ The cleanup was checked with a loopback mock at 1380×860 and 1000×720, includi
 screenshots. Evidence is under `build/ui-cleanup/gui/`. These are host UI checks, not console validation.
 
 Console groups Reset console, Power off and Update agent in a Console controls panel. Confirmations
-name the connected console and explain the action. Reset to Wii Mode needs its launcher and an idle desktop, otherwise it stays disabled.
+name the connected console and explain the action. Start Wii Mode needs its launcher and an idle toolkit, otherwise it stays disabled.
 Update status distinguishes a different build, installation awaiting reset and an active matching
 build. An unconfirmed installer blocks power controls until the user has checked the console.
 

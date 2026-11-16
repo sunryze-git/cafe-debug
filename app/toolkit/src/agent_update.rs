@@ -40,7 +40,7 @@ impl Package {
 
     fn from_directory(folder: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(folder.join("manifest.json"))
-            .map_err(|_| "No agent update package is installed with this desktop.".to_string())?;
+            .map_err(|_| "No agent update package is installed with the toolkit.".to_string())?;
         let mut package: Self = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Invalid agent update manifest: {error}"))?;
         package.installer = folder.join("toolkit-install.wuhb");
@@ -68,7 +68,7 @@ impl Package {
         let bytes = std::fs::read(&self.installer).map_err(|error| error.to_string())?;
         if format!("{:x}", Sha256::digest(&bytes)) != self.installer_sha256 {
             return Err(
-                "Agent installer checksum does not match its package. Update blocked.".into(),
+                "The agent installer's checksum does not match its package, so the update will not run.".into(),
             );
         }
         Ok(bytes)
@@ -98,7 +98,9 @@ impl Package {
             .map_err(|error| error.to_string())?;
         let actual = std::fs::read(&path).map_err(|error| error.to_string())?;
         if actual != bytes {
-            return Err("The saved installer copy failed verification.".into());
+            return Err(
+                "The installer copy saved for this run did not read back correctly.".into(),
+            );
         }
         Ok(path)
     }
@@ -111,7 +113,7 @@ impl Package {
         } else if build_id(name).is_some() {
             "A different agent build is installed"
         } else {
-            "Agent build could not be identified"
+            "The installed agent build is unknown"
         }
     }
 

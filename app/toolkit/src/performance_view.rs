@@ -269,7 +269,7 @@ impl PerformanceView {
             ));
         }
         let note = self.cpu.message().map(str::to_owned).unwrap_or_else(|| {
-            "Share of each core's time not spent in its idle loop, whole system, once a second. It includes the system menu and other processes, not just one application, and is timed by this computer's clock.".into()
+            "How much of each core's time is spent outside its idle loop, sampled once a second. It covers the whole system, including the system menu and other processes, not only one application. Time is measured by this computer's clock.".into()
         });
         panel("System CPU")
             .when(self.console.is_none(), |panel| {
@@ -351,7 +351,7 @@ impl PerformanceView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU usage or GPU timing."),
+                    .child("Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU use or GPU timing."),
             );
         div()
             .relative()
@@ -378,7 +378,7 @@ impl PerformanceView {
         if let Some(cancel) = self.live_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
             self.live_status =
-                (!self.listening).then(|| "Capture stopped. Recorded frames are retained.".into());
+                (!self.listening).then(|| "Capture stopped. The recorded frames are kept.".into());
             self.listening = false;
         }
     }
@@ -440,8 +440,12 @@ impl PerformanceView {
         });
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(100)).await;
-                if cancel.load(Ordering::Relaxed) { break; }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 let result = latest.lock().unwrap().take();
                 let keep_running = this.update(cx, |view, cx| {
                     if let Some(result) = result {
@@ -452,9 +456,15 @@ impl PerformanceView {
                                 let count = view.loaded.as_ref().unwrap().capture.frames.len();
                                 view.selected_frame = count.checked_sub(1);
                                 view.chart_start = count.saturating_sub(CHART_FRAMES);
-                                view.live_status = Some("Recording · Stop capture to inspect or save the retained frames.".into());
+                                view.live_status = Some(
+                                    "Recording. Choose Stop capture to inspect or save the frames."
+                                        .into(),
+                                );
                             }
-                            Err(error) => { view.stop_live(); view.error = Some(error); }
+                            Err(error) => {
+                                view.stop_live();
+                                view.error = Some(error);
+                            }
                         }
                         cx.notify();
                     }
@@ -465,7 +475,8 @@ impl PerformanceView {
                     break;
                 }
             }
-        }).detach();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -901,7 +912,7 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
                 |(used, _)| format!("{:.1} MiB", used as f64 / 1048576.),
             ),
             values.map_or_else(
-                || "Requires resource telemetry".into(),
+                || "Needs memory and CPU measurements".into(),
                 |(used, total)| {
                     format!(
                         "{:.1} / {:.1} MiB · {:.0}% used",
@@ -924,8 +935,8 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
         .child(div().text_color(theme::heading()).child("CPU & memory"))
         .child(cpu).child(memory)
         .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child(
-            if graphs.latest.is_none() { "This capture has no resource telemetry. Use an updated instrumented application to record memory and supported CPU counters." }
-            else if graphs.stale { "Resource measurements are stale. The graphs retain the last recorded values." }
+            if graphs.latest.is_none() { "This capture has no memory or CPU measurements. An updated instrumented application records memory and, where supported, CPU counters." }
+            else if graphs.stale { "No new resource measurements are arriving. The graphs show the last recorded values." }
             else if graphs.latest.as_ref().is_some_and(|sample| sample.cpu_percent.is_none()) { "Per-core CPU counters are unavailable from this source. Memory shows graphics allocations and the application's heap, not total console memory." }
             else { "CPU shows per-core utilization. Memory shows graphics allocations and the application's heap, not total console memory." }))
 }
@@ -1358,7 +1369,7 @@ impl Render for PerformanceView {
             .child(metric(
                 "95th percentile",
                 format!("{p95:.2} ms"),
-                "slow-frame tail",
+                "5% of frames are slower",
                 compact,
             ))
             .child(metric(
@@ -1533,7 +1544,7 @@ impl Render for PerformanceView {
                             .text_size(px(theme::SMALL_SIZE))
                             .text_color(theme::muted())
                             .child(format!(
-                                "Showing {MAX_THREAD_ROWS} of {} recorded threads.",
+                                "Showing {MAX_THREAD_ROWS} of {} recorded threads",
                                 capture.threads.len()
                             )),
                     )
@@ -1548,7 +1559,7 @@ impl Render for PerformanceView {
                                 div()
                                     .text_size(px(theme::SMALL_SIZE))
                                     .text_color(theme::muted())
-                                    .child("Sum of named-zone elapsed time per thread. Overlapping zones can exceed frame time; this is not CPU utilization."),
+                                    .child("Total elapsed time of the named zones on each thread. Zones overlap, so a total can exceed the frame time, and it is not CPU use."),
                             )
                             .child(rows),
                     )

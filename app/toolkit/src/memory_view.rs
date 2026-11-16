@@ -433,7 +433,7 @@ impl MemoryView {
             field.set_text(&format!("0x{:x}", bookmark.length), cx)
         });
         self.inspect_offset = None;
-        self.message = Some("Bookmark loaded. Read when ready.".into());
+        self.message = Some("Bookmark address filled in. Choose Read to fetch its bytes.".into());
         cx.notify();
     }
 
@@ -484,8 +484,7 @@ impl MemoryView {
                     .as_ref()
                     .is_some_and(|regions| !range_in_regions(address, length, regions))
                 {
-                    self.message =
-                        Some("That range is outside the agent's permitted memory regions".into());
+                    self.message = Some("The agent does not allow reads from that range".into());
                 } else {
                     self.request_id = self.request_id.wrapping_add(1);
                     self.pending_id = Some(self.request_id);
@@ -576,7 +575,7 @@ impl MemoryView {
         };
         let next = i64::from(address) + direction * i64::from(length);
         if !(0..=i64::from(u32::MAX)).contains(&next) {
-            self.message = Some("No more pages in this permitted region".into());
+            self.message = Some("This is the last page of the readable region".into());
             cx.notify();
             return;
         }
@@ -590,7 +589,7 @@ impl MemoryView {
                 next >= region.start
                     && u64::from(next) + u64::from(length) <= u64::from(region.end_exclusive)
             }) {
-                self.message = Some("No more pages in this permitted region".into());
+                self.message = Some("This is the last page of the readable region".into());
                 cx.notify();
                 return;
             }
@@ -1023,7 +1022,7 @@ impl Render for MemoryView {
                     .child(description),
             );
         } else if self.tools_expanded {
-            content = content.child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Enter IOSU addresses only. Available reads depend on the agent and console state."));
+            content = content.child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Enter IOSU addresses only. Which ranges can be read depends on the agent and on the console's state."));
         }
         if let (Some(dump), Some(offset)) = (&self.dump, self.inspect_offset)
             && offset < dump.bytes.len()
@@ -1086,7 +1085,7 @@ impl Render for MemoryView {
         }
         if self.dump.is_none() {
             let guidance = if self.connected {
-                "Enter a permitted IOSU address and size, then choose Read."
+                "Enter an IOSU address and size that the agent allows, then choose Read."
             } else {
                 "Connect to a console to read an IOSU memory range."
             };

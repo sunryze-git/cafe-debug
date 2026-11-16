@@ -284,7 +284,7 @@ impl LogView {
     fn send_command(&mut self, line: &str) -> bool {
         let sent = self.receiver.send_command(line);
         self.command_error = (!sent).then(|| {
-            "Command was not queued. Check the system log connection and use at most 253 bytes."
+            "The command was not sent. Check the system log connection, and keep the command to 253 bytes or fewer."
                 .into()
         });
         sent
@@ -683,7 +683,7 @@ impl LogView {
                     .child(facts),
             )
             .child(
-                button(("open-crash", id as usize), "Open Crash tab")
+                button(("open-crash", id as usize), "Open crash report")
                     .bg(theme::panel())
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
@@ -734,7 +734,7 @@ impl LogView {
             .child(
                 button("clear-log", "Clear")
                     .tooltip(crate::widgets::tooltip(
-                        "Clears the current log buffer. Saved sessions are kept.",
+                        "Clears the lines shown here. Recorded sessions are not affected.",
                     ))
                     .on_click(cx.listener(|view, _, _, cx| view.clear(cx))),
             )
@@ -829,7 +829,7 @@ impl LogView {
             bar = bar.child(
                 chip(
                     "subsystem-filter",
-                    format!("Only {subsystem}, clear"),
+                    format!("Only {subsystem} (click to clear)"),
                     true,
                     theme::heading(),
                 )
@@ -1033,7 +1033,7 @@ impl Render for LogView {
         let empty_detail = if self.log.total_lines() > 0 {
             "Try another search or adjust the filters to see more output."
         } else if matches!(self.status, Status::Receiving { connected: true }) {
-            "Console output will appear here automatically."
+            "Console output appears here as it arrives."
         } else {
             "System logs use a separate connection. Output appears when the console starts sending it."
         };

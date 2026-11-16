@@ -401,10 +401,10 @@ impl HardwareView {
                 self.pulse_busy = false;
                 let legacy = matches!(led_value(self.led_choice), 0x20 | 0x08 | 0x28);
                 self.led_message = if legacy && self.hold_ms != 0 {
-                    format!("The console refused the LED value. {error}")
+                    format!("The console did not accept the LED value. {error}")
                 } else {
                     format!(
-                        "The console refused the LED value. Off, orange, blinking and Until restored need the updated agent. {error}"
+                        "The console did not accept the LED value. Older agents only accept blue, red or purple for up to 5 seconds; update the agent from Dashboard to use the other options. {error}"
                     )
                 };
             }
@@ -418,7 +418,7 @@ impl HardwareView {
         }
         if let Err(error) = result {
             self.led_message = format!(
-                "Restoring early needs the updated agent. A timed value still ends on its own. {error}"
+                "Restoring early needs a newer agent. A timed value still goes back on its own when the time runs out. {error}"
             );
             cx.notify();
         }
@@ -463,11 +463,14 @@ impl HardwareView {
                         f64::from(status.duration_ms) / 1000.,
                         status.original
                     ),
-                    BspLedState::Restored => "Original value restored and verified".into(),
+                    BspLedState::Restored => "Original value restored and read back".into(),
                     BspLedState::Failed => {
                         format!("The LED write failed. BSP status {}", status.error)
                     }
-                    BspLedState::Cancelled => "Stopped for crash indication".into(),
+                    BspLedState::Cancelled => {
+                        "Stopped because the console crashed; the LED now shows the crash pattern"
+                            .into()
+                    }
                 };
                 if pending {
                     let generation = self.led_generation;
@@ -489,7 +492,7 @@ impl HardwareView {
             }
             Err(error) => {
                 self.pulse_busy = false;
-                self.led_message = format!("Cannot read the LED request's status. {error}");
+                self.led_message = format!("Could not read the status of the LED request. {error}");
             }
         }
         cx.notify();
@@ -613,7 +616,7 @@ impl HardwareView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("The original value is restored when the time ends or on Restore original. Crash indication takes priority. Colour bits follow wiiubrew and are not yet verified on hardware."),
+                    .child("The LED goes back to its original value when the time runs out or when you choose Restore original. A crash replaces it with the crash pattern. The bit meanings come from wiiubrew and have not been checked on a console yet."),
             )
     }
 }

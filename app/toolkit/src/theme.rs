@@ -228,7 +228,7 @@ pub fn install_fonts(cx: &App) {
     let mut fonts = match cx.text_system().add_fonts(bundled) {
         Ok(()) => BUNDLED,
         Err(error) => {
-            eprintln!("The bundled fonts could not be loaded and system fonts are used ({error})");
+            eprintln!("The bundled fonts could not be loaded, so system fonts are used ({error})");
             SYSTEM
         }
     };
@@ -261,7 +261,7 @@ pub fn install_fonts(cx: &App) {
                     let _ = SYSTEM_FONT_LOADED.set(true);
                 } else {
                     eprintln!(
-                        "The local Wii U font at {} registered no unambiguous family. Set WIIU_UI_FONT_FAMILY to one of the font families it adds.",
+                        "The toolkit cannot tell which font family to use from the Wii U font at {}. Set WIIU_UI_FONT_FAMILY to one of the font families in that file.",
                         custom_font.display()
                     );
                     let _ = SYSTEM_FONT_LOADED.set(false);

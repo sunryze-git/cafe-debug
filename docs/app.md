@@ -49,8 +49,8 @@ The workspace requires a connection; there is no offline action. Escape, Enter, 
 another console returns to console selection. The dialog closes when the agent connects and opens
 again if that connection is lost. Reduced motion uses a static indicator.
 
-The same dialog shows console operations in place of a Launch run: Reset console ("Resetting
-Console" until the agent answers again), Update agent and Reset to Wii Mode. While an installer or
+The same dialog shows console operations in place of a Launch run: Reset console ("Resetting the
+console" until the agent answers again), Update agent and Start Wii Mode. While an installer or
 launcher runs, the dialog has no way out, because closing it cannot stop the program on the console.
 
 The desktop loads named WAVs from `build/system-sounds/wiiu-menu/named/` in this checkout.
@@ -906,7 +906,7 @@ confirmation showing the connected console. Power off is a low-level IOSU shutdo
 Cafe OS applications to save or exit. It is enabled only for identified agent builds supporting the
 new command. An acknowledged power-off request pauses reconnection.
 
-Reset to Wii Mode does not use the agent. After a confirmation it uploads `vwii-launch.wuhb`
+Start Wii Mode does not use the agent. After a confirmation it uploads `vwii-launch.wuhb`
 (`samples/vwii-launch`) through the built-in uploader, like a Launch run, and waits for the log line
 `vwii-launch: launching`. The launcher initializes WPAD, checks the screen with `CMPTCheckScreenState`
 and calls `CMPTLaunchMenu`, which starts the vWii System Menu through MCP. It never sets the screen
@@ -947,7 +947,7 @@ existing Aroma WIILOAD loader. It is bound to the connected console, even if the
 been edited without connecting. Current program paths, ELF symbols and capture preferences do not
 change the installer run. The installer backs up the SD setup module, verifies the backup, replaces
 the module and verifies the new bytes. Its build-specific completion marker confirms installation.
-It returns to the menu without resetting. The dialog shows "Updating the Agent" with the installer's
+It returns to the menu without resetting. The dialog shows "Updating the agent" with the installer's
 stage. When the completion marker arrives, the desktop reconnects and resets the console itself to
 activate the update; only a matching agent build reported after that reset closes the dialog and
 confirms activation. If the build still differs, a notice asks for another reset or a retry. A run

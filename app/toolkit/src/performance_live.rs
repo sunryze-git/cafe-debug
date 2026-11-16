@@ -129,13 +129,13 @@ impl LiveReceiver {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
             Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                return Err("The live performance endpoint refused the request. Confirm the instrumented application is running and performance capture is enabled.".into());
+                return Err("Nothing on the console is listening on UDP 7971. Check that the instrumented application is running and that performance capture is enabled.".into());
             }
             Err(error) => return Err(format!("Could not read performance packets: {error}")),
         }
 
         if self.last_frame_at.elapsed() >= FRAME_TIMEOUT {
-            return Err("Live performance frames stopped arriving. Confirm the instrumented application is running and performance capture is enabled.".into());
+            return Err("Live performance frames stopped arriving. Check that the instrumented application is running and that performance capture is enabled.".into());
         }
         if self.frames.is_empty() {
             return Ok(None);
@@ -172,9 +172,9 @@ impl LiveReceiver {
             self.dropped_events = 0;
             self.last_frame_end = None;
         } else if self.program != Some(sample.program) {
-            return Err("Live performance program changed within a session".into());
+            return Err("The program changed during a live capture session".into());
         } else if self.tick_hz != Some(sample.tick_hz) {
-            return Err("Live performance tick frequency changed within a session".into());
+            return Err("The tick frequency changed during a live capture session".into());
         }
 
         if let Some(previous) = self.last_sequence {
@@ -185,7 +185,7 @@ impl LiveReceiver {
             self.dropped_events = self.dropped_events.saturating_add(u64::from(delta - 1));
         }
         if self.last_frame_end.is_some_and(|end| sample.start < end) {
-            return Err("Live performance frame timestamps moved backwards. The agent should start a new capture session after its clock resets.".into());
+            return Err("Live performance frame timestamps moved backwards. The instrumented application should start a new capture session after its clock resets.".into());
         }
         self.last_sequence = Some(sample.sequence);
         self.last_frame_end = Some(sample.end);
@@ -338,7 +338,7 @@ fn parse_packet(packet: &[u8]) -> Result<Sample<'_>, String> {
             return Err("Live resource sample has unknown flags".into());
         }
         if at > end {
-            return Err("Live resource sample lies after its frame".into());
+            return Err("A live resource sample comes after its frame".into());
         }
         let cpu_values = [
             read_u32(packet, zones_end + 12),

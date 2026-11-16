@@ -95,7 +95,7 @@ pub fn start() {
             let _ = SENDER.set(thread_sender);
         }
         Err(error) => {
-            eprintln!("Could not start UI audio worker: {error}");
+            eprintln!("Could not start interface sounds: {error}");
             STARTED.store(false, Ordering::Release);
         }
     }
@@ -202,7 +202,7 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
             Some(stream)
         }
         Err(error) => {
-            eprintln!("Wii U UI audio output unavailable: {error}");
+            eprintln!("No audio output for interface sounds: {error}");
             None
         }
     };

@@ -25,7 +25,7 @@ fn from_directory(folder: &Path) -> Result<PathBuf, String> {
         Ok(metadata) if metadata.is_file() && metadata.len() > 0 && metadata.len() <= 16 << 20 => {
             Ok(path)
         }
-        _ => Err("No Wii Mode launcher is installed with this desktop.".into()),
+        _ => Err("No Wii Mode launcher is installed with the toolkit.".into()),
     }
 }
 

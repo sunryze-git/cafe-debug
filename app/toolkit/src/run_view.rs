@@ -611,7 +611,7 @@ impl RunView {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose the folder containing run bundles".into()),
+            prompt: Some("Choose the run results folder".into()),
         });
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(paths))) => {
@@ -621,13 +621,13 @@ impl RunView {
             }
             Ok(Err(error)) => {
                 let _ = this.update(cx, |view, cx| {
-                    view.root_error = Some(format!("Folder picker failed: {error}"));
+                    view.root_error = Some(format!("The folder picker could not open: {error}"));
                     cx.notify();
                 });
             }
             Err(_) => {
                 let _ = this.update(cx, |view, cx| {
-                    view.root_error = Some("Folder picker closed unexpectedly".to_string());
+                    view.root_error = Some("The folder picker closed unexpectedly".to_string());
                     cx.notify();
                 });
             }
@@ -1127,12 +1127,12 @@ impl Render for RunView {
             .when(self.errors > 0 || self.truncated, |view| {
                 let message = match (self.errors, self.truncated) {
                     (errors, true) if errors > 0 => format!(
-                        "Skipped {errors} unreadable run result(s). Scan capped at {BUNDLE_LIMIT} folders."
+                        "Skipped {errors} run results that could not be read. The scan stopped at {BUNDLE_LIMIT} folders."
                     ),
                     (errors, false) if errors > 0 => {
-                        format!("Skipped {errors} unreadable run result(s)")
+                        format!("Skipped {errors} run results that could not be read")
                     }
-                    _ => format!("Scan capped at {BUNDLE_LIMIT} folders"),
+                    _ => format!("The scan stopped at {BUNDLE_LIMIT} folders"),
                 };
                 view.child(
                     div()

@@ -105,7 +105,7 @@ pub fn import_from(source: &Path) -> Result<ImportReport, String> {
 fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String> {
     if !source.is_dir() {
         return Err(format!(
-            "Source folder does not exist or is not a directory: {}",
+            "The chosen folder does not exist or is not a folder: {}",
             source.display()
         ));
     }
@@ -143,7 +143,7 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
 
     if pending.is_empty() {
         return Err(format!(
-            "No supported Wii U UI assets found in {} (expected CafeStd.ttf or navigate.wav, confirm.wav, back.wav, startup.wav)",
+            "No Wii U font or sounds found in {}. Expected CafeStd.ttf, navigate.wav, confirm.wav, back.wav, startup.wav, or Wii U menu sound files such as SE_CMN_DECIDE_2.wav",
             source.display()
         ));
     }
@@ -155,7 +155,7 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
             Ok(existing) if existing == item.bytes => report.unchanged.push(item.asset.name.into()),
             Ok(_) => {
                 return Err(format!(
-                    "Refusing to overwrite different existing asset {}; move it yourself before importing",
+                    "{} already exists with different contents. Move it out of the way, then import again",
                     target.display()
                 ));
             }
@@ -381,7 +381,7 @@ mod tests {
         assert!(
             import_into(&dirs.source(), &dirs.destination())
                 .unwrap_err()
-                .contains("No supported")
+                .contains("No Wii U font or sounds found")
         );
         fs::write(dirs.source().join("CafeStd.ttf"), b"not-a-font-data").unwrap();
         assert!(
@@ -412,7 +412,7 @@ mod tests {
         assert!(
             import_into(&dirs.source(), &dirs.destination())
                 .unwrap_err()
-                .contains("Refusing to overwrite")
+                .contains("already exists with different contents")
         );
         assert_eq!(
             fs::read(dirs.destination().join("navigate.wav")).unwrap(),
@@ -426,7 +426,7 @@ mod tests {
         assert!(
             import_into(&dirs.source(), &dirs.destination())
                 .unwrap_err()
-                .contains("not a directory")
+                .contains("is not a folder")
         );
     }
 

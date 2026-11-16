@@ -170,7 +170,7 @@ impl FilesView {
                 };
             }
             Ok(SdList::Failed(1)) => {
-                self.message = "The agent refused this folder request. Older agents only allow SD card paths; other storage locations require the updated console agent.".into();
+                self.message = "The agent did not allow this folder. Older agents only open SD card paths; the other storage locations need a newer agent, which you can install from Dashboard.".into();
             }
             Ok(SdList::Failed(status)) => {
                 self.message = format!("Cannot read folder. Filesystem status 0x{status:08x}")
@@ -337,7 +337,7 @@ impl Render for FilesView {
             let (heading, detail): (&str, String) = if !self.connected {
                 (
                     "Connect to browse console storage",
-                    "Files are read-only and become available after a console connects.".into(),
+                    "Once a console connects, you can browse its files and download them. Changing files is not supported.".into(),
                 )
             } else if self.loading {
                 (
@@ -350,13 +350,13 @@ impl Render for FilesView {
                     "Choose another storage location or go up one folder.".into(),
                 )
             } else if self.message.starts_with("Cannot read folder")
-                || self.message.starts_with("The agent refused")
+                || self.message.starts_with("Folder not allowed")
             {
-                ("Can't open this folder", self.message.clone())
+                ("Cannot open this folder", self.message.clone())
             } else {
                 (
                     "Choose a storage location",
-                    "Select a storage button above or enter a supported folder path.".into(),
+                    "Use the buttons above, or type a supported folder path.".into(),
                 )
             };
             div()
@@ -425,7 +425,7 @@ impl Render for FilesView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("Storage locations may be unavailable or restricted on this console."),
+                    .child("Older agents can only open the SD card. Other locations, such as USB storage, may not be present on this console."),
             )
             .child(
                 div()
@@ -499,7 +499,7 @@ impl Render for FilesView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("Read-only access. Downloads are saved to your computer."),
+                    .child("Files here are read-only. Downloads are saved on your computer."),
             )
     }
 }

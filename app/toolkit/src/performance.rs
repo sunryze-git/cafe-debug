@@ -119,23 +119,21 @@ impl Capture {
             }
             previous_resource_at = Some(sample.at);
             if sample.at > capture_end {
-                return Err("Resource sample lies after the captured frame range".into());
+                return Err("A resource sample comes after the last captured frame".into());
             }
             if let Some(cpu) = sample.cpu_percent {
                 if cpu
                     .iter()
                     .any(|value| !value.is_finite() || !(0. ..=100.).contains(value))
                 {
-                    return Err(
-                        "CPU utilization must be finite and between 0 and 100 percent".into(),
-                    );
+                    return Err("CPU utilization must be a number from 0 to 100 percent".into());
                 }
             }
             if sample.mem1_total == 0 || sample.mem1_used > sample.mem1_total {
-                return Err("MEM1 usage must not exceed a nonzero total".into());
+                return Err("MEM1 total must be above zero and at least the amount used".into());
             }
             if sample.mem2_total == 0 || sample.mem2_used > sample.mem2_total {
-                return Err("MEM2 usage must not exceed a nonzero total".into());
+                return Err("MEM2 total must be above zero and at least the amount used".into());
             }
         }
         for zone in &self.zones {
@@ -148,7 +146,7 @@ impl Capture {
             }
             if zone.start < capture_start || zone.end > capture_end {
                 return Err(format!(
-                    "Zone '{}' lies outside the captured frame range",
+                    "Zone '{}' falls outside the captured frames",
                     zone.name
                 ));
             }
@@ -380,7 +378,7 @@ mod tests {
         );
         capture.resources[1].at = capture.resources[0].at + 1;
         capture.resources[0].mem1_used = capture.resources[0].mem1_total + 1;
-        assert!(capture.validate().unwrap_err().contains("MEM1 usage"));
+        assert!(capture.validate().unwrap_err().contains("MEM1 total"));
         capture.resources[0].mem1_used = capture.resources[0].mem1_total;
         capture.resources[0].cpu_percent = Some([0., f32::NAN, 50.]);
         assert!(capture.validate().unwrap_err().contains("CPU utilization"));
