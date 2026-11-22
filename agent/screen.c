@@ -3,8 +3,10 @@
  * for the TV (D1) and GamePad (D2) display controllers draws the screen as linear pixels into the
  * scan buffer the crashed program left them on, then switches them to linear. GPU registers go
  * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
+ * After a crash, a press of POWER turns the console off, since Cafe OS is no longer there to do it.
  * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
  * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
+#include "bsp.h"
 #include "fonts_blob.h"
 #include "mcp.h"
 #include "server.h"
@@ -44,11 +46,15 @@ typedef struct {
 
 static const char crash_marker[] = "COS encountered unrecoverable";
 static const char crash_count[] = "MCP: life time number of fatal errors - ";
+static const char power_pressed[] = "MCP: Power button pressed";
+static const char logs_stored[] = "MCP: Finished storing current logs";
 #define POLL_US 250000
 /* MCP stops the PowerPC as it prints the marker */
 #define SETTLE_US 1000000
 /* MCP prints its count of fatal errors a few seconds after the marker */
 #define COUNT_WAIT_US 15000000
+/* MCP stores the crash's logs about 7 s after the marker; POWER waits for that, but not forever */
+#define STORE_WAIT_US 15000000
 
 /* The priority and flag of the toolkit's other thread (toolkit.cpp) */
 #define SERVER_PRIORITY 0x78
@@ -120,12 +126,58 @@ static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_
 	return 0;
 }
 
-/* Whether text appears in what was written between seen and now, which may cut it in two */
+/* Whether text that ends after seen appears in what was written up to now, which may cut it in two */
 static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_t now, const char *text,
 	uint32_t length)
 {
-	uint32_t from = seen >= length ? seen - length : seen;
-	return text_between (ring, from, now, text, length);
+	uint32_t written = now >= seen ? now - seen : now + ring->capacity - seen;
+	uint32_t back = length - 1 < ring->capacity - written ? length - 1 : ring->capacity - written;
+	uint32_t from = seen >= back ? seen - back : seen + ring->capacity - back;
+	return text_between (ring, from, from + back + written, text, length);
+}
+
+/* What happened since the last crash: the ring position read up to, the time waited, a POWER press and
+ * MCP having stored its logs */
+static uint32_t power_seen, since_crash_us;
+static int power_requested, stored;
+
+/* Starts counting from the crash screen's text up to shown, and discards any SMC event from before */
+static void watch_power (uint32_t shown)
+{
+	power_seen = shown;
+	since_crash_us = 0;
+	power_requested = stored = 0;
+	uint8_t events;
+	bsp_read_system_events (&events);
+}
+
+/* MCP's event poller reads SMC SystemEventFlag on every other event and logs the press, which clears
+ * it, so after a crash a press shows either in the flag or in MCP's line */
+static void read_power (const volatile SyslogRing *ring)
+{
+	uint32_t now = ring->write_offset;
+	if (now != power_seen) {
+		power_requested |= text_written (ring, power_seen, now, power_pressed, sizeof power_pressed - 1);
+		stored |= text_written (ring, power_seen, now, logs_stored, sizeof logs_stored - 1);
+		power_seen = now;
+	}
+	uint8_t events;
+	if (!bsp_read_system_events (&events) && (events & SMC_EVENT_POWER_BUTTON))
+		power_requested = 1;
+	if (since_crash_us < STORE_WAIT_US)
+		since_crash_us += POLL_US;
+}
+
+/* Waits one poll, then turns the console off if POWER was pressed after a crash, once MCP has stored the
+ * crash's logs */
+static void poll (const volatile SyslogRing *ring)
+{
+	mcp_usleep (POLL_US);
+	if (!crash_number)
+		return;
+	read_power (ring);
+	if (power_requested && (stored || since_crash_us >= STORE_WAIT_US))
+		shutdown_ios (0);
 }
 
 static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *out)
@@ -157,7 +209,7 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 {
 	for (uint32_t waited = 0; waited < COUNT_WAIT_US; waited += POLL_US) {
-		mcp_usleep (POLL_US);
+		poll (ring);
 		uint32_t now = ring->write_offset;
 		if (now == seen)
 			continue;
@@ -204,7 +256,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 	flush_dcache (&agent_ready, sizeof agent_ready);
 
 	for (;;) {
-		mcp_usleep (POLL_US);
+		poll (ring);
 		uint32_t now = ring->write_offset;
 		if (now == seen)
 			continue;
@@ -215,6 +267,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		silence_audio ();
 		mcp_usleep (SETTLE_US);
 		uint32_t shown = show_report (ring);
+		watch_power (shown);
 		crash_number++;
 		wait_for_count (ring, shown);
 		seen = ring->write_offset;

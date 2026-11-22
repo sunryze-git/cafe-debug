@@ -54,11 +54,8 @@ static void put_name (uint8_t *bytes, const char *name)
 		bytes[i] = name[i];
 }
 
-int bsp_read (uint32_t id, uint8_t *out, uint32_t *length)
+static int read_attribute (const Attribute *attribute, uint8_t *out)
 {
-	if (!id || id > sizeof attributes / sizeof attributes[0] || !out || !length)
-		return BSP_READ_REFUSED;
-	const Attribute *attribute = &attributes[id - 1];
 	uint8_t *buffer = shared_alloc (BSP_BUFFER_CAPACITY);
 	if (!buffer)
 		return -1;
@@ -75,12 +72,28 @@ int bsp_read (uint32_t id, uint8_t *out, uint32_t *length)
 	}
 	int result = ioctl (device, attribute->command, buffer, BSP_INPUT_SIZE,
 		buffer + BSP_OUTPUT_OFFSET, attribute->size);
-	if (!result) {
+	if (!result)
 		for (uint32_t i = 0; i < attribute->size; i++)
 			out[i] = buffer[BSP_OUTPUT_OFFSET + i];
-		*length = attribute->size;
-	}
 	close_device (device);
 	shared_free (buffer);
 	return result;
+}
+
+int bsp_read (uint32_t id, uint8_t *out, uint32_t *length)
+{
+	if (!id || id > sizeof attributes / sizeof attributes[0] || !out || !length)
+		return BSP_READ_REFUSED;
+	int result = read_attribute (&attributes[id - 1], out);
+	if (!result)
+		*length = attributes[id - 1].size;
+	return result;
+}
+
+/* Not in the table above, so that the PC cannot take MCP's events */
+static const Attribute system_events = { "SMC", "SystemEventFlag", 0, 1, BSP_READ_ATTRIBUTE };
+
+int bsp_read_system_events (uint8_t *flags)
+{
+	return read_attribute (&system_events, flags);
 }
