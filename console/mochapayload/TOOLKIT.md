@@ -1,7 +1,8 @@
 # Changes for the toolkit
 
-This is MochaPayload 20260419-100518, altered for the Wii U debug toolkit. The unaltered sources are
-the commit "Import MochaPayload 20260419-100518" of this repository.
+This is MochaPayload 20260419-100518 (https://github.com/wiiu-env/MochaPayload), altered for Cafe Debug
+on 2026-11-08. Apart from the files below, `source/` matches upstream commit 383a334. Each altered
+upstream file starts with a comment that names its change.
 
 - `source/ios_kernel/source/instant_patches_common.h`: added `TOOLKIT_TEXT_START` and
   `TOOLKIT_TEXT_LENGTH`, a region past the end of `MCP_CUSTOM_TEXT_START`.
@@ -12,7 +13,7 @@ the commit "Import MochaPayload 20260419-100518" of this repository.
 - `source/ios_kernel/source/kernel_patches.c`: `KERNEL_WRITE32` stores a 4-byte aligned address with one 32-bit
   store instead of `kernel_memcpy`, which copies byte by byte.
 - `source/toolkit.cpp`, `source/toolkit.h` (new): `InstallToolkit()` sets `SetPanicBehavior(1)`, writes the
-  agent (`agent/`) to `TOOLKIT_TEXT_START`, starts it as an IOSU thread and, once it reports ready, patches
+  agent (`console/agent/`) to `TOOLKIT_TEXT_START`, starts it as an IOSU thread and, once it reports ready, patches
   MCP's panic calls.
 - `source/main.cpp`: calls `InstallToolkit()` after the ioctl that starts the MCP thread, not in
   `StartMCPThreadIfMochaAlreadyRunning`.

@@ -1,3 +1,4 @@
+/* Modified for Cafe Debug on 2026-11-08: KERNEL_WRITE32 uses one 32-bit store for aligned addresses (TOOLKIT.md). */
 /***************************************************************************
  * Copyright (C) 2016
  * by Dimok

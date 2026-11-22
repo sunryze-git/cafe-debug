@@ -1,3 +1,4 @@
+/* Modified for Cafe Debug on 2026-11-08: adds the toolkit code region TOOLKIT_TEXT_START/TOOLKIT_TEXT_LENGTH (TOOLKIT.md). */
 #ifndef _INSTANT_PATCHES_COMMON_H_
 #define _INSTANT_PATCHES_COMMON_H_
 

@@ -1,3 +1,4 @@
+/* Modified for Cafe Debug on 2026-11-08: calls InstallToolkit() after starting the MCP thread (TOOLKIT.md). */
 #include "common/ipc_defs.h"
 #include "ios_exploit.h"
 #include "toolkit.h"

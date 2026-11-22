@@ -1,3 +1,4 @@
+/* Modified for Cafe Debug on 2026-11-08: maps the toolkit code region in the non-Stroopwafel path (TOOLKIT.md). */
 /***************************************************************************
  * Copyright (C) 2016
  * by Dimok
