@@ -59,7 +59,7 @@ LAYOUT
 # needs rust-src, which the flake's rustc lacks.
 build_rust() {
     local toolchain=${RUST_TOOLCHAIN:-$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu}
-    PATH=$toolchain/bin:$PATH RUSTC_BOOTSTRAP=1 cargo build --release --offline \
+    PATH=$toolchain/bin:$PATH RUSTC_BOOTSTRAP=1 cargo build --release \
         --manifest-path "$agent/rust/Cargo.toml" --target-dir "$agent_work/rust" \
         -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem \
         --target "$agent/rust/armebv5te-mcp.json"
@@ -96,9 +96,20 @@ rsync -a --delete "$root/console/mochapayload/" "$work/"
 cp "$agent_work/agent_blob.h" "$agent_work/agent_layout.h" "$work/source/"
 
 # The official build runs in /project, whose path ends up in assert messages and shifts every address
-bwrap --tmpfs / --dev /dev --proc /proc --ro-bind /nix /nix --ro-bind /etc /etc --ro-bind /run /run \
-    --ro-bind /bin /bin --ro-bind /usr /usr --bind /tmp /tmp --bind /home /home --bind "$work" /project \
-    make -C /project LIBDIRS="\$(PORTLIBS) \$(WUT_ROOT) $prefix"
+libdirs="\$(PORTLIBS) \$(WUT_ROOT) $prefix"
+if command -v bwrap >/dev/null; then
+    bwrap --tmpfs / --dev /dev --proc /proc --ro-bind /nix /nix --ro-bind /etc /etc --ro-bind /run /run \
+        --ro-bind /bin /bin --ro-bind /usr /usr --bind /tmp /tmp --bind /home /home --bind "$work" /project \
+        make -C /project LIBDIRS="$libdirs"
+elif [ -d /project ] && [ -w /project ]; then
+    # Containers without bwrap provide /project themselves
+    rsync -a --delete "$work/" /project/
+    make -C /project LIBDIRS="$libdirs"
+    rsync -a --delete /project/ "$work/"
+else
+    echo "building MochaPayload needs bwrap or a writable /project directory" >&2
+    exit 1
+fi
 
 if [ "$(python3 -I "$root/scripts/agent-build-id.py")" != "$agent_build_id" ]; then
     echo "agent source changed during build; refusing to write build ID" >&2
