@@ -13,7 +13,7 @@ static uint8_t incoming[HEADER_SIZE + SD_READ_HEADER + MAX_SD_PATH];
 static uint32_t incoming_length, incoming_used;
 static uint32_t fake_entries, fake_index;
 static int fake_read_error, fake_open_error, fake_close_directory;
-static int fake_allocation_error;
+static int fake_allocation_error, fake_sd_mounts;
 Block block;
 volatile uint32_t crash_number, text_revision;
 static const uint8_t fake_file_data[] = "abcdef";
@@ -49,7 +49,8 @@ int net_close (int socket) { (void) socket; return 0; }
 
 int fsa_open (Fsa *fsa) { fsa->buffer = fake_open_error ? 0 : (uint8_t *) 1; return fake_open_error; }
 void fsa_close (Fsa *fsa) { fsa->buffer = 0; }
-int fsa_open_directory (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, "/vol/external01") == 0); *handle = 9; fake_index = 0; return 0; }
+int fsa_mount_sd (Fsa *fsa) { (void) fsa; fake_sd_mounts++; return 0; }
+int fsa_open_directory (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, FSA_SD_VOLUME) == 0); *handle = 9; fake_index = 0; return 0; }
 int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry)
 {
 	(void) fsa; assert (handle == 9);
@@ -63,7 +64,9 @@ int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry)
 	return 0;
 }
 int fsa_close_directory (Fsa *fsa, int handle) { (void) fsa; assert (handle == 9); fake_close_directory++; return 0; }
-int fsa_open_file (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, "/vol/external01/test.bin") == 0); *handle = 10; fake_file_offset = 0; return 0; }
+/* Through a volatile pointer, as inlining into the system log path makes GCC compare sizes and warn */
+static const char *volatile expected_file = FSA_SD_VOLUME "/test.bin";
+int fsa_open_file (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, expected_file) == 0); *handle = 10; fake_file_offset = 0; return 0; }
 int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE]) { (void) fsa; assert (handle == 10); memset (stat, 0, FSA_STAT_SIZE); stat[FSA_STAT_LENGTH + 3] = sizeof fake_file_data - 1; return 0; }
 int fsa_set_position (Fsa *fsa, int handle, uint32_t position) { (void) fsa; assert (handle == 10); fake_file_offset = position; return 0; }
 int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle) { (void) fsa; assert (handle == 10); memcpy (data, fake_file_data + fake_file_offset, length); fake_file_offset += length; return length; }
@@ -254,7 +257,18 @@ int main (void)
 	assert (output[3] == REPLY_LIST_SD && get_u32 (output + HEADER_SIZE) == 0);
 	assert (get_u32 (output + HEADER_SIZE + 4) == SD_LIST_LIMIT);
 	assert (get_u32 (output + HEADER_SIZE + 8) == SD_LIST_LIMIT);
-	assert (fake_close_directory == 1);
+	assert (fake_close_directory == 1 && fake_sd_mounts == 1);
+	Fsa other;
+	assert (copy_sd_path ((const uint8_t *) "/vol/storage_mlc01/usr", 22) && !strcmp (sd_path, "/vol/storage_mlc01/usr"));
+	assert (open_fsa_for_path (&other) == 0 && fake_sd_mounts == 1);
+	assert (copy_sd_path ((const uint8_t *) "/vol/external01/a", 17) && !strcmp (sd_path, FSA_SD_VOLUME "/a"));
+	assert (open_fsa_for_path (&other) == 0 && fake_sd_mounts == 2);
+	static uint8_t longest[MAX_SD_PATH];
+	memcpy (longest, sd_root, sizeof sd_root - 1);
+	memset (longest + sizeof sd_root - 1, 'a', MAX_SD_PATH - (sizeof sd_root - 1));
+	longest[sizeof sd_root - 1] = '/';
+	assert (copy_sd_path (longest, MAX_SD_PATH) && strlen (sd_path) == MAX_SD_PATH + sizeof FSA_SD_VOLUME - sizeof sd_root);
+	fake_sd_mounts = 1;
 	fake_entries = SD_LIST_LIMIT;
 	used = 0;
 	assert (handle_list_sd (42, sd_request, sizeof sd_request) == 0);

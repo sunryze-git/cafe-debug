@@ -1,6 +1,7 @@
 /* Read-only access to the file system through the ioctls of /dev/fsa. Layouts are those of MCP's own
  * FSA library (0x05038730 and its neighbours in the dump) and of MochaPayload's ios_mcp (fsa.c). No
- * command that changes a file or the file system is defined here. */
+ * command that changes a file or the file system is defined here; a mount changes only the client's
+ * view. */
 #pragma once
 #include <stdint.h>
 
@@ -20,6 +21,9 @@ typedef struct {
 	uint8_t *buffer;
 } Fsa;
 
+/* Where MochaPayload mounts the SD card in MCP (mcp_loadfile.c), at every boot that loads Aroma */
+#define FSA_SD_VOLUME "/vol/storage_iosu_homebrew"
+
 /* A directory entry as ReadDir returns it */
 typedef struct {
 	uint8_t stat[FSA_STAT_SIZE];
@@ -29,6 +33,11 @@ typedef struct {
 /* The calls return 0 or a count when they worked and the device's negative status when they did not */
 int fsa_open (Fsa *fsa);
 void fsa_close (Fsa *fsa);
+
+/* Mounts the SD card at FSA_SD_VOLUME as MochaPayload does, in case it has not. The mount outlives the
+ * client and stays, since MochaPayload's loader uses it; /vol/external01 is mounted only for PowerPC
+ * processes, so MCP's clients get FSA 0xfffcffe9 (NOT_FOUND) there. */
+int fsa_mount_sd (Fsa *fsa);
 
 int fsa_open_directory (Fsa *fsa, const char *path, int *handle);
 /* Fails once there is no entry left */

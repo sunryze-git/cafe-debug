@@ -84,7 +84,10 @@ static char report_text[REPORT_TEXT];
 static uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];
 static char log_path[sizeof SYSTEM_LOGS + MAX_LOG_NAME];
 static uint8_t sd_list[SD_LIST_BUFFER];
-static char sd_path[MAX_SD_PATH + 1];
+/* The SD card as the PC names it; sd_path holds the request's path with it replaced by FSA_SD_VOLUME */
+static const char sd_root[] = "/vol/external01";
+static char sd_path[MAX_SD_PATH + sizeof FSA_SD_VOLUME - sizeof sd_root + 1];
+static int sd_on_card;
 
 static const Range *find_range (uint32_t address, uint32_t length)
 {
@@ -506,7 +509,7 @@ static uint32_t write_log_entry (uint8_t *out, const FsaEntry *entry, uint32_t n
 static int sd_path_allowed (const uint8_t *path, uint32_t length)
 {
 	static const struct { const char *path; uint32_t length; } roots[] = {
-		{ "/vol/external01", sizeof "/vol/external01" - 1 },
+		{ sd_root, sizeof sd_root - 1 },
 		{ "/vol/storage_mlc01", sizeof "/vol/storage_mlc01" - 1 },
 		{ "/vol/storage_usb01", sizeof "/vol/storage_usb01" - 1 },
 		{ "/vol/system", sizeof "/vol/system" - 1 },
@@ -567,10 +570,28 @@ static int copy_sd_path (const uint8_t *bytes, uint32_t length)
 {
 	if (!sd_path_allowed (bytes, length))
 		return 0;
-	for (uint32_t i = 0; i < length; i++)
-		sd_path[i] = bytes[i];
-	sd_path[length] = 0;
+	uint32_t from = 0, to = 0;
+	while (from < sizeof sd_root - 1 && from < length && bytes[from] == (uint8_t) sd_root[from])
+		from++;
+	sd_on_card = from == sizeof sd_root - 1;
+	if (sd_on_card)
+		for (; to < sizeof FSA_SD_VOLUME - 1; to++)
+			sd_path[to] = FSA_SD_VOLUME[to];
+	else
+		from = 0;
+	for (; from < length; from++)
+		sd_path[to++] = bytes[from];
+	sd_path[to] = 0;
 	return 1;
+}
+
+/* A failed mount is normal, as MochaPayload mounts the card at boot; opening the path reports what matters */
+static int open_fsa_for_path (Fsa *fsa)
+{
+	int status = fsa_open (fsa);
+	if (!status && sd_on_card)
+		fsa_mount_sd (fsa);
+	return status;
 }
 
 static int handle_list_sd (int client, const uint8_t *payload, uint32_t length)
@@ -591,7 +612,7 @@ static int handle_list_sd (int client, const uint8_t *payload, uint32_t length)
 		return net_send_all (client, sd_list, 12);
 	}
 	Fsa fsa;
-	int status = fsa_open (&fsa);
+	int status = open_fsa_for_path (&fsa);
 	int directory = -1;
 	if (!status)
 		status = fsa_open_directory (&fsa, sd_path, &directory);
@@ -666,7 +687,7 @@ static int handle_read_sd (int client, const uint8_t *payload, uint32_t length)
 	if (!copy_sd_path (payload + SD_READ_HEADER, path_length))
 		return send_with_word (client, REPLY_READ_SD, LOG_REFUSED, 0);
 	Fsa fsa;
-	int status = fsa_open (&fsa);
+	int status = open_fsa_for_path (&fsa);
 	if (status)
 		return send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
 	int handle;

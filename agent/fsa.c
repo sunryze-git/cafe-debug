@@ -13,8 +13,14 @@
 #define MODE_OFFSET 0x284
 #define MODE_SIZE 0x10
 #define RESULT_OFFSET 4
+#define VOLUME_OFFSET 0x284
+#define MOUNT_FLAGS_WORD (0x504 / 4)
+/* As MochaPayload's own SD mount in MCP (mcp_loadfile.c) */
+#define MOUNT_FLAGS 2
+#define SD_DEVICE "/dev/sdcard01"
 
 enum {
+	COMMAND_MOUNT = 0x01,
 	COMMAND_OPEN_DIRECTORY = 0x0a,
 	COMMAND_READ_DIRECTORY = 0x0b,
 	COMMAND_CLOSE_DIRECTORY = 0x0d,
@@ -83,6 +89,22 @@ void fsa_close (Fsa *fsa)
 		shared_free (fsa->buffer);
 		fsa->buffer = 0;
 	}
+}
+
+int fsa_mount_sd (Fsa *fsa)
+{
+	Vector *vectors = (Vector *) (fsa->buffer + VECTORS_OFFSET);
+	clear (fsa);
+	put_text (fsa, PATH_OFFSET, PATH_SIZE, SD_DEVICE);
+	put_text (fsa, VOLUME_OFFSET, PATH_SIZE, FSA_SD_VOLUME);
+	input (fsa)[MOUNT_FLAGS_WORD] = MOUNT_FLAGS;
+	vectors[0].pointer = fsa->buffer;
+	vectors[0].length = INPUT_SIZE;
+	vectors[1].pointer = 0;
+	vectors[1].length = 0;
+	vectors[2].pointer = fsa->buffer + OUTPUT_OFFSET;
+	vectors[2].length = OUTPUT_SIZE;
+	return ioctlv (fsa->device, COMMAND_MOUNT, 2, 1, vectors);
 }
 
 static int open_handle (Fsa *fsa, uint32_t number, const char *path, const char *mode, int *handle)
