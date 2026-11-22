@@ -13,8 +13,6 @@ use crate::message::{
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
-/// The development console on the LAN
-pub const DEFAULT_CONSOLE: &str = "192.168.1.20";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

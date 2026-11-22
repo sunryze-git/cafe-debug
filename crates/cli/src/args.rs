@@ -5,7 +5,7 @@ use std::time::Duration;
 use logs::Ports;
 use protocol::{
     BSP_LED_BLUE, BSP_LED_MASK, BSP_LED_ORANGE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute,
-    DEFAULT_CONSOLE, DEFAULT_PORT,
+    DEFAULT_PORT,
 };
 pub use runner::RunOptions;
 
@@ -57,7 +57,7 @@ commands:
                                          --wiiload PATH selects an external uploader; --elf FILE
                                          --syslog-port N --program-port N --beacon-port N
 
-ADDR is a host or host:port, port {DEFAULT_PORT} by default. It defaults to $WIIU_CONSOLE, then {DEFAULT_CONSOLE}.
+ADDR is a host or host:port, port {DEFAULT_PORT} by default. It defaults to $WIIU_CONSOLE.
 Numbers are decimal or 0x hexadecimal.")
 }
 
@@ -212,10 +212,17 @@ pub fn parse(
             }
         }
     }
-    let console = console
-        .or(environment_console.filter(|value| !value.is_empty()))
-        .unwrap_or_else(|| DEFAULT_CONSOLE.to_string());
     let command = parse_command(words)?;
+    let offline = match &command {
+        Command::Help => true,
+        Command::Crash(options) => options.file.is_some(),
+        _ => false,
+    };
+    let console = match console.or(environment_console.filter(|value| !value.is_empty())) {
+        Some(console) => console,
+        None if offline => String::new(),
+        None => return Err("no console address: pass --console ADDR or set WIIU_CONSOLE".into()),
+    };
     Ok(Options { console, command })
 }
 
@@ -638,7 +645,7 @@ mod tests {
         for marker in ["--help", "--console"] {
             let options = parse(
                 ["run", "demo.wuhb", "--until", marker, "--out", "results"].map(String::from),
-                None,
+                Some("console".into()),
             )
             .unwrap();
             let Command::Run(run) = options.command else {
@@ -670,20 +677,29 @@ mod tests {
     }
 
     #[test]
-    fn console_comes_from_the_option_then_the_environment_then_the_default() {
+    fn console_comes_from_the_option_then_the_environment() {
         let option = parse_words("--console a info", Some("b")).unwrap();
         assert_eq!(option.console, "a");
         let environment = parse_words("info", Some("b")).unwrap();
         assert_eq!(environment.console, "b");
-        let default = parse_words("info", None).unwrap();
-        assert_eq!(default.console, DEFAULT_CONSOLE);
-        let empty = parse_words("info", Some("")).unwrap();
-        assert_eq!(empty.console, DEFAULT_CONSOLE);
+        assert!(
+            parse_words("info", None)
+                .unwrap_err()
+                .contains("WIIU_CONSOLE")
+        );
+        assert!(parse_words("info", Some("")).is_err());
+    }
+
+    #[test]
+    fn offline_commands_need_no_console() {
+        assert_eq!(parse_words("help", None).unwrap().command, Command::Help);
+        assert!(parse_words("crash --file saved.log", None).is_ok());
+        assert!(parse_words("crash", None).is_err());
     }
 
     #[test]
     fn option_may_follow_the_command() {
-        let options = parse_words("crash --console a", None).unwrap();
+        let options = parse_words("crash --console a", Some("console")).unwrap();
         assert_eq!(
             (options.console.as_str(), options.command),
             ("a", Command::Crash(CrashOptions::default()))
@@ -693,7 +709,7 @@ mod tests {
     #[test]
     fn crash_options() {
         assert_eq!(
-            parse_words("crash --raw --elf a.elf --file c.txt", None)
+            parse_words("crash --raw --elf a.elf --file c.txt", Some("console"))
                 .unwrap()
                 .command,
             Command::Crash(CrashOptions {
@@ -709,37 +725,51 @@ mod tests {
             "crash --elf a --elf b",
             "crash --file a --file b",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line:?}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
     }
 
     #[test]
     fn commands() {
-        assert_eq!(parse_words("info", None).unwrap().command, Command::Info);
-        assert_eq!(parse_words("led", None).unwrap().command, Command::Led);
         assert_eq!(
-            parse_words("cpu", None).unwrap().command,
+            parse_words("info", Some("console")).unwrap().command,
+            Command::Info
+        );
+        assert_eq!(
+            parse_words("led", Some("console")).unwrap().command,
+            Command::Led
+        );
+        assert_eq!(
+            parse_words("cpu", Some("console")).unwrap().command,
             Command::Cpu { seconds: 5 }
         );
         assert_eq!(
-            parse_words("cpu 30", None).unwrap().command,
+            parse_words("cpu 30", Some("console")).unwrap().command,
             Command::Cpu { seconds: 30 }
         );
         for bad in ["cpu 0", "cpu 3601", "cpu x", "cpu 1 2"] {
-            assert!(parse_words(bad, None).is_err(), "{bad}");
+            assert!(parse_words(bad, Some("console")).is_err(), "{bad}");
         }
         assert_eq!(
-            parse_words("regions", None).unwrap().command,
+            parse_words("regions", Some("console")).unwrap().command,
             Command::Regions
         );
         assert_eq!(
-            parse_words("restart", None).unwrap().command,
+            parse_words("restart", Some("console")).unwrap().command,
             Command::Restart
         );
-        assert_eq!(parse_words("watch", None).unwrap().command, Command::Watch);
-        assert_eq!(parse_words("--help", None).unwrap().command, Command::Help);
         assert_eq!(
-            parse_words("read 0x80 16", None).unwrap().command,
+            parse_words("watch", Some("console")).unwrap().command,
+            Command::Watch
+        );
+        assert_eq!(
+            parse_words("--help", Some("console")).unwrap().command,
+            Command::Help
+        );
+        assert_eq!(
+            parse_words("read 0x80 16", Some("console"))
+                .unwrap()
+                .command,
             Command::Read {
                 address: 0x80,
                 length: 16,
@@ -747,7 +777,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_words("read 0x80 16 --out dump.bin", None)
+            parse_words("read 0x80 16 --out dump.bin", Some("console"))
                 .unwrap()
                 .command,
             Command::Read {
@@ -757,7 +787,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_words("read --out dump.bin 128 0x10", None)
+            parse_words("read --out dump.bin 128 0x10", Some("console"))
                 .unwrap()
                 .command,
             Command::Read {
@@ -770,7 +800,7 @@ mod tests {
 
     #[test]
     fn write_command() {
-        let command = |line: &str| parse_words(line, None).unwrap().command;
+        let command = |line: &str| parse_words(line, Some("console")).unwrap().command;
         assert_eq!(
             command("write 0x50098d28 d1e0d1e0"),
             Command::Write {
@@ -814,15 +844,15 @@ mod tests {
             "write 0x50000000 d1e0d1e0 --yes --yes",
             "write 0x50000000 d1e0d1e0 --force",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line:?}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
         let too_long = "ab".repeat(68);
-        assert!(parse_words(&format!("write 0x50000000 {too_long}"), None).is_err());
+        assert!(parse_words(&format!("write 0x50000000 {too_long}"), Some("console")).is_err());
     }
 
     #[test]
     fn threads_command() {
-        let command = |line: &str| parse_words(line, None).unwrap().command;
+        let command = |line: &str| parse_words(line, Some("console")).unwrap().command;
         assert_eq!(
             command("threads"),
             Command::Threads(ThreadsOptions {
@@ -860,18 +890,22 @@ mod tests {
             "threads 0x50000000",
             "threads --bogus",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line:?}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
     }
 
     #[test]
     fn archive_commands() {
         assert_eq!(
-            parse_words("archive list", None).unwrap().command,
+            parse_words("archive list", Some("console"))
+                .unwrap()
+                .command,
             Command::Archive(ArchiveCommand::List)
         );
         assert_eq!(
-            parse_words("archive fetch logs", None).unwrap().command,
+            parse_words("archive fetch logs", Some("console"))
+                .unwrap()
+                .command,
             Command::Archive(ArchiveCommand::Fetch {
                 directory: "logs".into()
             })
@@ -883,20 +917,20 @@ mod tests {
             "archive fetch a b",
             "archive remove",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line:?}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
     }
 
     #[test]
     fn sd_commands() {
         assert_eq!(
-            parse_words("sd list", None).unwrap().command,
+            parse_words("sd list", Some("console")).unwrap().command,
             Command::Sd(SdCommand::List {
                 path: "/vol/external01".into()
             })
         );
         assert_eq!(
-            parse_words("sd list /vol/external01/apps", None)
+            parse_words("sd list /vol/external01/apps", Some("console"))
                 .unwrap()
                 .command,
             Command::Sd(SdCommand::List {
@@ -904,7 +938,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_words("sd get /vol/external01/apps/a.rpx a.rpx", None)
+            parse_words("sd get /vol/external01/apps/a.rpx a.rpx", Some("console"))
                 .unwrap()
                 .command,
             Command::Sd(SdCommand::Get {
@@ -913,55 +947,67 @@ mod tests {
             })
         );
         for line in ["sd", "sd list a b", "sd get", "sd get remote", "sd other"] {
-            assert!(parse_words(line, None).is_err(), "{line}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line}");
         }
     }
 
     #[test]
     fn bsp_commands_and_validation() {
         assert_eq!(
-            parse_words("bsp list", None).unwrap().command,
+            parse_words("bsp list", Some("console")).unwrap().command,
             Command::Bsp(BspCommand::List)
         );
         assert_eq!(
-            parse_words("bsp read os_version", None).unwrap().command,
+            parse_words("bsp read os_version", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::Read {
                 attribute: BspAttribute::OsVersion
             })
         );
         assert_eq!(
-            parse_words("bsp read Sys/osVer", None).unwrap().command,
+            parse_words("bsp read Sys/osVer", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::Read {
                 attribute: BspAttribute::OsVersion
             })
         );
         assert_eq!(
-            parse_words("bsp read system_clock", None).unwrap().command,
+            parse_words("bsp read system_clock", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::Read {
                 attribute: BspAttribute::SystemClock
             })
         );
         assert_eq!(
-            parse_words("bsp read fan_mode", None).unwrap().command,
+            parse_words("bsp read fan_mode", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::Read {
                 attribute: BspAttribute::FanMode
             })
         );
         assert_eq!(
-            parse_words("bsp read fan_power", None).unwrap().command,
+            parse_words("bsp read fan_power", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::Read {
                 attribute: BspAttribute::FanPower
             })
         );
         assert_eq!(
-            parse_words("bsp led pulse blue", None).unwrap().command,
+            parse_words("bsp led pulse blue", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::LedPulse {
                 color: BSP_LED_BLUE,
                 duration_ms: 1000
             })
         );
         assert_eq!(
-            parse_words("bsp led pulse purple 5000", None)
+            parse_words("bsp led pulse purple 5000", Some("console"))
                 .unwrap()
                 .command,
             Command::Bsp(BspCommand::LedPulse {
@@ -970,7 +1016,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_words("bsp led pulse orange hold", None)
+            parse_words("bsp led pulse orange hold", Some("console"))
                 .unwrap()
                 .command,
             Command::Bsp(BspCommand::LedPulse {
@@ -980,7 +1026,7 @@ mod tests {
         );
         for (word, color) in [("0x3f", 0x3f), ("0x00", 0), ("12", 12)] {
             assert_eq!(
-                parse_words(&format!("bsp led pulse {word} 100"), None)
+                parse_words(&format!("bsp led pulse {word} 100"), Some("console"))
                     .unwrap()
                     .command,
                 Command::Bsp(BspCommand::LedPulse {
@@ -990,11 +1036,15 @@ mod tests {
             );
         }
         assert_eq!(
-            parse_words("bsp led restore 0x2a", None).unwrap().command,
+            parse_words("bsp led restore 0x2a", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::LedRestore { ticket: 42 })
         );
         assert_eq!(
-            parse_words("bsp led status", None).unwrap().command,
+            parse_words("bsp led status", Some("console"))
+                .unwrap()
+                .command,
             Command::Bsp(BspCommand::LedStatus)
         );
         for line in [
@@ -1013,21 +1063,23 @@ mod tests {
             "bsp led status extra",
             "bsp",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line}");
         }
     }
 
     #[test]
     fn launch_command_and_timeout_validation() {
         assert_eq!(
-            parse_words("launch game.wuhb", None).unwrap().command,
+            parse_words("launch game.wuhb", Some("console"))
+                .unwrap()
+                .command,
             Command::Launch {
                 program: "game.wuhb".into(),
                 timeout: Duration::from_secs(60),
             }
         );
         assert_eq!(
-            parse_words("launch game.rpx --timeout 12.5", None)
+            parse_words("launch game.rpx --timeout 12.5", Some("console"))
                 .unwrap()
                 .command,
             Command::Launch {
@@ -1046,13 +1098,13 @@ mod tests {
             "launch game.rpx --timeout 2 --timeout 3",
             "launch game.rpx extra",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line:?}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
     }
 
     #[test]
     fn run_options_and_defaults() {
-        let options = parse_words("run app.rpx --until ready --out logs", None).unwrap();
+        let options = parse_words("run app.rpx --until ready --out logs", Some("console")).unwrap();
         assert_eq!(
             options.command,
             Command::Run(RunOptions {
@@ -1092,7 +1144,7 @@ mod tests {
             ]
             .into_iter()
             .map(String::from),
-            None,
+            Some("console".into()),
         )
         .unwrap();
         assert_eq!(
@@ -1233,7 +1285,7 @@ mod tests {
             "read 1 2 --out a --out b",
             "read 1 2 --bogus",
         ] {
-            assert!(parse_words(line, None).is_err(), "{line:?}");
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
     }
 }

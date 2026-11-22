@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use logs::Ports;
 use runner::{RunControl, RunOptions};
 
-use protocol::{Client, DEFAULT_CONSOLE, MAX_READ, ReadMethod, SdList, SdRead};
+use protocol::{Client, MAX_READ, ReadMethod, SdList, SdRead};
 use serde_json::{Value, json};
 
 const MCP_VERSION: &str = "2024-11-05";
@@ -614,7 +614,12 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
     if name == "bsp_catalog" {
         return Ok(bsp_catalog());
     }
-    let console = std::env::var("WIIU_CONSOLE").unwrap_or_else(|_| DEFAULT_CONSOLE.to_string());
+    let console = std::env::var("WIIU_CONSOLE")
+        .ok()
+        .filter(|console| !console.trim().is_empty())
+        .ok_or(
+            "WIIU_CONSOLE is not set: give the server the console's address in its environment",
+        )?;
     if name == "run_program" {
         return run_program(&console, arguments);
     }

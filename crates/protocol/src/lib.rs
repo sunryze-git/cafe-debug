@@ -5,7 +5,7 @@ mod error;
 mod frame;
 mod message;
 
-pub use client::{AgentInfo, Client, CrashReport, DEFAULT_CONSOLE, DEFAULT_PORT, Event};
+pub use client::{AgentInfo, Client, CrashReport, DEFAULT_PORT, Event};
 pub use cpu::{CpuMeter, TIMEBASE_HZ};
 pub use error::Error;
 pub use frame::{Frame, HEADER_LEN, MAGIC, MAX_PAYLOAD, VERSION};

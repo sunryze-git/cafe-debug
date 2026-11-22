@@ -23,7 +23,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            console: protocol::DEFAULT_CONSOLE.into(),
+            console: String::new(),
             recent_consoles: Vec::new(),
             elf: String::new(),
             tab: "console".into(),
