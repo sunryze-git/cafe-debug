@@ -214,7 +214,7 @@ pub fn parse(
     }
     let command = parse_command(words)?;
     let offline = match &command {
-        Command::Help => true,
+        Command::Help | Command::Bsp(BspCommand::List) => true,
         Command::Crash(options) => options.file.is_some(),
         _ => false,
     };
@@ -694,6 +694,7 @@ mod tests {
     fn offline_commands_need_no_console() {
         assert_eq!(parse_words("help", None).unwrap().command, Command::Help);
         assert!(parse_words("crash --file saved.log", None).is_ok());
+        assert!(parse_words("bsp list", None).is_ok());
         assert!(parse_words("crash", None).is_err());
     }
 
