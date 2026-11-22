@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Usage: package-release.sh VERSION PLATFORM
-# PLATFORM linux-x86_64 or macos-arm64 packs the release binaries from target/release and the console
+# PLATFORM linux-x86_64 packs the release binaries from target/release and the console
 # packages from build/ into build/release/cafe-debug-VERSION-PLATFORM.tar.gz; sd-card packs
 # build/release/cafe-debug-VERSION-sd-card.zip
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
-    echo "usage: $0 VERSION linux-x86_64|macos-arm64|sd-card" >&2
+    echo "usage: $0 VERSION linux-x86_64|sd-card" >&2
     exit 2
 fi
 version=$1
@@ -35,7 +35,7 @@ place() {
 }
 
 case $platform in
-    linux-x86_64 | macos-arm64)
+    linux-x86_64)
         binaries=("$target/cafe-debug" "$target/cafe-debug-toolkit" "$target/cafe-debug-mcp")
         documents=("$root/README.md" "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md")
         packages=("$build/agent-update/toolkit-install.wuhb" "$build/agent-update/manifest.json"
@@ -52,8 +52,7 @@ case $platform in
         place "${packages[2]}" "$stage/wii-mode/vwii-launch.wuhb"
         archive=$out/$name.tar.gz
         rm -f "$archive"
-        # macOS tar would otherwise add AppleDouble files for extended attributes
-        COPYFILE_DISABLE=1 tar -C "$out/stage" -czf "$archive" "$name"
+        tar -C "$out/stage" -czf "$archive" "$name"
         ;;
     sd-card)
         module=$build/mochapayload/00_mocha.rpx

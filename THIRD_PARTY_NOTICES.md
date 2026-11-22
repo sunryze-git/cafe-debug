@@ -43,11 +43,11 @@ MochaPayload's license is the GPL-2.0 text in its `LICENSE` file; no source file
 
 ## 3. Components of the PC programs
 
-These are the Rust crates in the resolved dependency graph (normal dependencies, `Cargo.lock` as released) of `cafe-debug`, `cafe-debug-mcp` and `cafe-debug-toolkit` for Linux x86_64 and macOS arm64. Build-time crates such as procedural macros are included. Dual-licensed crates are listed under the license elected here; any other option of their expression may be used instead. The line after each crate is its copyright notice from its license files, or its authors when the license file names none. The Apache-2.0-only crates in section 3.2 are what require the desktop application to be conveyed under GPL-3.0. The Rust standard library is statically linked as well (MIT OR Apache-2.0).
+These are the Rust crates in the resolved dependency graph (normal dependencies, `Cargo.lock` as released) of `cafe-debug`, `cafe-debug-mcp` and `cafe-debug-toolkit` for Linux x86_64. Build-time crates such as procedural macros are included. Dual-licensed crates are listed under the license elected here; any other option of their expression may be used instead. The line after each crate is its copyright notice from its license files, or its authors when the license file names none. The Apache-2.0-only crates in section 3.2 are what require the desktop application to be conveyed under GPL-3.0. The Rust standard library is statically linked as well (MIT OR Apache-2.0).
 
 System libraries such as libc, Vulkan, Wayland, X11, fontconfig, FreeType and ALSA are loaded from the user's system and are not shipped. `freetype-sys` contains a copy of FreeType that is built only when the system has no FreeType 2 development files; FreeType is available under the FreeType License or GPL-2.0-or-later (its `docs/FTL.TXT` and `docs/GPLv2.TXT` are in the crate), and a binary built that way must say "Portions of this software are copyright (c) The FreeType Project (www.freetype.org). All rights reserved."
 
-### 3.1 MIT licensed (520)
+### 3.1 MIT licensed (453)
 
 Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`, which is MIT licensed under the same text (see its `NOTICES.md`).
 
@@ -99,14 +99,11 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - blade-graphics 0.7.1: see https://github.com/kvark/blade
 - blade-macros 0.3.0: see https://github.com/kvark/blade
 - blade-util 0.3.0: see https://github.com/kvark/blade
-- block 0.1.6: authors: Steven Sheldon
 - block-buffer 0.10.4: Copyright (c) 2018-2019 The RustCrypto Project Developers
 - block-buffer 0.12.1: Copyright (c) 2018-2025 The RustCrypto Project Developers
 - block-padding 0.3.3: Copyright (c) 2018-2019 The RustCrypto Project Developers
-- block2 0.6.2: authors: Mads Marquart
 - blocking 1.7.0: see https://github.com/smol-rs/blocking
 - bstr 1.13.1: Copyright (c) 2018-2019 Andrew Gallant
-- bumpalo 3.20.3: Copyright (c) 2019 Nick Fitzgerald
 - bytemuck 1.25.2: Copyright (c) 2019 Daniel "Lokathor" Gee.
 - bytemuck_derive 1.12.1: Copyright (c) 2019 Daniel "Lokathor" Gee.
 - byteorder 1.5.0: Copyright (c) 2015 Andrew Gallant
@@ -116,11 +113,7 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - calloop-wayland-source 0.3.0: Copyright (c) 2023 Kirill Chibisov
 - cbc 0.1.2: Copyright (c) 2018-2022 RustCrypto Developers; Copyright (c) 2018 Artyom Pavlov
 - cfg-if 1.0.5: Copyright (c) 2014 Alex Crichton
-- cgl 0.3.2: Copyright (c) 2012-2013 Mozilla Foundation
-- chacha20 0.10.2: Copyright (c) 2019-2026 The RustCrypto Project Developers
 - cipher 0.4.4: Copyright (c) 2016-2020 RustCrypto Developers
-- cocoa 0.26.0: Copyright (c) 2012-2013 Mozilla Foundation
-- cocoa-foundation 0.2.0: Copyright (c) 2012-2013 Mozilla Foundation
 - color_quant 1.1.0: Copyright (c) 2016 PistonDevelopers
 - compression-codecs 0.4.47: Copyright (c) 2018 the rustasync developers
 - compression-core 0.4.34: Copyright (c) 2018 the rustasync developers
@@ -129,18 +122,8 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - const-random 0.1.18: Copyright (c) 2016 Amanieu d'Antras
 - const-random-macro 0.1.16: Copyright (c) 2016 Amanieu d'Antras
 - convert_case 0.4.0: authors: David Purdum
-- core-foundation 0.10.0: Copyright (c) 2012-2013 Mozilla Foundation
-- core-foundation 0.9.4: Copyright (c) 2012-2013 Mozilla Foundation
-- core-foundation-sys 0.8.7: Copyright (c) 2012-2013 Mozilla Foundation
-- core-graphics 0.24.0: Copyright (c) 2012-2013 Mozilla Foundation
-- core-graphics-types 0.1.3: Copyright (c) 2012-2013 Mozilla Foundation
-- core-graphics-types 0.2.0: Copyright (c) 2012-2013 Mozilla Foundation
-- core-graphics2 0.4.1: Copyright (c) 2024 Zhou Wei
-- core-text 21.0.0: Copyright (c) 2012-2013 Mozilla Foundation
-- core-video 0.4.3: Copyright (c) 2024 Zhou Wei
 - core_detect 1.0.0: Copyright (c) 2017-2020 The Rust Project Developers
 - core_maths 0.1.1: Copyright (c) 2024 Robert Bastian
-- coreaudio-rs 0.14.2: Copyright (c) 2015
 - cosmic-text 0.14.2: Copyright (c) 2022 System76
 - cpufeatures 0.2.17: Copyright (c) 2020-2025 The RustCrypto Project Developers
 - cpufeatures 0.3.1: Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -164,7 +147,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - dirs 5.0.1: Copyright (c) 2018-2019 dirs-rs contributors
 - dirs-sys 0.3.7: Copyright (c) 2018-2019 dirs-rs contributors
 - dirs-sys 0.4.1: Copyright (c) 2018-2019 dirs-rs contributors
-- dispatch2 0.3.1: authors: Mads Marquart, Mary
 - displaydoc 0.2.7: authors: Jane Lusby
 - dlib 0.5.3: Copyright (c) 2015 Victor Berger
 - downcast-rs 1.2.1: Copyright (c) 2020 Ashish Myles and contributors
@@ -203,9 +185,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - fontconfig-parser 0.5.8: Copyright (c) 2021 Riey
 - fontdb 0.16.2: Copyright (c) 2020 Yevhenii Reizner
 - fontdb 0.23.0: Copyright (c) 2020 Yevhenii Reizner
-- foreign-types 0.5.0: Copyright (c) 2017 The foreign-types Developers
-- foreign-types-macros 0.2.4: Copyright (c) 2017 The foreign-types Developers
-- foreign-types-shared 0.3.1: Copyright (c) 2017 The foreign-types Developers
 - form_urlencoded 1.2.2: Copyright (c) 2013-2016 The rust-url developers
 - freetype-sys 0.20.1: Copyright (c) 2014 PistonDevelopers
 - futures 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
@@ -257,7 +236,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - indexmap 2.14.2: Copyright (c) 2016--2017
 - inout 0.1.4: Copyright (c) 2022 The RustCrypto Project Developers; Copyright (c) 2022 Artyom Pavlov
 - inventory 0.3.25: authors: David Tolnay
-- io-surface 0.16.1: Copyright (c) 2012-2013 Mozilla Foundation
 - ipnet 2.12.2: Copyright 2017 Juniper Networks, Inc.
 - is-docker 0.2.0: Copyright (c) 2023 Sean Larkin
 - is-wsl 0.4.0: Copyright (c) 2023 Sean Larkin
@@ -266,8 +244,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - kurbo 0.11.3: Copyright (c) 2018 Raph Levien
 - kv-log-macro 1.0.7: Copyright 2019 Yoshua Wuyts; Copyright (c) 2019 Yoshua Wuyts
 - lazy_static 1.5.1: authors: Marvin Löbel
-- leak 0.1.2: authors: Cody P Schafer
-- leaky-cow 0.1.1: authors: Michael Howell
 - libc 0.2.186: authors: The Rust Project Developers
 - libm 0.2.16: Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.; Copyright © 1993,2004 Sun Microsystems or
 - linux-raw-sys 0.12.1: authors: Dan Gohman
@@ -275,19 +251,15 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - lock_api 0.4.14: Copyright (c) 2016 The Rust Project Developers
 - log 0.4.35: Copyright (c) 2014 The Rust Project Developers
 - loop9 0.1.5: authors: Kornel
-- lru-slab 0.1.3: Copyright (c) 2024 The lru-slab Developers
 - lyon 1.0.19: authors: Nicolas Silva
 - lyon_algorithms 1.0.22: authors: Nicolas Silva
 - lyon_geom 1.0.20: authors: Nicolas Silva
 - lyon_path 1.0.19: authors: Nicolas Silva
 - lyon_tessellation 1.0.23: authors: Nicolas Silva
-- mach2 0.5.0: Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
-- malloc_buf 0.0.6: authors: Steven Sheldon
 - maybe-rayon 0.1.1: Copyright (c) 2021 Joshua Holmer
 - md-5 0.10.6: Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov
 - memchr 2.8.3: Copyright (c) 2015 Andrew Gallant
 - memmap2 0.9.12: Copyright [2015] [Dan Burkert]; Copyright (c) 2020 Yevhenii Reizner; Copyright (c) 2015 Dan Burkert
-- metal 0.29.0: Copyright (c) 2010 The Rust Project Developers
 - mime 0.3.18: Copyright (c) 2014 Sean McArthur
 - mime_guess 2.0.5: Copyright (c) 2015 Austin Bonander
 - miniz_oxide 0.8.9: Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi
@@ -314,18 +286,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - num-rational 0.4.2: Copyright (c) 2014 The Rust Project Developers
 - num-traits 0.2.19: Copyright (c) 2014 The Rust Project Developers
 - num_cpus 1.17.0: Copyright (c) 2015-2025 Sean McArthur
-- objc 0.2.7: authors: Steven Sheldon
-- objc2 0.6.5: authors: Mads Marquart
-- objc2-app-kit 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-audio-toolbox 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-core-audio 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-core-audio-types 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-core-foundation 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-encode 4.1.0: authors: Mads Marquart
-- objc2-foundation 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-metal 0.3.2: see https://github.com/madsmtm/objc2
-- objc2-quartz-core 0.3.2: see https://github.com/madsmtm/objc2
-- objc_exception 0.1.2: authors: Steven Sheldon
 - object 0.40.0: Copyright (c) 2015 The Gimli Developers
 - once_cell 1.21.4: authors: Aleksey Kladov
 - oo7 0.5.0: Copyright (c) 2022 Bilal Elmoussaoui, Sophie Herold, Maximiliano Sandoval, Dhanuka Warusadura
@@ -363,19 +323,13 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - qoi 0.4.1: Copyright (c) 2022 Ivan Smirnov
 - quick-error 2.0.1: Copyright (c) 2015 The quick-error Developers
 - quick-xml 0.41.0: Copyright (c) 2016 Johann Tuffe
-- quinn 0.11.12: Copyright (c) 2018 The quinn Developers
-- quinn-proto 0.11.19: Copyright (c) 2018 The quinn Developers
-- quinn-udp 0.5.16: Copyright (c) 2018 The quinn Developers
 - quote 1.0.47: authors: David Tolnay
-- rand 0.10.3: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand 0.8.8: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand 0.9.5: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand_chacha 0.3.1: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand_chacha 0.9.0: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
-- rand_core 0.10.1: Copyright (c) 2018-2026 The Rand Project Developers
 - rand_core 0.6.4: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand_core 0.9.5: Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
-- rand_pcg 0.10.2: Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors; Copyright 2018 Developers of the Rand project
 - rangemap 1.8.0: Copyright 2019-2022 Jeff Parsons, and [contributors](https://github.com/jeffparsons/rangemap/contributors); Copyright 2019 Jeffrey Parsons
 - raw-window-handle 0.6.2: Copyright (c) 2019 Osspial; Copyright (c) 2020 Osspial
 - rayon 1.12.0: Copyright (c) 2010 The Rust Project Developers
@@ -411,8 +365,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - scoped-tls 1.0.1: Copyright (c) 2014 Alex Crichton
 - scopeguard 1.2.0: Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 - seahash 4.1.0: authors: ticki, Tom Almeida
-- security-framework 3.7.0: Copyright (c) 2015 Steven Fackler
-- security-framework-sys 2.17.0: Copyright (c) 2015 Steven Fackler
 - serde 1.0.229: authors: Erick Tryzelaar, David Tolnay
 - serde_core 1.0.229: authors: Erick Tryzelaar, David Tolnay
 - serde_derive 1.0.229: authors: Erick Tryzelaar, David Tolnay
@@ -446,14 +398,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - strum 0.27.2: Copyright (c) 2019 Peter Glotfelty
 - strum_macros 0.26.4: Copyright (c) 2019 Peter Glotfelty
 - strum_macros 0.27.2: Copyright (c) 2019 Peter Glotfelty
-- sval 2.22.0: Copyright (c) 2020 sval-rs
-- sval_buffer 2.22.0: Copyright (c) 2020 sval-rs
-- sval_dynamic 2.22.0: Copyright (c) 2020 sval-rs
-- sval_fmt 2.22.0: Copyright (c) 2020 sval-rs
-- sval_json 2.22.0: Copyright (c) 2020 sval-rs
-- sval_nested 2.22.0: authors: Ashley Mannix
-- sval_ref 2.22.0: Copyright (c) 2020 sval-rs
-- sval_serde 2.22.0: Copyright (c) 2020 sval-rs
 - svg_fmt 0.4.5: authors: Nicolas Silva
 - svgtypes 0.15.3: Copyright (c) 2018 Yevhenii Reizner
 - swash 0.2.10: Copyright (c) 2020 Chad Brokaw
@@ -462,9 +406,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - syn 3.0.9: authors: David Tolnay
 - synstructure 0.14.0: Copyright 2016 Nika Layzell
 - sys-locale 0.3.2: Copyright (c) 2021 1Password
-- sysinfo 0.31.4: Copyright (c) 2015 Guillaume Gomez
-- system-configuration 0.6.1: Copyright (c) 2024 Mullvad VPN AB
-- system-configuration-sys 0.6.0: Copyright (c) 2024 Mullvad VPN AB
 - taffy 0.9.0: authors: Alice Cecile, Johnathan Kelley, Nico Burns
 - take-until 0.2.0: Copyright 2019 Hannes De Valkeneer
 - target-features 0.1.6: Copyright 2022 Caleb Zulawski
@@ -516,14 +457,9 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - uuid 1.29.1: Copyright (c) 2014 The Rust Project Developers; Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
 - value-bag 1.14.1: Copyright (c) 2020 sval-rs
 - value-bag-serde1 1.14.1: Copyright (c) 2020 sval-rs
-- value-bag-sval2 1.14.1: Copyright (c) 2020 sval-rs
 - waker-fn 1.2.0: authors: Stjepan Glavina
 - walkdir 2.5.0: Copyright (c) 2015 Andrew Gallant
 - want 0.3.2: Copyright (c) 2018-2019 Sean McArthur
-- wasm-bindgen 0.2.130: Copyright (c) 2014 Alex Crichton
-- wasm-bindgen-macro 0.2.130: Copyright (c) 2014 Alex Crichton
-- wasm-bindgen-macro-support 0.2.130: Copyright (c) 2014 Alex Crichton
-- wasm-bindgen-shared 0.2.130: Copyright (c) 2014 Alex Crichton
 - wayland-backend 0.3.17: Copyright (c) 2015 Elinor Berger
 - wayland-client 0.31.15: Copyright (c) 2015 Elinor Berger
 - wayland-cursor 0.31.14: Copyright (c) 2015 Elinor Berger
@@ -535,12 +471,10 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - weezl 0.1.12: Copyright (c) HeroicKatora 2020
 - which 6.0.3: Copyright (c) 2015 fangyuanziti
 - winnow 1.0.5: see https://github.com/winnow-rs/winnow
-- x11 2.21.0: authors: daggerbot, Erle Pereira, AltF02
 - x11-clipboard 0.9.3: Copyright (c) 2017 quininer@live.com
 - x11rb 0.13.2: Copyright 2019 x11rb Contributers
 - x11rb-protocol 0.13.2: Copyright 2019 x11rb Contributers
 - xattr 0.2.3: Copyright (c) 2015 Steven Allen
-- xcb 1.7.1: Copyright (c) 2013 James Miller <james@aatch.net>; Copyright (c) 2016-2023 Rémi Thebault <@rtbo> and many others
 - xcursor 0.3.11: Copyright (c) 2020 Samuele Esposito
 - xim-ctext 0.3.0: authors: Riey
 - xim-parser 0.2.2: authors: Riey
@@ -557,7 +491,6 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - zed-async-tar 0.5.0-zed: Copyright (c) 2014 Alex Crichton
 - zed-font-kit 0.14.1-zed: authors: Patrick Walton
 - zed-reqwest 0.12.15-zed: Copyright 2016 Sean McArthur; Copyright (c) 2016-2025 Sean McArthur
-- zed-scap 0.0.8-zed: Copyright (c) 2024 Siddharth Jha
 - zed-xim 0.4.0-zed: Copyright (c) 2020 Riey
 - zeno 0.3.3: Copyright (c) 2020 Chad Brokaw
 - zerocopy 0.8.63: Copyright 2023 The Fuchsia Authors; Copyright 2019 The Fuchsia Authors.
@@ -572,7 +505,7 @@ Text: section 5.5. `cfg_aliases` also contains code from `tectonic_cfg_support`,
 - zvariant_derive 5.15.1: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zvariant_utils 4.2.0: authors: Zeeshan Ali Khan, turbocooler
 
-### 3.2 Apache-2.0 (24)
+### 3.2 Apache-2.0 (23)
 
 Text: section 5.3. None of these crates ships a NOTICE file. Crates that are Apache-2.0 only, and not an alternative of a dual license, are the GPUI framework (`gpui*`), `cpal`, `codespan-reporting`, `command-fds`, `gethostname`, `spirv`, `stacksafe`, `stacksafe-macro`, `sync_wrapper`, `unicode-linebreak`. `ring` 0.17.14 is Apache-2.0 AND ISC (its `LICENSE`, `LICENSE-BoringSSL` and `LICENSE-other-bits` files carry the notices of the code it took from BoringSSL).
 
@@ -585,7 +518,6 @@ Text: section 5.3. None of these crates ships a NOTICE file. Crates that are Apa
 - gpui_collections 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
 - gpui_derive_refineable 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
 - gpui_http_client 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
-- gpui_media 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
 - gpui_perf 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
 - gpui_refineable 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
 - gpui_semantic_version 0.2.2: Copyright 2022 - 2025 Zed Industries, Inc.
@@ -635,7 +567,7 @@ Text: section 5.8.
 - rustls-webpki 0.103.16: Copyright 2015 Brian Smith.
 - untrusted 0.9.0: Copyright 2015-2016 Brian Smith.
 
-### 3.6 Zlib (5)
+### 3.6 Zlib (4)
 
 Text: section 5.9.
 
@@ -643,7 +575,6 @@ Text: section 5.9.
 - foldhash 0.2.0: Copyright (c) 2024 Orson Peters
 - nanorand 0.7.0: Copyright (c) 2021 lucy
 - slotmap 1.1.1: Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>
-- zlib-rs 0.6.8: (C) 2024 Trifecta Tech Foundation
 
 ### 3.7 Unicode-3.0 (20)
 

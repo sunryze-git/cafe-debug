@@ -36,7 +36,7 @@ Home shows six areas in a grid. A labeled dock keeps them in reach from every wo
 | Files | Ctrl+5 | |
 | History | Ctrl+6 | Crash report, Crashes, Sessions, Console archive |
 
-On macOS, Cmd works in place of Ctrl. Escape returns to Home. Ctrl+Tab and Ctrl+Shift+Tab cycle the
+Escape returns to Home. Ctrl+Tab and Ctrl+Shift+Tab cycle the
 subviews of the current area, and each area remembers its last subview. Ctrl+, opens Settings.
 
 ## Dashboard
@@ -254,8 +254,7 @@ stays silent.
 
 ## Data folders
 
-`<data>` is `$XDG_DATA_HOME/cafe-debug`, by default `~/.local/share/cafe-debug`. The same paths are used
-on macOS. Folders named `wiiu-debug` from before the rename are moved to `cafe-debug` once, for both the
+`<data>` is `$XDG_DATA_HOME/cafe-debug`, by default `~/.local/share/cafe-debug`. Folders named `wiiu-debug` from before the rename are moved to `cafe-debug` once, for both the
 data and the config folder.
 
 | Folder | Contents |

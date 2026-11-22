@@ -23,7 +23,7 @@ This page lists what exists and what is planned. The plans have no dates.
   and the LED, frame capture views for instrumented programs, run-and-wait, agent updates and Wii Mode.
 - MCP server ([mcp.md](mcp.md)): 13 tools for inspection, storage downloads, BSP readings, LED previews,
   program launch and run-and-wait.
-- Release packages for Linux x86_64 and macOS arm64, and a zip of the SD card files, built by CI.
+- A release package for Linux x86_64, and a zip of the SD card files, built by CI.
 
 ## Planned
 

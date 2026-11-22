@@ -3,7 +3,7 @@
 The repository has two halves that build with different toolchains:
 
 - The PC side, a Cargo workspace in `crates/`: the `cafe-debug` command line, the `cafe-debug-toolkit`
-  desktop app and the `cafe-debug-mcp` server. It builds on Linux x86_64 and macOS arm64. Windows is not
+  desktop app and the `cafe-debug-mcp` server. It builds on Linux x86_64. Windows is not
   supported yet, because `crates/runner` and `crates/logs` use Unix-only APIs.
 - The console side in `console/`: the IOSU agent, the MochaPayload fork that installs it, and small Wii
   U programs. It builds on Linux with devkitPro.

@@ -33,4 +33,4 @@ The first release.
 - Built-in WIILOAD uploader and run-and-wait: upload a `.wuhb` or `.rpx`, capture its logs, wait for
   a log marker, and save the result, logs and any crash in a run folder.
 - Optional `cpu-flusher` Aroma plugin that keeps the CPU readings accurate.
-- Release archives for Linux x86_64 and macOS arm64, and an SD card zip.
+- A release archive for Linux x86_64, and an SD card zip.

@@ -50,8 +50,8 @@ reads, program launches and runs, SD listing and download, and BSP reads and LED
 Cafe Debug is early software. The first release is 0.1.0. The protocol, command line and data
 formats can still change.
 
-Released builds are for Linux x86_64 and macOS arm64. Windows is not supported yet, because parts
-of the PC code use Unix-only APIs.
+Released builds are for Linux x86_64 only. Windows and macOS are not supported: parts of the PC
+code use Linux and Unix APIs.
 
 ## Quick start
 

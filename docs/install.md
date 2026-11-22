@@ -3,33 +3,31 @@
 ## Requirements
 
 - A Wii U running [Aroma](https://aroma.foryour.cafe/), with its SD card.
-- A PC running Linux x86_64 or macOS arm64, on the same local network as the console. Windows is not
-  supported yet.
+- A PC running Linux x86_64, on the same local network as the console. Windows and macOS are not
+  supported.
 - A way to copy files to the SD card, such as a card reader.
 - Aroma's WIILOAD plugin, if you want to run programs from the PC, update the agent from the desktop
   app or start Wii Mode. Reading crashes, logs, memory and the SD card does not need it.
 
 ## Download
 
-Each release on the GitHub releases page has four assets. For version 0.1.0:
+Each release on the GitHub releases page has three assets. For version 0.1.0:
 
 | Asset | Contents |
 |---|---|
 | `cafe-debug-0.1.0-linux-x86_64.tar.gz` | The PC programs for Linux |
-| `cafe-debug-0.1.0-macos-arm64.tar.gz` | The PC programs for macOS on Apple silicon |
 | `cafe-debug-0.1.0-sd-card.zip` | The files for the console's SD card |
 | `SHA256SUMS` | SHA-256 checksums of the other assets |
 
-Download the archive for your PC, the SD card zip and `SHA256SUMS` into one folder, then check them:
+Download all three into one folder, then check them:
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS      # Linux
-shasum -a 256 --check --ignore-missing SHA256SUMS  # macOS
+sha256sum --check SHA256SUMS
 ```
 
-Each file you downloaded should be reported as `OK`.
+Each file should be reported as `OK`.
 
-Unpack the PC archive. It holds a folder `cafe-debug-0.1.0-<platform>/` with:
+Unpack the PC archive. It holds a folder `cafe-debug-0.1.0-linux-x86_64/` with:
 
 | Path | What |
 |---|---|
@@ -43,13 +41,6 @@ Unpack the PC archive. It holds a folder `cafe-debug-0.1.0-<platform>/` with:
 Keep `agent-update/` and `wii-mode/` next to `cafe-debug-toolkit`. The desktop app looks for them in
 the folder that holds its executable. `WIIU_AGENT_UPDATE_DIR` and `WIIU_WII_MODE_DIR` point it to
 other folders.
-
-On macOS, Gatekeeper may block binaries downloaded from the internet that are not notarized. You can
-allow them under System Settings, Privacy & Security, or remove the quarantine attribute:
-
-```sh
-xattr -dr com.apple.quarantine cafe-debug-0.1.0-macos-arm64
-```
 
 ## Install on the console
 
@@ -214,8 +205,6 @@ firewalld, for example:
 ```sh
 sudo firewall-cmd --add-port=7965/tcp --add-port=4405/udp
 ```
-
-On macOS, allow incoming connections for `cafe-debug-toolkit` and `cafe-debug` when the system asks.
 
 Only one program on the PC can hold these ports. If another log receiver is running, the desktop app
 reports the busy port, and `cafe-debug run` refuses to start. Close the other receiver first.
