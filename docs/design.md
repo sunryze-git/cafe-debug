@@ -165,3 +165,13 @@ The Notification LED panel draws the current and new values as lit lamps in a wh
 The header's connection button opens a menu with recent consoles, Change console, Disconnect and
 Open dashboard. The workspace keeps 4 px below its content so the drop shadows of controls along
 the bottom edge are not clipped.
+
+## Console crash screen, 2026-11-21
+
+The crash screen that the IOSU agent draws on the TV and GamePad (`agent/render.c`) uses the same
+light theme. It has the dotted pale workspace and a cyan title strip with rounded lower corners that
+holds the crash title. The address, crash site and program facts sit below it. White panels with a
+border, a soft shadow and bold cyan headings hold the stack trace, registers or log. The first
+program frame sits on a pale cyan band. The sad cat is gone. Spleen remains the only font. Headings, and
+the title below 1080 lines, are drawn twice one pixel apart to look bold. Previews from `scripts/preview-crash-screen.sh` at 1080,
+720 and 480 lines are host renders, not console captures.

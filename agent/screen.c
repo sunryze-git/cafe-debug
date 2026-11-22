@@ -143,7 +143,8 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	return end;
 }
 
-/* Draws the screen again when MCP prints its count of fatal errors, which it does after the crash screen */
+/* Copies the text again when MCP prints its count of fatal errors, after the crash screen, so that the
+ * PC's crash report has it */
 static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 {
 	for (uint32_t waited = 0; waited < COUNT_WAIT_US; waited += POLL_US) {
