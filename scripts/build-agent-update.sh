@@ -22,7 +22,7 @@ if [[ ! -s "$module_file" ]]; then
     exit 1
 fi
 
-powerpc-eabi-cmake -S "$root/samples/toolkit-maintenance" -B "$package_build" -G Ninja \
+powerpc-eabi-cmake -S "$root/console/toolkit-maintenance" -B "$package_build" -G Ninja \
     -DLIBMOCHA_DIR="$root/build/deps/libmocha" \
     -DMODULE_FILE="$module_file" \
     -DTOOLKIT_INSTALL_BUILD_ID="$build_id"

@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_DIRS = ("agent", "mochapayload")
+SOURCE_DIRS = ("console/agent", "console/mochapayload")
 GENERATED_DIRS = {".git", "build", "__pycache__"}
 
 

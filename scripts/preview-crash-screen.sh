@@ -4,7 +4,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-agent=$root/agent
+agent=$root/console/agent
 fonts=$root/build/agent/fonts.bin
 work=$root/build/preview
 

@@ -7,7 +7,7 @@ export PATH=$DEVKITARM/bin:$PATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 deps=$root/build/deps
 prefix=$deps/prefix/wut/usr
-agent=$root/agent
+agent=$root/console/agent
 agent_work=$root/build/agent
 work=$root/build/mochapayload
 agent_build_id=$(python3 -I "$root/scripts/agent-build-id.py")
@@ -92,7 +92,7 @@ build_library libstroopwafel
 build_agent
 
 mkdir -p "$work"
-rsync -a --delete "$root/mochapayload/" "$work/"
+rsync -a --delete "$root/console/mochapayload/" "$work/"
 cp "$agent_work/agent_blob.h" "$agent_work/agent_layout.h" "$work/source/"
 
 # The official build runs in /project, whose path ends up in assert messages and shifts every address

@@ -1,5 +1,5 @@
 //! Readable names for C++ symbols mangled by the Itanium ABI or by CodeWarrior, as the crash screen
-//! (`agent/demangle.c`) writes them.
+//! (`console/agent/demangle.c`) writes them.
 
 const MAX_COMPONENTS: usize = 8;
 

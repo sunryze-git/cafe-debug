@@ -1,4 +1,4 @@
-//! Reads the kernel's crash report out of the syslog text, as `agent/render.c` does for the crash screen
+//! Reads the kernel's crash report out of the syslog text, as `console/agent/render.c` does for the crash screen
 
 use crate::demangle::demangle;
 use crate::lines::{self, Line};

@@ -12,7 +12,7 @@ if(NOT MODULE_NAME STREQUAL "00_mocha.rpx")
   message(FATAL_ERROR "MODULE_FILE must be the toolkit's 00_mocha.rpx setup module")
 endif()
 
-set(BIN2H "${CMAKE_CURRENT_SOURCE_DIR}/../../agent/bin2h.cmake")
+set(BIN2H "${CMAKE_CURRENT_SOURCE_DIR}/../agent/bin2h.cmake")
 set(MODULE_HEADER "${CMAKE_CURRENT_BINARY_DIR}/module_blob.h")
 add_custom_command(
   OUTPUT "${MODULE_HEADER}"

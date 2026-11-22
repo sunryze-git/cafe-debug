@@ -8,7 +8,7 @@ endif()
 get_filename_component(PLUGIN_NAME "${PLUGIN_FILE}" NAME)
 set(INSTALL_DIR "wiiu/environments/aroma/plugins" CACHE STRING "Folder on the SD card, without slashes at either end")
 
-set(BIN2H "${CMAKE_CURRENT_SOURCE_DIR}/../../agent/bin2h.cmake")
+set(BIN2H "${CMAKE_CURRENT_SOURCE_DIR}/../agent/bin2h.cmake")
 set(PLUGIN_HEADER "${CMAKE_CURRENT_BINARY_DIR}/plugin_blob.h")
 add_custom_command(
   OUTPUT "${PLUGIN_HEADER}"

@@ -17,8 +17,8 @@ cp -r "$deps/wups/include" "$deps/wups/lib" "$deps/wups/share" "$prefix/"
 
 out=$root/build/cpu-flusher
 mkdir -p "$out"
-make -C "$root/samples/cpu-flusher" clean
-make -C "$root/samples/cpu-flusher" WUPS_ROOT="$prefix"
-cp "$root/samples/cpu-flusher/cpu-flusher.wps" "$root/samples/cpu-flusher/cpu-flusher.elf" "$out/"
-make -C "$root/samples/cpu-flusher" clean
+make -C "$root/console/cpu-flusher" clean
+make -C "$root/console/cpu-flusher" WUPS_ROOT="$prefix"
+cp "$root/console/cpu-flusher/cpu-flusher.wps" "$root/console/cpu-flusher/cpu-flusher.elf" "$out/"
+make -C "$root/console/cpu-flusher" clean
 sha256sum "$out/cpu-flusher.wps"
