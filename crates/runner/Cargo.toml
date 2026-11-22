@@ -3,6 +3,7 @@ name = "runner"
 description = "Reusable Wii U application runner"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 logs = { path = "../logs" }

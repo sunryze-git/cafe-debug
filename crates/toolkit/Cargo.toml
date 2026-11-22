@@ -3,6 +3,7 @@ name = "toolkit"
 description = "The cafe-debug desktop application"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "cafe-debug-toolkit"

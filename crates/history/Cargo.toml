@@ -3,6 +3,7 @@ name = "history"
 description = "Records the console's logs and crashes into sessions and reads them back"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 logs = { path = "../logs" }

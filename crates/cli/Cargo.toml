@@ -3,6 +3,7 @@ name = "cli"
 description = "The cafe-debug command line"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "cafe-debug"
