@@ -28,9 +28,12 @@ enum {
 /* 32 bits per pixel, linear aligned */
 #define GRPH_CONTROL_LINEAR 0x00100002
 
-/* Active low; held in reset, the TV's output stops replaying its last 6 ms of sound */
+/* Active low; held in reset, the TV's (I2S5) and the GamePad's (I2S3) outputs stop replaying their last
+ * 6 ms of sound. HW_RSTCTRL also holds the PowerPC's and other blocks' resets, so only bit 14 changes. */
 #define LT_RSTCTRL 0x0d8005e0
 #define RSTB_AI_I2S5 0x8
+#define HW_RSTCTRL 0x0d800194
+#define RSTB_AI_I2S3 0x4000
 
 /* MochaPayload's syslogserver.h */
 typedef struct {
@@ -63,10 +66,16 @@ static void gpu_write (uint32_t offset, uint32_t value)
 	kernel_command (KERNEL_WRITE32, LT_GPUINDDATA, value, 0);
 }
 
-static void silence_tv (void)
+static void hold_in_reset (uint32_t address, uint32_t bit)
 {
-	uint32_t reset = kernel_command (KERNEL_READ32, LT_RSTCTRL, 0, 0);
-	kernel_command (KERNEL_WRITE32, LT_RSTCTRL, reset & ~RSTB_AI_I2S5, 0);
+	uint32_t reset = kernel_command (KERNEL_READ32, address, 0, 0);
+	kernel_command (KERNEL_WRITE32, address, reset & ~bit, 0);
+}
+
+static void silence_audio (void)
+{
+	hold_in_reset (LT_RSTCTRL, RSTB_AI_I2S5);
+	hold_in_reset (HW_RSTCTRL, RSTB_AI_I2S3);
 }
 
 Block block;
@@ -203,7 +212,7 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		seen = now;
 		if (!crashed)
 			continue;
-		silence_tv ();
+		silence_audio ();
 		mcp_usleep (SETTLE_US);
 		uint32_t shown = show_report (ring);
 		crash_number++;
