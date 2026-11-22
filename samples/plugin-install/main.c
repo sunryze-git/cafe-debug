@@ -1,6 +1,8 @@
-/* Copies the embedded WUPS plugin to the SD card's Aroma plugins folder. An existing file is kept as
- * a .before-<crc32>.bak copy first, the new bytes are read back and compared, and a failed write
- * restores the original. The folder must already exist; nothing else is created or changed. */
+/* Copies the embedded file (a WUPS plugin by default) to INSTALL_DIR on the SD card, the Aroma plugins
+ * folder unless the build says otherwise. An existing file is kept as a .before-<crc32>.bak copy first,
+ * the new bytes are read back and compared, and a failed write restores the original. Only the last
+ * folder of INSTALL_DIR is created if it is missing; nothing else is created or changed. */
+#include <sys/stat.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,8 +17,8 @@
 
 #include "plugin_blob.h"
 
-#define PLUGINS "fs:/vol/external01/wiiu/environments/aroma/plugins/"
-#define TARGET PLUGINS PLUGIN_NAME
+#define FOLDER "fs:/vol/external01/" INSTALL_DIR
+#define TARGET FOLDER "/" PLUGIN_NAME
 
 static uint32_t crc32 (const uint8_t *data, size_t length)
 {
@@ -72,6 +74,11 @@ static int install (void)
 	WHBLogPrintf ("plugin-install: %s, %u bytes, CRC32 %08x", PLUGIN_NAME, (unsigned) blob_length,
 		      (unsigned) crc32 (blob, blob_length));
 
+	struct stat folder;
+	if (stat (FOLDER, &folder) != 0 && mkdir (FOLDER, 0777) != 0) {
+		WHBLogPrint ("plugin-install: cannot create " INSTALL_DIR);
+		return 0;
+	}
 	size_t old_length = 0;
 	uint8_t *old = read_file (TARGET, &old_length);
 	if (!old) {
@@ -79,7 +86,7 @@ static int install (void)
 			WHBLogPrint ("plugin-install: new plugin written and verified");
 			return 1;
 		}
-		WHBLogPrint ("plugin-install: cannot write the plugin (is the plugins folder there?)");
+		WHBLogPrint ("plugin-install: cannot write the file");
 		remove (TARGET);
 		return 0;
 	}
