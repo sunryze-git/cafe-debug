@@ -193,10 +193,18 @@ mod tests {
 
         // The first good reading is a new baseline, the second produces a value
         let id = monitor.next_request().unwrap();
-        monitor.accept(id, start + Duration::from_secs(4), Ok(times([100., 100., 100.])));
+        monitor.accept(
+            id,
+            start + Duration::from_secs(4),
+            Ok(times([100., 100., 100.])),
+        );
         assert_eq!(monitor.latest(), None);
         let id = monitor.next_request().unwrap();
-        monitor.accept(id, start + Duration::from_secs(5), Ok(times([100.5, 100., 100.9])));
+        monitor.accept(
+            id,
+            start + Duration::from_secs(5),
+            Ok(times([100.5, 100., 100.9])),
+        );
         let busy = monitor.latest().unwrap();
         assert!((busy[0] - 50.).abs() < 0.01 && (busy[1] - 100.).abs() < 0.01);
         assert!(monitor.message().is_none());
