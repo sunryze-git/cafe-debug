@@ -7,6 +7,9 @@
 #define HEADER_SIZE 8
 #define MAX_PAYLOAD 0x10010
 #define MAX_READ 0x10000
+#define MAX_WRITE 64
+#define MAX_FIND_THREADS 256
+#define MAX_THREAD_SCAN 0x04000000
 
 enum {
 	REQUEST_HELLO = 0x01,
@@ -25,6 +28,8 @@ enum {
 	REQUEST_POWER_OFF = 0x0e,
 	REQUEST_CPU_TIMES = 0x0f,
 	REQUEST_RESTORE_LED = 0x10,
+	REQUEST_WRITE_MEMORY = 0x11,
+	REQUEST_FIND_THREADS = 0x12,
 	REPLY_HELLO = 0x81,
 	REPLY_READ_MEMORY = 0x82,
 	REPLY_CRASH_REPORT = 0x83,
@@ -41,6 +46,8 @@ enum {
 	REPLY_POWERING_OFF = 0x8e,
 	REPLY_CPU_TIMES = 0x8f,
 	REPLY_RESTORE_LED = 0x90,
+	REPLY_WRITE_MEMORY = 0x91,
+	REPLY_FIND_THREADS = 0x92,
 	EVENT_CRASH = 0xc1,
 	EVENT_ERROR = 0xff,
 };
@@ -48,6 +55,12 @@ enum {
 enum {
 	READ_OK = 0,
 	READ_REFUSED = 1,
+};
+
+/* Status of WriteMemory and FindThreads replies */
+enum {
+	ACCESS_OK = 0,
+	ACCESS_REFUSED = 1,
 };
 
 /* The system log replies' other status words are the file system's, which are negative */

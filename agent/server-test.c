@@ -3,6 +3,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+
+/* Cache and sleep calls are recorded instead of reaching IOSU; the memory itself is mapped at its physical address */
+#include "mcp.h"
+#undef mcp_usleep
+#undef invalidate_dcache
+#undef flush_dcache
+#define mcp_usleep fake_usleep
+#define invalidate_dcache fake_invalidate
+#define flush_dcache fake_flush
+static void fake_usleep (uint32_t microseconds);
+static void fake_invalidate (const volatile void *address, uint32_t length);
+static void fake_flush (const volatile void *address, uint32_t length);
 
 #include "server.c"
 
@@ -20,6 +33,28 @@ static const uint8_t fake_file_data[] = "abcdef";
 static uint32_t fake_file_offset;
 volatile int led_last_error;
 volatile uint32_t led_state, led_transitions, led_value;
+
+typedef struct {
+	int flush;
+	uint32_t address, length;
+} CacheCall;
+static CacheCall cache_calls[8];
+static uint32_t cache_count, yields;
+
+static void record_cache (int flush, const volatile void *address, uint32_t length)
+{
+	if (cache_count < sizeof cache_calls / sizeof cache_calls[0])
+		cache_calls[cache_count] = (CacheCall) { flush, (uint32_t) (uintptr_t) address, length };
+	cache_count++;
+}
+
+static void fake_usleep (uint32_t microseconds)
+{
+	assert (microseconds == THREAD_YIELD_US);
+	yields++;
+}
+static void fake_invalidate (const volatile void *address, uint32_t length) { record_cache (0, address, length); }
+static void fake_flush (const volatile void *address, uint32_t length) { record_cache (1, address, length); }
 
 int net_send_all (int socket, const void *bytes, uint32_t length)
 {
@@ -184,9 +219,195 @@ static void check_cpu_times (void)
 	used = 0;
 }
 
+static uint8_t *map_memory (uint32_t address, size_t size)
+{
+	void *memory = mmap ((void *) (uintptr_t) address, size, PROT_READ | PROT_WRITE,
+			     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+	assert (memory == (void *) (uintptr_t) address);
+	return memory;
+}
+
+static uint32_t send_write (uint32_t address, const uint8_t *data, uint32_t count, uint32_t payload_length)
+{
+	uint8_t payload[WRITE_MEMORY_HEADER + MAX_WRITE + 12] = { 0 };
+	put_u32 (payload, address);
+	put_u32 (payload + 4, count);
+	memcpy (payload + WRITE_MEMORY_HEADER, data, payload_length - WRITE_MEMORY_HEADER);
+	used = 0;
+	cache_count = 0;
+	assert (handle_request (42, REQUEST_WRITE_MEMORY, payload, payload_length) == 0);
+	return used;
+}
+
+static void check_write_memory (void)
+{
+	uint8_t *memory = map_memory (0x50000000, 0x40000000);
+	static const uint8_t data[MAX_WRITE + 8] = {
+		0xd1, 0xe0, 0xd1, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+	};
+	memset (memory + 0x100000, 0xaa, 0x80);
+
+	/* The words are stored, cleaned out of the cache over the covering lines, and read back from RAM. */
+	assert (send_write (0x50100028, data, 8, WRITE_MEMORY_HEADER + 8) == HEADER_SIZE + 4 + 8);
+	assert (output[3] == REPLY_WRITE_MEMORY && get_u32 (output + 4) == 12);
+	assert (get_u32 (output + HEADER_SIZE) == ACCESS_OK && !memcmp (output + HEADER_SIZE + 4, data, 8));
+	assert (!memcmp (memory + 0x100028, data, 8) && memory[0x100027] == 0xaa && memory[0x100030] == 0xaa);
+	assert (cache_count == 3 && !cache_calls[0].flush && cache_calls[1].flush && !cache_calls[2].flush);
+	assert (cache_calls[1].address == 0x50100020 && cache_calls[1].length == CACHE_LINE);
+	assert (cache_calls[0].address == cache_calls[1].address && cache_calls[2].address == cache_calls[1].address);
+
+	/* A write across a cache line boundary cleans both lines. */
+	assert (send_write (0x5010003c, data, 8, WRITE_MEMORY_HEADER + 8) == HEADER_SIZE + 4 + 8);
+	assert (cache_calls[1].address == 0x50100020 && cache_calls[1].length == 2 * CACHE_LINE);
+
+	/* The first and last words of the area, and the longest write, are allowed. */
+	assert (send_write (0x50000000, data, 4, WRITE_MEMORY_HEADER + 4) == HEADER_SIZE + 4 + 4);
+	assert (send_write (0x8ffffffc, data, 4, WRITE_MEMORY_HEADER + 4) == HEADER_SIZE + 4 + 4);
+	assert (get_u32 (memory + 0x3ffffffc) == 0xd1e0d1e0);
+	assert (send_write (0x8fffffc0, data, MAX_WRITE, WRITE_MEMORY_HEADER + MAX_WRITE) == HEADER_SIZE + 4 + MAX_WRITE);
+	assert (!memcmp (memory + 0x3fffffc0, data, MAX_WRITE));
+
+	/* Anything else is refused without touching memory or the cache; addresses outside the mapping would fault. */
+	static const struct { uint32_t address, count; } refused[] = {
+		{ 0x50100002, 4 }, { 0x50100000, 6 }, { 0x50100000, 0 }, { 0x50100000, MAX_WRITE + 4 },
+		{ 0x4ffffffc, 4 }, { 0x8ffffff8, 16 }, { 0x90000000, 4 }, { 0x00000100, 4 },
+		{ 0x14000000, 4 }, { 0x1cfffffc, 4 }, { 0xfffffffc, 8 },
+	};
+	for (uint32_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+		assert (send_write (refused[i].address, data, refused[i].count, WRITE_MEMORY_HEADER + refused[i].count)
+			== HEADER_SIZE + 4);
+		assert (output[3] == REPLY_WRITE_MEMORY && get_u32 (output + 4) == 4);
+		assert (get_u32 (output + HEADER_SIZE) == ACCESS_REFUSED && cache_count == 0);
+	}
+	assert (memory[0x100002] == 0xaa && memory[0x100000] == 0xaa);
+
+	/* A payload that is not the header plus the stated length is a framing error. */
+	static const struct { uint32_t count, payload_length; } mismatched[] = {
+		{ 4, 0 }, { 4, 7 }, { 4, WRITE_MEMORY_HEADER }, { 8, WRITE_MEMORY_HEADER + 4 },
+		{ 4, WRITE_MEMORY_HEADER + 8 }, { 0xfffffffc, WRITE_MEMORY_HEADER + 4 },
+	};
+	uint8_t payload[WRITE_MEMORY_HEADER + 8] = { 0 };
+	put_u32 (payload, 0x50100000);
+	for (uint32_t i = 0; i < sizeof mismatched / sizeof mismatched[0]; i++) {
+		put_u32 (payload + 4, mismatched[i].count);
+		used = 0;
+		assert (handle_request (42, REQUEST_WRITE_MEMORY, payload, mismatched[i].payload_length) == 0);
+		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	}
+	assert (cache_count == 0 && memory[0x100000] == 0xaa);
+	put_u32 (payload + 4, 4);
+	fail_send = 1;
+	assert (handle_request (42, REQUEST_WRITE_MEMORY, payload, WRITE_MEMORY_HEADER + 4) == -1);
+	fail_send = 0;
+}
+
+static uint32_t send_find (uint32_t start, uint32_t end, uint32_t max)
+{
+	uint8_t payload[FIND_THREADS_LENGTH];
+	put_u32 (payload, start);
+	put_u32 (payload + 4, end);
+	put_u32 (payload + 8, max);
+	used = 0;
+	yields = 0;
+	cache_count = 0;
+	assert (handle_request (42, REQUEST_FIND_THREADS, payload, sizeof payload) == 0);
+	assert (output[3] == REPLY_FIND_THREADS && get_u32 (output + 4) == used - HEADER_SIZE);
+	assert (used == HEADER_SIZE + FIND_THREADS_HEADER + 4 * get_u32 (output + HEADER_SIZE + 8));
+	return get_u32 (output + HEADER_SIZE);
+}
+
+static uint32_t find_next (void) { return get_u32 (output + HEADER_SIZE + 4); }
+static uint32_t find_count (void) { return get_u32 (output + HEADER_SIZE + 8); }
+static uint32_t find_thread (uint32_t index) { return get_u32 (output + HEADER_SIZE + FIND_THREADS_HEADER + 4 * index); }
+
+static void check_find_threads (void)
+{
+	/* The write check mapped the application area; the second readable range is mapped here. */
+	uint8_t *memory = (uint8_t *) 0x50000000;
+	uint8_t *process_memory = map_memory (0x14000000, 0x09000000);
+	const uint32_t start = 0x50200000, end = start + 0x3000;
+	static const uint32_t tags[] = {
+		0x100,		/* too close to start for a thread to begin inside the range */
+		0x31c,		/* one word too close */
+		0x320,		/* the first valid tag: the thread starts at start */
+		0x1020,		/* in the second chunk */
+		0x2ffc,		/* the last word */
+	};
+	for (uint32_t i = 0; i < sizeof tags / sizeof tags[0]; i++)
+		put_u32 (memory + 0x200000 + tags[i], THREAD_TAG);
+	memcpy (memory + 0x200000 + 0x1802, "tHrD", 4);	/* not word aligned */
+	put_u32 (memory + 0x200000 + 0x3000, THREAD_TAG);	/* at end, outside */
+
+	assert (send_find (start, end, MAX_FIND_THREADS) == ACCESS_OK);
+	assert (find_next () == end && find_count () == 3);
+	assert (find_thread (0) == start && find_thread (1) == start + 0xd00 && find_thread (2) == start + 0x2cdc);
+
+	/* Stopping at the maximum leaves the rest to be scanned from next on. */
+	assert (send_find (start, end, 2) == ACCESS_OK);
+	assert (find_count () == 2 && find_next () == start + 0x1024);
+	assert (find_thread (0) == start && find_thread (1) == start + 0xd00);
+	assert (send_find (find_next (), end, 2) == ACCESS_OK);
+	assert (find_count () == 1 && find_next () == end && find_thread (0) == start + 0x2cdc);
+	assert (send_find (start, end, 1) == ACCESS_OK);
+	assert (find_count () == 1 && find_next () == start + 0x324);
+
+	/* The scan finishing exactly on its last tag reports the end. */
+	assert (send_find (start, end, 3) == ACCESS_OK);
+	assert (find_count () == 3 && find_next () == end);
+
+	/* Every MiB scanned yields to MCP. */
+	assert (send_find (0x50400000, 0x50400000 + 0x100000 - 4, 1) == ACCESS_OK && yields == 0);
+	assert (send_find (0x50400000, 0x50400000 + 0x100000, 1) == ACCESS_OK && yields == 1);
+	assert (send_find (0x50400000, 0x50400000 + 0x300000, 1) == ACCESS_OK && yields == 3);
+
+	/* The other plain-load range is scanned too, and a whole 64 MiB at once. */
+	put_u32 (process_memory + 0x1000 + THREAD_TAG_OFFSET, THREAD_TAG);
+	assert (send_find (0x14001000, 0x14002000, 4) == ACCESS_OK);
+	assert (find_count () == 1 && find_thread (0) == 0x14001000 && find_next () == 0x14002000);
+	assert (send_find (0x54000000, 0x54000000 + MAX_THREAD_SCAN, 1) == ACCESS_OK);
+	assert (find_count () == 0 && find_next () == 0x54000000 + MAX_THREAD_SCAN && yields == 64);
+
+	/* Refused: unaligned or empty or inverted or oversized ranges, bad counts, and ranges that are not
+	 * wholly inside one range read with plain loads. Nothing is scanned, so unmapped addresses are safe. */
+	static const uint32_t refused[][3] = {
+		{ start + 2, end, 1 }, { start, end + 2, 1 }, { start, start, 1 }, { end, start, 1 },
+		{ 0x50000000, 0x50000000 + MAX_THREAD_SCAN + 4, 1 }, { start, end, 0 }, { start, end, MAX_FIND_THREADS + 1 },
+		{ 0x00001000, 0x00002000, 1 },		/* the kernel range */
+		{ 0x00000000, 0x02000000, 1 },
+		{ 0x1cfffff0, 0x1d000010, 1 },		/* past the end of a range */
+		{ 0x8ffffff0, 0x90000010, 1 },
+		{ 0x1d000000, 0x1d001000, 1 },		/* between ranges */
+		{ 0x20000000, 0x50001000, 1 },		/* from a gap into a range */
+		{ 0x0ffffff0, 0x14000010, 1 },
+		{ 0x4ffffff0, 0x50000010, 1 },
+		{ 0xfffffff0, 0x00000010, 1 },
+	};
+	for (uint32_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+		assert (send_find (refused[i][0], refused[i][1], refused[i][2]) == ACCESS_REFUSED);
+		assert (used == HEADER_SIZE + FIND_THREADS_HEADER && find_count () == 0 && yields == 0);
+	}
+
+	static const uint32_t bad_lengths[] = { 0, 8, 11, 13, 16 };
+	for (uint32_t i = 0; i < sizeof bad_lengths / sizeof bad_lengths[0]; i++) {
+		uint8_t payload[16] = { 0 };
+		used = 0;
+		assert (handle_request (42, REQUEST_FIND_THREADS, payload, bad_lengths[i]) == 0);
+		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	}
+	uint8_t payload[FIND_THREADS_LENGTH] = { 0 };
+	put_u32 (payload, start);
+	put_u32 (payload + 4, end);
+	put_u32 (payload + 8, 1);
+	fail_send = 1;
+	assert (handle_request (42, REQUEST_FIND_THREADS, payload, sizeof payload) == -1);
+	fail_send = 0;
+}
+
 int main (void)
 {
 	check_cpu_times ();
+	check_write_memory ();
+	check_find_threads ();
 	uint8_t bsp_payload[8];
 	put_u32 (bsp_payload, BSP_BOARD_REVISION);
 	used = 0;
@@ -230,7 +451,7 @@ int main (void)
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
 	fail_send = 0;
 	assert (used == 0);
-	assert (handle_request (42, 0x11, 0, 0) == 0);
+	assert (handle_request (42, 0x13, 0, 0) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_UNKNOWN_TYPE);
 	used = 0;
 
@@ -390,6 +611,8 @@ int main (void)
 	assert (get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	puts ("SD path confinement and refusal replies passed");
 	puts ("power operation validates payloads and requires a delivered acknowledgment");
+	puts ("memory writes are confined to the application area and read back");
+	puts ("thread scans stay inside one plain-load range, stop at the count and yield");
 	puts ("CPU idle times are read only from tagged contexts inside the application area");
 	puts ("agent range policy and diagnostic wire replies passed");
 	return 0;

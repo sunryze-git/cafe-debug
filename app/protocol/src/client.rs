@@ -7,8 +7,9 @@ use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
     BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, LedStatus, LogFile, LogList,
-    LogRead, MAX_LOG_NAME, MAX_READ, MAX_SD_PATH, MemoryRead, MemoryRegion, Message, Request,
-    SD_LIST_LIMIT, SdList, SdRead,
+    LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS, MAX_SD_PATH, MAX_WRITE,
+    MIN_WRITE, MemoryRead, MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead,
+    ThreadScan, WriteResult,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -244,6 +245,71 @@ impl Client {
     pub fn cpu_times(&mut self) -> Result<[CpuCoreTime; CPU_CORES], Error> {
         match self.request(Request::CpuTimes)? {
             Message::CpuTimes(cores) => Ok(cores),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Writes 4 to 64 bytes in whole words. The agent flushes the IOSU data cache and answers with
+    /// the bytes read back; the PowerPC's caches are not touched. Older agents answer with an
+    /// unknown-request error.
+    pub fn write_memory(&mut self, address: u32, bytes: &[u8]) -> Result<WriteResult, Error> {
+        if !(MIN_WRITE..=MAX_WRITE).contains(&bytes.len())
+            || !bytes.len().is_multiple_of(4)
+            || !address.is_multiple_of(4)
+        {
+            return Err(Error::InvalidWrite {
+                address,
+                length: bytes.len(),
+            });
+        }
+        let request = Request::WriteMemory {
+            address,
+            bytes: bytes.to_vec(),
+        };
+        match self.request(request)? {
+            Message::WriteMemory(WriteResult::Written(read_back))
+                if read_back.len() != bytes.len() =>
+            {
+                Err(Error::BadPayload {
+                    kind: crate::message::kind::WRITE_MEMORY_REPLY,
+                    length: read_back.len(),
+                })
+            }
+            Message::WriteMemory(result) => Ok(result),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Scans `[start, end)` for OSThread tags: at most 64 MiB and `max` (1..=256) threads. When
+    /// the scan stops early, `next` is where to continue. Older agents answer with an
+    /// unknown-request error.
+    pub fn find_threads(&mut self, start: u32, end: u32, max: u32) -> Result<ThreadScan, Error> {
+        if !start.is_multiple_of(4)
+            || !end.is_multiple_of(4)
+            || end <= start
+            || end - start > MAX_SCAN_SPAN
+            || !(1..=MAX_SCAN_THREADS).contains(&max)
+        {
+            return Err(Error::InvalidScan { start, end, max });
+        }
+        match self.request(Request::FindThreads { start, end, max })? {
+            Message::FindThreads(ThreadScan::Found { next, threads }) => {
+                let ordered = threads.windows(2).all(|pair| pair[0] < pair[1]);
+                let inside = threads.iter().all(|&thread| (start..end).contains(&thread));
+                if threads.len() > max as usize
+                    || !ordered
+                    || !inside
+                    || next <= start
+                    || next > end
+                {
+                    return Err(Error::BadPayload {
+                        kind: crate::message::kind::FIND_THREADS_REPLY,
+                        length: threads.len(),
+                    });
+                }
+                Ok(ThreadScan::Found { next, threads })
+            }
+            Message::FindThreads(ThreadScan::Refused) => Ok(ThreadScan::Refused),
             other => Err(unexpected(&other)),
         }
     }

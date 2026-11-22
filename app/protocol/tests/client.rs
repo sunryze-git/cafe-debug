@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use protocol::{
     BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus, Error,
     ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ, MemoryRead,
-    MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead,
+    MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead, ThreadScan,
+    WriteResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -996,4 +997,192 @@ fn connecting_to_a_closed_port_fails() {
         Client::connect(address, TIMEOUT),
         Err(Error::Io(_))
     ));
+}
+
+fn write_request(address: u32, bytes: &[u8]) -> Request {
+    Request::WriteMemory {
+        address,
+        bytes: bytes.to_vec(),
+    }
+}
+
+#[test]
+fn write_memory_returns_the_read_back_or_a_refusal() {
+    let mock = script(vec![
+        (
+            write_request(0x5009_8d28, &[0xd1, 0xe0, 0xd1, 0xe0]),
+            vec![Message::WriteMemory(WriteResult::Written(vec![
+                0xd1, 0xe0, 0xd1, 0xe0,
+            ]))],
+        ),
+        (
+            write_request(0x0200_0000, &[0; 4]),
+            vec![Message::WriteMemory(WriteResult::Refused)],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(
+        client
+            .write_memory(0x5009_8d28, &[0xd1, 0xe0, 0xd1, 0xe0])
+            .unwrap(),
+        WriteResult::Written(vec![0xd1, 0xe0, 0xd1, 0xe0])
+    );
+    assert_eq!(
+        client.write_memory(0x0200_0000, &[0; 4]).unwrap(),
+        WriteResult::Refused
+    );
+    mock.finish();
+}
+
+#[test]
+fn write_memory_with_a_read_back_of_the_wrong_size_is_an_error() {
+    let mock = script(vec![(
+        write_request(0x5000_0000, &[0; 8]),
+        vec![Message::WriteMemory(WriteResult::Written(vec![0; 4]))],
+    )]);
+    assert!(matches!(
+        mock.client().write_memory(0x5000_0000, &[0; 8]),
+        Err(Error::BadPayload { .. })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn a_malformed_write_sends_nothing() {
+    let mock = script(vec![]);
+    let mut client = mock.client();
+    for (address, length) in [
+        (0x5000_0000, 0),
+        (0x5000_0000, 3),
+        (0x5000_0000, 6),
+        (0x5000_0000, 68),
+        (0x5000_0000, 128),
+        (0x5000_0002, 4),
+    ] {
+        assert!(
+            matches!(
+                client.write_memory(address, &vec![0; length]),
+                Err(Error::InvalidWrite { .. })
+            ),
+            "{address:#x} {length}"
+        );
+    }
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn write_memory_to_an_older_agent_is_an_unknown_request() {
+    let mock = script(vec![(
+        write_request(0x5000_0000, &[0; 4]),
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().write_memory(0x5000_0000, &[0; 4]),
+        Err(Error::Agent(ErrorCode::UnknownType))
+    ));
+    mock.finish();
+}
+
+fn scan_request(start: u32, end: u32, max: u32) -> Request {
+    Request::FindThreads { start, end, max }
+}
+
+#[test]
+fn find_threads_returns_the_scan_or_a_refusal() {
+    let found = ThreadScan::Found {
+        next: 0x5400_0000,
+        threads: vec![0x5000_1000, 0x5300_0000],
+    };
+    let mock = script(vec![
+        (
+            scan_request(0x5000_0000, 0x5400_0000, 256),
+            vec![Message::FindThreads(found.clone())],
+        ),
+        (
+            scan_request(0x0000_0000, 0x0100_0000, 8),
+            vec![Message::FindThreads(ThreadScan::Refused)],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(
+        client.find_threads(0x5000_0000, 0x5400_0000, 256).unwrap(),
+        found
+    );
+    assert_eq!(
+        client.find_threads(0, 0x0100_0000, 8).unwrap(),
+        ThreadScan::Refused
+    );
+    mock.finish();
+}
+
+#[test]
+fn a_malformed_thread_scan_sends_nothing() {
+    let mock = script(vec![]);
+    let mut client = mock.client();
+    for (start, end, max) in [
+        (0x5000_0002, 0x5000_1000, 1),
+        (0x5000_0000, 0x5000_1002, 1),
+        (0x5000_1000, 0x5000_1000, 1),
+        (0x5000_1000, 0x5000_0000, 1),
+        (0x5000_0000, 0x5400_0004, 1),
+        (0x5000_0000, 0x5000_1000, 0),
+        (0x5000_0000, 0x5000_1000, 257),
+    ] {
+        assert!(
+            matches!(
+                client.find_threads(start, end, max),
+                Err(Error::InvalidScan { .. })
+            ),
+            "{start:#x} {end:#x} {max}"
+        );
+    }
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn an_implausible_thread_scan_reply_is_an_error() {
+    for (max, next, threads) in [
+        // more than asked for
+        (1, 0x5000_1000, vec![0x5000_0100, 0x5000_0200]),
+        // not ascending, or the same address twice
+        (4, 0x5000_1000, vec![0x5000_0200, 0x5000_0100]),
+        (4, 0x5000_1000, vec![0x5000_0100, 0x5000_0100]),
+        // outside the range
+        (4, 0x5000_1000, vec![0x4fff_ff00]),
+        (4, 0x5000_1000, vec![0x5000_1000]),
+        // stops before it started or after the end
+        (4, 0x5000_0000, vec![]),
+        (4, 0x5000_1004, vec![]),
+    ] {
+        let mock = script(vec![(
+            scan_request(0x5000_0000, 0x5000_1000, max),
+            vec![Message::FindThreads(ThreadScan::Found {
+                next,
+                threads: threads.clone(),
+            })],
+        )]);
+        assert!(
+            matches!(
+                mock.client().find_threads(0x5000_0000, 0x5000_1000, max),
+                Err(Error::BadPayload { .. })
+            ),
+            "{next:#x} {threads:x?}"
+        );
+        mock.finish();
+    }
+}
+
+#[test]
+fn find_threads_on_an_older_agent_is_an_unknown_request() {
+    let mock = script(vec![(
+        scan_request(0x5000_0000, 0x5000_1000, 4),
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().find_threads(0x5000_0000, 0x5000_1000, 4),
+        Err(Error::Agent(ErrorCode::UnknownType))
+    ));
+    mock.finish();
 }

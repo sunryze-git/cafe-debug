@@ -21,6 +21,9 @@
 #define CHUNK_SIZE 0x1000
 #define CACHE_LINE 32
 #define READ_MEMORY_LENGTH 8
+#define WRITE_MEMORY_HEADER 8
+#define FIND_THREADS_LENGTH 12
+#define FIND_THREADS_HEADER 12
 
 #define SYSTEM_LOGS "/vol/system/logs/"
 #define MAX_LOG_NAME 8
@@ -38,6 +41,12 @@
 #define REQUEST_BUFFER (SD_READ_HEADER + MAX_SD_PATH)
 #define SD_ENTRY_MAX (4 + 4 + 1 + MAX_SD_PATH)
 #define SD_LIST_BUFFER (12 + SD_LIST_LIMIT * SD_ENTRY_MAX)
+
+/* An OSThread carries the tag "tHrD" at offset 0x320 (docs/app.md, FindThreads) */
+#define THREAD_TAG 0x74487244
+#define THREAD_TAG_OFFSET 0x320
+#define THREAD_YIELD_BYTES 0x100000
+#define THREAD_YIELD_US 1000
 
 /*
  * Cafe OS keeps one idle OSContext per core, tagged "iDlEcNtX", three in a row in coreinit's data,
@@ -77,6 +86,15 @@ static const Range readable_ranges[] = {
 	{ 0x50000000, 0x90000000, METHOD_LOADS },
 };
 
+/*
+ * __iosMemMapInit maps 0x28000000..0xd0000000 with flags 0x20 (access 3 read/write, domain 0,
+ * cacheable; kernel 0x0812272c..0x08122778 in build/dumps/kernel-08120000.bin). Reads of the
+ * application area are measured; a write from MCP has not been tried.
+ */
+static const Range writable_ranges[] = {
+	{ 0x50000000, 0x90000000, METHOD_LOADS },
+};
+
 static int listener;
 static uint32_t announced_crash;
 static uint8_t chunk[CHUNK_SIZE];
@@ -84,19 +102,30 @@ static char report_text[REPORT_TEXT];
 static uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];
 static char log_path[sizeof SYSTEM_LOGS + MAX_LOG_NAME];
 static uint8_t sd_list[SD_LIST_BUFFER];
+static uint8_t thread_reply[FIND_THREADS_HEADER + 4 * MAX_FIND_THREADS];
 /* The SD card as the PC names it; sd_path holds the request's path with it replaced by FSA_SD_VOLUME */
 static const char sd_root[] = "/vol/external01";
 static char sd_path[MAX_SD_PATH + sizeof FSA_SD_VOLUME - sizeof sd_root + 1];
 static int sd_on_card;
 
-static const Range *find_range (uint32_t address, uint32_t length)
+static const Range *find_in (const Range *ranges, uint32_t count, uint32_t address, uint32_t length)
 {
-	for (uint32_t i = 0; i < sizeof readable_ranges / sizeof readable_ranges[0]; i++) {
-		const Range *range = &readable_ranges[i];
+	for (uint32_t i = 0; i < count; i++) {
+		const Range *range = &ranges[i];
 		if (address >= range->start && address < range->end && length <= range->end - address)
 			return range;
 	}
 	return 0;
+}
+
+static const Range *find_range (uint32_t address, uint32_t length)
+{
+	return find_in (readable_ranges, sizeof readable_ranges / sizeof readable_ranges[0], address, length);
+}
+
+static const Range *find_writable (uint32_t address, uint32_t length)
+{
+	return find_in (writable_ranges, sizeof writable_ranges / sizeof writable_ranges[0], address, length);
 }
 
 static void read_through_kernel (uint32_t address, uint8_t *out, uint32_t length)
@@ -115,11 +144,18 @@ static void read_through_kernel (uint32_t address, uint8_t *out, uint32_t length
 	}
 }
 
+/* The cache lines covering [address, address + length) */
+static void line_span (uint32_t address, uint32_t length, uint32_t *first, uint32_t *size)
+{
+	*first = address & ~(CACHE_LINE - 1u);
+	*size = ((address + length + CACHE_LINE - 1) & ~(CACHE_LINE - 1u)) - *first;
+}
+
 static void read_through_loads (uint32_t address, uint8_t *out, uint32_t length)
 {
-	uint32_t first_line = address & ~(CACHE_LINE - 1u);
-	uint32_t end_line = (address + length + CACHE_LINE - 1) & ~(CACHE_LINE - 1u);
-	invalidate_dcache ((const volatile void *) first_line, end_line - first_line);
+	uint32_t first_line, span;
+	line_span (address, length, &first_line, &span);
+	invalidate_dcache ((const volatile void *) first_line, span);
 	const volatile uint8_t *memory = (const volatile uint8_t *) address;
 	for (uint32_t i = 0; i < length; i++)
 		out[i] = memory[i];
@@ -131,6 +167,60 @@ static void read_memory (const Range *range, uint32_t address, uint8_t *out, uin
 		read_through_kernel (address, out, length);
 	else
 		read_through_loads (address, out, length);
+}
+
+/*
+ * Stores the words, then cleans them out of MCP's cache and reads them back from RAM. The lines are
+ * invalidated first so that cleaning cannot write back stale bytes around the stored words.
+ */
+static void write_through_stores (uint32_t address, const uint8_t *data, uint32_t length, uint8_t *readback)
+{
+	uint32_t first_line, span;
+	line_span (address, length, &first_line, &span);
+	invalidate_dcache ((const volatile void *) first_line, span);
+	volatile uint32_t *memory = (volatile uint32_t *) address;
+	for (uint32_t i = 0; i < length / 4; i++) {
+		uint32_t word;
+		uint8_t *bytes = (uint8_t *) &word;
+		for (uint32_t j = 0; j < 4; j++)
+			bytes[j] = data[4 * i + j];
+		memory[i] = word;
+	}
+	flush_dcache ((const volatile void *) first_line, span);
+	read_through_loads (address, readback, length);
+}
+
+/*
+ * Writes the address of every OSThread whose tag lies in [start, end) into out as big-endian words, at
+ * most max of them. The tag must be far enough from start for the thread to begin inside the range.
+ * next is where the scan stopped: end, or the first address not yet scanned.
+ */
+static uint32_t find_threads (uint32_t start, uint32_t end, uint32_t max, uint8_t *out, uint32_t *next)
+{
+	uint32_t count = 0;
+	uint32_t since_yield = 0;
+	for (uint32_t address = start; address < end;) {
+		uint32_t part = end - address < CHUNK_SIZE ? end - address : CHUNK_SIZE;
+		read_through_loads (address, chunk, part);
+		for (uint32_t offset = 0; offset < part; offset += 4) {
+			uint32_t tag = address + offset;
+			if (get_u32 (chunk + offset) != THREAD_TAG || tag - start < THREAD_TAG_OFFSET)
+				continue;
+			put_u32 (out + 4 * count++, tag - THREAD_TAG_OFFSET);
+			if (count == max) {
+				*next = tag + 4;
+				return count;
+			}
+		}
+		address += part;
+		since_yield += part;
+		if (since_yield >= THREAD_YIELD_BYTES) {
+			mcp_usleep (THREAD_YIELD_US);
+			since_yield = 0;
+		}
+	}
+	*next = end;
+	return count;
 }
 
 typedef void (*ReadFunction) (uint32_t address, uint8_t *out, uint32_t length);
@@ -412,6 +502,53 @@ static int handle_read_memory (int client, const uint8_t *payload)
 		length -= part;
 	}
 	return 0;
+}
+
+static int handle_write_memory (int client, const uint8_t *payload, uint32_t length)
+{
+	if (length < WRITE_MEMORY_HEADER)
+		return send_error (client, ERROR_BAD_LENGTH);
+	uint32_t address = get_u32 (payload);
+	uint32_t count = get_u32 (payload + 4);
+	if (length - WRITE_MEMORY_HEADER != count)
+		return send_error (client, ERROR_BAD_LENGTH);
+	if (count < 4 || count > MAX_WRITE || count % 4 || address % 4 || !find_writable (address, count))
+		return send_with_word (client, REPLY_WRITE_MEMORY, ACCESS_REFUSED, 0);
+	uint8_t readback[MAX_WRITE];
+	write_through_stores (address, payload + WRITE_MEMORY_HEADER, count, readback);
+	if (send_with_word (client, REPLY_WRITE_MEMORY, ACCESS_OK, count) < 0)
+		return -1;
+	return net_send_all (client, readback, count);
+}
+
+static int thread_scan_allowed (uint32_t start, uint32_t end, uint32_t max)
+{
+	if (start % 4 || end % 4 || end <= start || end - start > MAX_THREAD_SCAN
+	    || max < 1 || max > MAX_FIND_THREADS)
+		return 0;
+	const Range *range = find_range (start, end - start);
+	return range && range->method == METHOD_LOADS;
+}
+
+static int handle_find_threads (int client, const uint8_t *payload)
+{
+	uint32_t start = get_u32 (payload);
+	uint32_t end = get_u32 (payload + 4);
+	uint32_t max = get_u32 (payload + 8);
+	uint32_t next = start;
+	uint32_t count = 0;
+	uint32_t status = ACCESS_REFUSED;
+	if (thread_scan_allowed (start, end, max)) {
+		status = ACCESS_OK;
+		count = find_threads (start, end, max, thread_reply + FIND_THREADS_HEADER, &next);
+	}
+	put_u32 (thread_reply, status);
+	put_u32 (thread_reply + 4, next);
+	put_u32 (thread_reply + 8, count);
+	uint32_t used = FIND_THREADS_HEADER + 4 * count;
+	if (send_header (client, REPLY_FIND_THREADS, used) < 0)
+		return -1;
+	return net_send_all (client, thread_reply, used);
 }
 
 static int handle_led_status (int client)
@@ -872,6 +1009,11 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 	case REQUEST_READ_MEMORY:
 		return length != READ_MEMORY_LENGTH ? send_error (client, ERROR_BAD_LENGTH)
 			: handle_read_memory (client, payload);
+	case REQUEST_WRITE_MEMORY:
+		return handle_write_memory (client, payload, length);
+	case REQUEST_FIND_THREADS:
+		return length != FIND_THREADS_LENGTH ? send_error (client, ERROR_BAD_LENGTH)
+			: handle_find_threads (client, payload);
 	case REQUEST_CRASH_REPORT:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_crash_report (client);
 	case REQUEST_RESTART:

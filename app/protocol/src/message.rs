@@ -4,6 +4,12 @@ use crate::error::Error;
 use crate::frame::Frame;
 
 pub const MAX_READ: u32 = 0x10000;
+/// One write request carries 4..=64 bytes, a multiple of 4
+pub const MIN_WRITE: usize = 4;
+pub const MAX_WRITE: usize = 64;
+/// One thread scan covers at most 64 MiB and reports 1..=256 threads
+pub const MAX_SCAN_SPAN: u32 = 0x0400_0000;
+pub const MAX_SCAN_THREADS: u32 = 256;
 /// The longest file name a request carries
 pub const MAX_LOG_NAME: usize = 255;
 
@@ -24,6 +30,8 @@ pub mod kind {
     pub const POWER_OFF: u8 = 0x0e;
     pub const CPU_TIMES: u8 = 0x0f;
     pub const RESTORE_LED: u8 = 0x10;
+    pub const WRITE_MEMORY: u8 = 0x11;
+    pub const FIND_THREADS: u8 = 0x12;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -40,12 +48,20 @@ pub mod kind {
     pub const POWERING_OFF_REPLY: u8 = 0x8e;
     pub const CPU_TIMES_REPLY: u8 = 0x8f;
     pub const RESTORE_LED_REPLY: u8 = 0x90;
+    pub const WRITE_MEMORY_REPLY: u8 = 0x91;
+    pub const FIND_THREADS_REPLY: u8 = 0x92;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
 
 const READ_STATUS_OK: u32 = 0;
 const READ_STATUS_REFUSED: u32 = 1;
+const WRITE_STATUS_WRITTEN: u32 = 0;
+const WRITE_STATUS_REFUSED: u32 = 1;
+const SCAN_STATUS_OK: u32 = 0;
+const SCAN_STATUS_REFUSED: u32 = 1;
+/// u32 status, u32 next, u32 count
+const SCAN_HEADER: usize = 12;
 const LOG_STATUS_OK: u32 = 0;
 const LOG_STATUS_REFUSED: u32 = 1;
 /// u32 offset, u32 length, u8 name length
@@ -325,6 +341,17 @@ pub enum Request {
     },
     BspLedStatus,
     CpuTimes,
+    /// Whole words into the PowerPC application area, at most `MAX_WRITE` bytes
+    WriteMemory {
+        address: u32,
+        bytes: Vec<u8>,
+    },
+    /// Looks for OSThread tags in `[start, end)`; reports at most `max` threads
+    FindThreads {
+        start: u32,
+        end: u32,
+        max: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,6 +417,24 @@ pub enum MemoryRead {
     Refused,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteResult {
+    /// The bytes read back after the write
+    Written(Vec<u8>),
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThreadScan {
+    Found {
+        /// Where the scan stopped: the end of the range, or the first address not yet scanned
+        next: u32,
+        /// OSThread physical addresses in ascending order
+        threads: Vec<u32>,
+    },
+    Refused,
+}
+
 /// What the agent sends: replies, and the events it sends on its own
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -409,6 +454,8 @@ pub enum Message {
     LedRestore { status: i32 },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
+    WriteMemory(WriteResult),
+    FindThreads(ThreadScan),
     Crash { number: u32 },
     Error(ErrorCode),
 }
@@ -603,6 +650,18 @@ impl Request {
             }
             Request::BspLedStatus => Frame::new(kind::BSP_LED_STATUS, Vec::new()),
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
+            Request::WriteMemory { address, bytes } => {
+                let mut payload = address.to_be_bytes().to_vec();
+                payload.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+                payload.extend_from_slice(bytes);
+                Frame::new(kind::WRITE_MEMORY, payload)
+            }
+            Request::FindThreads { start, end, max } => {
+                let mut payload = start.to_be_bytes().to_vec();
+                payload.extend_from_slice(&end.to_be_bytes());
+                payload.extend_from_slice(&max.to_be_bytes());
+                Frame::new(kind::FIND_THREADS, payload)
+            }
         }
     }
 
@@ -670,6 +729,19 @@ impl Request {
             }),
             (kind::BSP_LED_STATUS, 0) => Ok(Request::BspLedStatus),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
+            (kind::WRITE_MEMORY, length)
+                if length >= 8 && word(&frame.payload[4..]) as usize == length - 8 =>
+            {
+                Ok(Request::WriteMemory {
+                    address: word(&frame.payload),
+                    bytes: frame.payload[8..].to_vec(),
+                })
+            }
+            (kind::FIND_THREADS, 12) => Ok(Request::FindThreads {
+                start: word(&frame.payload),
+                end: word(&frame.payload[4..]),
+                max: word(&frame.payload[8..]),
+            }),
             (
                 kind::HELLO
                 | kind::READ_MEMORY
@@ -680,7 +752,9 @@ impl Request {
                 | kind::MEMORY_REGIONS
                 | kind::LED_STATUS
                 | kind::POWER_OFF
-                | kind::CPU_TIMES,
+                | kind::CPU_TIMES
+                | kind::WRITE_MEMORY
+                | kind::FIND_THREADS,
                 _,
             ) => Err(bad_payload(frame)),
             (kind::LIST_SD | kind::READ_SD, _) => Err(bad_payload(frame)),
@@ -832,6 +906,28 @@ impl Message {
                 payload.extend_from_slice(&status.duration_ms.to_be_bytes());
                 Frame::new(kind::BSP_LED_STATUS_REPLY, payload)
             }
+            Message::WriteMemory(WriteResult::Written(bytes)) => {
+                let mut payload = WRITE_STATUS_WRITTEN.to_be_bytes().to_vec();
+                payload.extend_from_slice(bytes);
+                Frame::new(kind::WRITE_MEMORY_REPLY, payload)
+            }
+            Message::WriteMemory(WriteResult::Refused) => Frame::new(
+                kind::WRITE_MEMORY_REPLY,
+                WRITE_STATUS_REFUSED.to_be_bytes().to_vec(),
+            ),
+            Message::FindThreads(ThreadScan::Found { next, threads }) => {
+                let mut payload = SCAN_STATUS_OK.to_be_bytes().to_vec();
+                payload.extend_from_slice(&next.to_be_bytes());
+                payload.extend_from_slice(&(threads.len() as u32).to_be_bytes());
+                for thread in threads {
+                    payload.extend_from_slice(&thread.to_be_bytes());
+                }
+                Frame::new(kind::FIND_THREADS_REPLY, payload)
+            }
+            Message::FindThreads(ThreadScan::Refused) => Frame::new(
+                kind::FIND_THREADS_REPLY,
+                SCAN_STATUS_REFUSED.to_be_bytes().to_vec(),
+            ),
             Message::Crash { number } => Frame::new(kind::CRASH, number.to_be_bytes().to_vec()),
             Message::Error(code) => Frame::new(kind::ERROR, code.to_u32().to_be_bytes().to_vec()),
         }
@@ -1025,6 +1121,36 @@ impl Message {
                     duration_ms: word(&payload[20..]),
                 }))
             }
+            kind::WRITE_MEMORY_REPLY if payload.len() >= 4 => match word(payload) {
+                WRITE_STATUS_WRITTEN => Ok(Message::WriteMemory(WriteResult::Written(
+                    payload[4..].to_vec(),
+                ))),
+                WRITE_STATUS_REFUSED if payload.len() == 4 => {
+                    Ok(Message::WriteMemory(WriteResult::Refused))
+                }
+                _ => Err(bad_payload(frame)),
+            },
+            kind::FIND_THREADS_REPLY if payload.len() >= 4 => match word(payload) {
+                SCAN_STATUS_OK if payload.len() >= SCAN_HEADER => {
+                    let count = word(&payload[8..]);
+                    if count > MAX_SCAN_THREADS || payload.len() != SCAN_HEADER + 4 * count as usize
+                    {
+                        return Err(bad_payload(frame));
+                    }
+                    Ok(Message::FindThreads(ThreadScan::Found {
+                        next: word(&payload[4..]),
+                        threads: payload[SCAN_HEADER..].chunks_exact(4).map(word).collect(),
+                    }))
+                }
+                // The agent may send the whole header with a zero count
+                SCAN_STATUS_REFUSED
+                    if payload.len() == 4
+                        || (payload.len() == SCAN_HEADER && word(&payload[8..]) == 0) =>
+                {
+                    Ok(Message::FindThreads(ThreadScan::Refused))
+                }
+                _ => Err(bad_payload(frame)),
+            },
             kind::CRASH if payload.len() == 4 => Ok(Message::Crash {
                 number: word(payload),
             }),
@@ -1046,6 +1172,8 @@ impl Message {
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
+            | kind::WRITE_MEMORY_REPLY
+            | kind::FIND_THREADS_REPLY
             | kind::CRASH
             | kind::ERROR => Err(bad_payload(frame)),
             other => Err(Error::UnknownType(other)),
@@ -1782,5 +1910,136 @@ mod tests {
         assert_eq!(ErrorCode::from_u32(1), ErrorCode::UnknownType);
         assert_eq!(ErrorCode::from_u32(42), ErrorCode::Other(42));
         assert_eq!(ErrorCode::Other(42).to_u32(), 42);
+    }
+
+    #[test]
+    fn write_and_thread_requests_round_trip_and_have_a_wire_format() {
+        let write = Request::WriteMemory {
+            address: 0x5009_8d28,
+            bytes: vec![0xd1, 0xe0, 0xd1, 0xe0, 1, 2, 3, 4],
+        };
+        request_round_trip(write.clone());
+        assert_eq!(
+            write.to_frame(),
+            Frame::new(
+                0x11,
+                vec![
+                    0x50, 0x09, 0x8d, 0x28, 0, 0, 0, 8, 0xd1, 0xe0, 0xd1, 0xe0, 1, 2, 3, 4
+                ]
+            )
+        );
+        let scan = Request::FindThreads {
+            start: 0x5000_0000,
+            end: 0x5400_0000,
+            max: 256,
+        };
+        request_round_trip(scan.clone());
+        assert_eq!(
+            scan.to_frame(),
+            Frame::new(0x12, vec![0x50, 0, 0, 0, 0x54, 0, 0, 0, 0, 0, 1, 0])
+        );
+    }
+
+    #[test]
+    fn write_and_thread_requests_with_a_wrong_payload_are_rejected() {
+        for frame in [
+            Frame::new(kind::WRITE_MEMORY, vec![0; 7]),
+            Frame::new(kind::WRITE_MEMORY, vec![0, 0, 0, 0, 0, 0, 0, 4, 1, 2, 3]),
+            Frame::new(
+                kind::WRITE_MEMORY,
+                vec![0, 0, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4, 5],
+            ),
+            Frame::new(kind::FIND_THREADS, vec![0; 11]),
+            Frame::new(kind::FIND_THREADS, vec![0; 13]),
+        ] {
+            assert!(
+                matches!(Request::from_frame(&frame), Err(Error::BadPayload { .. })),
+                "{frame:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_and_thread_replies_round_trip_and_have_a_wire_format() {
+        let written = Message::WriteMemory(WriteResult::Written(vec![0xd1, 0xe0, 0xd1, 0xe0]));
+        message_round_trip(written.clone());
+        assert_eq!(
+            written.to_frame(),
+            Frame::new(0x91, vec![0, 0, 0, 0, 0xd1, 0xe0, 0xd1, 0xe0])
+        );
+        message_round_trip(Message::WriteMemory(WriteResult::Refused));
+        assert_eq!(
+            Message::WriteMemory(WriteResult::Refused).to_frame(),
+            Frame::new(0x91, vec![0, 0, 0, 1])
+        );
+        let found = Message::FindThreads(ThreadScan::Found {
+            next: 0x5400_0000,
+            threads: vec![0x5000_1000, 0x5300_0000],
+        });
+        message_round_trip(found.clone());
+        assert_eq!(
+            found.to_frame(),
+            Frame::new(
+                0x92,
+                vec![
+                    0, 0, 0, 0, 0x54, 0, 0, 0, 0, 0, 0, 2, 0x50, 0, 0x10, 0, 0x53, 0, 0, 0
+                ]
+            )
+        );
+        message_round_trip(Message::FindThreads(ThreadScan::Found {
+            next: 0x9000_0000,
+            threads: Vec::new(),
+        }));
+        message_round_trip(Message::FindThreads(ThreadScan::Refused));
+        assert_eq!(
+            Message::FindThreads(ThreadScan::Refused).to_frame(),
+            Frame::new(0x92, vec![0, 0, 0, 1])
+        );
+    }
+
+    #[test]
+    fn a_refused_thread_scan_may_carry_an_empty_header() {
+        let frame = Frame::new(
+            kind::FIND_THREADS_REPLY,
+            vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(
+            Message::from_frame(&frame).unwrap(),
+            Message::FindThreads(ThreadScan::Refused)
+        );
+    }
+
+    #[test]
+    fn write_and_thread_replies_with_a_wrong_payload_are_rejected() {
+        let mut too_many = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1];
+        too_many.extend(vec![0; 4 * 257]);
+        for frame in [
+            Frame::new(kind::WRITE_MEMORY_REPLY, vec![0, 0, 0]),
+            Frame::new(kind::WRITE_MEMORY_REPLY, vec![0, 0, 0, 1, 7]),
+            Frame::new(kind::WRITE_MEMORY_REPLY, vec![0, 0, 0, 2]),
+            Frame::new(kind::FIND_THREADS_REPLY, vec![0, 0, 0]),
+            Frame::new(kind::FIND_THREADS_REPLY, vec![0, 0, 0, 0, 0, 0, 0, 0]),
+            // Count 1 without its address, count 0 with one
+            Frame::new(
+                kind::FIND_THREADS_REPLY,
+                vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            ),
+            Frame::new(
+                kind::FIND_THREADS_REPLY,
+                vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4],
+            ),
+            Frame::new(kind::FIND_THREADS_REPLY, too_many),
+            Frame::new(kind::FIND_THREADS_REPLY, vec![0, 0, 0, 1, 7]),
+            Frame::new(
+                kind::FIND_THREADS_REPLY,
+                vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1],
+            ),
+            Frame::new(kind::FIND_THREADS_REPLY, vec![0, 0, 0, 2]),
+        ] {
+            assert!(
+                matches!(Message::from_frame(&frame), Err(Error::BadPayload { .. })),
+                "{frame:?}"
+            );
+        }
     }
 }

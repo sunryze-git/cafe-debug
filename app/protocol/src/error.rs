@@ -43,6 +43,17 @@ pub enum Error {
         color: u32,
         duration_ms: u32,
     },
+    /// A write the agent would refuse for its shape: alignment or a length outside 4..=64
+    InvalidWrite {
+        address: u32,
+        length: usize,
+    },
+    /// A thread scan the agent would refuse for its shape
+    InvalidScan {
+        start: u32,
+        end: u32,
+        max: u32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -95,6 +106,14 @@ impl fmt::Display for Error {
             Error::InvalidBspPulse { color, duration_ms } => write!(
                 f,
                 "unsupported LED pulse color {color:#x} or duration {duration_ms} ms (allowed colors: 0x00..=0x3f; duration: 0 to hold, or 100..=5000 ms)"
+            ),
+            Error::InvalidWrite { address, length } => write!(
+                f,
+                "a write of {length} bytes at {address:#010x} must be 4 to 64 bytes, a multiple of 4, at a 4-byte aligned address"
+            ),
+            Error::InvalidScan { start, end, max } => write!(
+                f,
+                "a thread scan of {start:#010x}..{end:#010x} for {max} threads needs aligned bounds, end after start, at most 64 MiB and a count from 1 to 256"
             ),
         }
     }

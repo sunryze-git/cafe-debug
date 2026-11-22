@@ -20,6 +20,14 @@ commands:
   cpu [seconds]                  busy percentage of each PowerPC core, once a second (default 5)
   read <address> <length> [--out FILE]
                                  hex dump of console memory, or the raw bytes into FILE
+  write <address> <hex bytes> [--yes]
+                                 write 4 to 64 bytes (8 to 128 hex digits, whole words) into the
+                                 PowerPC application area, physical 0x50000000..0x90000000; prints
+                                 what it would write unless --yes is given, then the read-back
+  threads [--start ADDR --end ADDR] [--context]
+                                 find OSThreads (default range 0x50000000..0x90000000) and print
+                                 state, priority, entry point, stack and name; --context adds the
+                                 saved srr0, lr and r1
   crash [--raw] [--elf FILE] [--file FILE]
                                  the last crash: title, where, stack and registers; --raw prints the
                                  syslog text, --elf adds source lines from the program's ELF, --file
@@ -66,6 +74,12 @@ pub enum Command {
         length: u32,
         out: Option<PathBuf>,
     },
+    Write {
+        address: u32,
+        bytes: Vec<u8>,
+        yes: bool,
+    },
+    Threads(ThreadsOptions),
     Crash(CrashOptions),
     Restart,
     Archive(ArchiveCommand),
@@ -107,6 +121,17 @@ pub enum BspCommand {
         ticket: u32,
     },
     LedStatus,
+}
+
+/// The PowerPC application area as the agent sees it
+pub const APP_AREA_START: u32 = 0x5000_0000;
+pub const APP_AREA_END: u32 = 0x9000_0000;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ThreadsOptions {
+    pub start: u32,
+    pub end: u32,
+    pub context: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -213,6 +238,8 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("help", []) => Ok(Command::Help),
         ("read", rest) => parse_read(rest),
         ("crash", rest) => parse_crash(rest),
+        ("write", rest) => parse_write(rest),
+        ("threads", rest) => parse_threads(rest),
         ("archive", rest) => parse_archive(rest),
         ("sd", rest) => parse_sd(rest),
         ("bsp", rest) => parse_bsp(rest),
@@ -490,6 +517,85 @@ fn parse_crash(arguments: &[String]) -> Result<Command, String> {
     Ok(Command::Crash(options))
 }
 
+fn parse_write(arguments: &[String]) -> Result<Command, String> {
+    let mut words = Vec::new();
+    let mut yes = false;
+    for argument in arguments {
+        match argument.as_str() {
+            "--yes" if !yes => yes = true,
+            "--yes" => return Err("--yes is given twice".to_string()),
+            _ if argument.starts_with("--") => return Err(format!("unknown option `{argument}`")),
+            _ => words.push(argument),
+        }
+    }
+    let [address, hex] = words.as_slice() else {
+        return Err("`write` takes an address and hex bytes".to_string());
+    };
+    let address = parse_number(address)?;
+    if !address.is_multiple_of(4) {
+        return Err("`write` needs a 4-byte aligned address".to_string());
+    }
+    Ok(Command::Write {
+        address,
+        bytes: parse_hex_bytes(hex)?,
+        yes,
+    })
+}
+
+/// 8 to 128 hex digits in one string, a whole number of 32-bit words
+fn parse_hex_bytes(text: &str) -> Result<Vec<u8>, String> {
+    if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("`{text}` is not a string of hex digits"));
+    }
+    if !(8..=128).contains(&text.len()) || !text.len().is_multiple_of(8) {
+        return Err("hex bytes must be 8 to 128 digits, a multiple of 8 (whole words)".to_string());
+    }
+    Ok((0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect())
+}
+
+fn parse_threads(arguments: &[String]) -> Result<Command, String> {
+    let mut start = None;
+    let mut end = None;
+    let mut context = false;
+    let mut iterator = arguments.iter();
+    while let Some(argument) = iterator.next() {
+        match argument.as_str() {
+            "--context" if !context => context = true,
+            "--context" => return Err("--context is given twice".to_string()),
+            "--start" | "--end" => {
+                let value = iterator
+                    .next()
+                    .ok_or_else(|| format!("{argument} needs an address"))?;
+                let slot = if argument == "--start" {
+                    &mut start
+                } else {
+                    &mut end
+                };
+                if slot.replace(parse_number(value)?).is_some() {
+                    return Err(format!("{argument} is given twice"));
+                }
+            }
+            _ => return Err(format!("`threads` does not take `{argument}`")),
+        }
+    }
+    let start = start.unwrap_or(APP_AREA_START);
+    let end = end.unwrap_or(APP_AREA_END);
+    if !start.is_multiple_of(4) || !end.is_multiple_of(4) {
+        return Err("`threads` needs 4-byte aligned addresses".to_string());
+    }
+    if end <= start {
+        return Err("--end must be above --start".to_string());
+    }
+    Ok(Command::Threads(ThreadsOptions {
+        start,
+        end,
+        context,
+    }))
+}
+
 fn parse_read(arguments: &[String]) -> Result<Command, String> {
     let mut numbers = Vec::new();
     let mut out = None;
@@ -660,6 +766,102 @@ mod tests {
                 out: Some("dump.bin".into())
             }
         );
+    }
+
+    #[test]
+    fn write_command() {
+        let command = |line: &str| parse_words(line, None).unwrap().command;
+        assert_eq!(
+            command("write 0x50098d28 d1e0d1e0"),
+            Command::Write {
+                address: 0x5009_8d28,
+                bytes: vec![0xd1, 0xe0, 0xd1, 0xe0],
+                yes: false
+            }
+        );
+        assert_eq!(
+            command("write 0x50098d28 D1E0D1E000112233 --yes"),
+            Command::Write {
+                address: 0x5009_8d28,
+                bytes: vec![0xd1, 0xe0, 0xd1, 0xe0, 0, 0x11, 0x22, 0x33],
+                yes: true
+            }
+        );
+        assert_eq!(
+            command("write --yes 0x50000000 00000000"),
+            Command::Write {
+                address: 0x5000_0000,
+                bytes: vec![0; 4],
+                yes: true
+            }
+        );
+        let longest = "ab".repeat(64);
+        let Command::Write { bytes, .. } = command(&format!("write 0x50000000 {longest}")) else {
+            panic!("not a write")
+        };
+        assert_eq!(bytes.len(), 64);
+        for line in [
+            "write",
+            "write 0x50000000",
+            "write 0x50000000 d1e0d1e0 extra",
+            "write 0x50000002 d1e0d1e0",
+            "write 0x50000000 d1e0d1",
+            "write 0x50000000 d1e0d1e",
+            "write 0x50000000 d1e0d1e0d1",
+            "write 0x50000000 d1e0 d1e0",
+            "write 0x50000000 0xd1e0d1e0",
+            "write 0x50000000 d1e0d1eg",
+            "write 0x50000000 d1e0d1e0 --yes --yes",
+            "write 0x50000000 d1e0d1e0 --force",
+        ] {
+            assert!(parse_words(line, None).is_err(), "{line:?}");
+        }
+        let too_long = "ab".repeat(68);
+        assert!(parse_words(&format!("write 0x50000000 {too_long}"), None).is_err());
+    }
+
+    #[test]
+    fn threads_command() {
+        let command = |line: &str| parse_words(line, None).unwrap().command;
+        assert_eq!(
+            command("threads"),
+            Command::Threads(ThreadsOptions {
+                start: 0x5000_0000,
+                end: 0x9000_0000,
+                context: false
+            })
+        );
+        assert_eq!(
+            command("threads --context --end 0x51000000 --start 0x50000000"),
+            Command::Threads(ThreadsOptions {
+                start: 0x5000_0000,
+                end: 0x5100_0000,
+                context: true
+            })
+        );
+        assert_eq!(
+            command("threads --start 0x60000000"),
+            Command::Threads(ThreadsOptions {
+                start: 0x6000_0000,
+                end: 0x9000_0000,
+                context: false
+            })
+        );
+        for line in [
+            "threads --start",
+            "threads --end",
+            "threads --start x",
+            "threads --start 1 --start 2",
+            "threads --end 1 --end 2",
+            "threads --context --context",
+            "threads --start 0x50000002",
+            "threads --end 0x50000002",
+            "threads --start 0x60000000 --end 0x60000000",
+            "threads 0x50000000",
+            "threads --bogus",
+        ] {
+            assert!(parse_words(line, None).is_err(), "{line:?}");
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@ mod args;
 mod bsp;
 mod cpu;
 mod dump;
+mod memory;
 mod render;
 mod run;
 mod sd;
@@ -92,6 +93,14 @@ fn run(console: &str, command: Command) -> Result<(), String> {
     {
         return crash_from_file(path, options);
     }
+    if let Command::Write {
+        address,
+        bytes,
+        yes: false,
+    } = &command
+    {
+        return Err(memory::write_preview(*address, bytes));
+    }
     let target = args::console_target(console);
     let mut client = Client::connect(target.as_str(), CONNECT_TIMEOUT)
         .map_err(|error| format!("cannot connect to {target}: {error}"))?;
@@ -105,6 +114,8 @@ fn run(console: &str, command: Command) -> Result<(), String> {
             length,
             out,
         } => read(&mut client, address, length, out),
+        Command::Write { address, bytes, .. } => memory::write(&mut client, address, &bytes),
+        Command::Threads(options) => memory::threads(&mut client, &options),
         Command::Crash(options) => crash(&mut client, &options),
         Command::Restart => restart(&mut client),
         Command::Archive(ArchiveCommand::List) => archive::list(&mut client),

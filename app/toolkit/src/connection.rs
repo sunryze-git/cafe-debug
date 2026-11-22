@@ -965,7 +965,9 @@ mod tests {
                 | Wire::PulseLed { .. }
                 | Wire::RestoreLed { .. }
                 | Wire::BspLedStatus
-                | Wire::CpuTimes => Message::Error(protocol::ErrorCode::UnknownType),
+                | Wire::CpuTimes
+                | Wire::WriteMemory { .. }
+                | Wire::FindThreads { .. } => Message::Error(protocol::ErrorCode::UnknownType),
                 Wire::Restart => Message::Restarting,
                 Wire::PowerOff => Message::PoweringOff,
                 Wire::MemoryRegions if unsupported => {
