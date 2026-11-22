@@ -40,17 +40,17 @@ Each tool names where it runs and how far it is:
 | Process list | Every RAMPID slot, what runs in it, which is in the foreground | PPC kernel | plausible |
 | Loaded modules | Every RPX and RPL in each process, with its load addresses, imports and exports | PPC | plausible |
 | Plugin and module manager | List, enable and disable Aroma plugins and modules for the next boot | Host, PPC | plausible |
-| Run and wait | Deploy, run until a log line, a crash or a time limit, then collect logs and a screenshot: `wiiu-cemu-run` for the console | Host | plausible |
+| Run and wait | Deploy, run until a log line, a crash or a time limit, then collect logs and a screenshot: `wiiu-cemu-run` for the console | Host | partly proven (`wiiu-debug run`: normal, timeout and crash runs measured on the console; no screenshot) |
 
 ## Logs
 
 | Tool | Does | Where | Status |
 |---|---|---|---|
 | Unified log | Aroma's TCP syslog, the program's UDP log, `OSReport` and IOSU messages in one timeline, filtered by source, process and level | Host | proven (both logs received) |
-| Recording | Keep every session's logs on the PC, searchable afterwards | Host | plausible |
+| Recording | Keep every session's logs on the PC, searchable afterwards | Host | proven (each boot of the console recorded by the app, `app/history`) |
 | Lost lines | Read the syslog buffer that survives a reset (`gActiveSyslogBuffer`) | IOSU | plausible |
 | Stored fatal logs | Browse MCP's `/vol/system/logs` (`.log`, `.dsc`, `meta.bin`), read only | IOSU | research (mount is system level) |
-| Lifetime crash archive | Copy every fatal error log the console still holds to the PC, read only, and show the console's whole crash history with dates, including crashes from before it was modded. MCP counts them (`MCP: life time number of fatal errors - 286` on 2026-11-08), but names the files with a separate number (`87.log` for that crash; 46 to 87 seen in the logs received so far), so which of the 286 still exist, and where, is open | IOSU, Host | research |
+| Lifetime crash archive | Copy every fatal error log the console still holds to the PC, read only, and show the console's whole crash history with dates, including crashes from before it was modded. MCP keeps only the last 100, `/vol/system/logs/<n>.log` and `.dsc` with `n` its lifetime counter modulo 100, overwriting older ones (`research.md`, "The console's fatal log archive"). The files have no timestamps; dates come from each log's header | IOSU, Host | proven (`wiiu-debug archive fetch` copied all 201 files on 2026-11-08; none predates the modding, so the crashes from before it are gone) |
 
 ## Crashes and hangs
 
@@ -59,16 +59,16 @@ Each tool names where it runs and how far it is:
 | Crash catcher | Catch every kind: CPU exceptions, aborts (`OSFatal`, `KeAppPanic`), system fatal errors, IOSU faults, hangs | PPC, PPC kernel, IOSU | partly proven |
 | Keep IOSU alive | Reset on panic, MCP's panic calls patched out, MCP's panic bit cleared | IOSU | proven |
 | IOSU fault watcher | Report any IOSU thread stopped by a fault, with its registers | IOSU | proven |
-| Crash report | Registers, call stacks of every thread, the faulting instruction, memory around it, the log before it, symbolized from the build's `.elf` | Host, IOSU | plausible |
+| Crash report | Registers, call stacks of every thread, the faulting instruction, memory around it, the log before it, symbolized from the build's `.elf` | Host, IOSU | partly proven (registers, stack, log and symbols from the `.elf`; every thread and memory around it open) |
 | Post-mortem | After a crash, read the halted PowerPC's memory and saved thread contexts from IOSU | IOSU | memory reads proven after a crash (`wiiu-debug read`); thread contexts plausible |
 | Crash dump file | Save a whole crash (memory regions, threads, logs, modules) to the PC, to open later like a core file | Host, IOSU | plausible |
 | Hang detector | Notice a PowerPC that stops (MCP's heartbeat) and an IOSU that stops (an outside watchdog), and say which | IOSU | research for IOSU hangs |
 | Park instead of crash | Stop only the crashed thread and keep the rest of the system inspectable | PPC | plausible |
 | Crash screen | Draw the report on the TV and GamePad after a crash | PPC kernel, IOSU | proven for PowerPC crashes, installed at boot (`agent/`) |
 | IOSU panic screen | Show IOSU panics too, such as `iosPanic(): ACR access protection violation.` or `MEM block access protection violation`: draw the screen from the IOSU kernel's panic message function (`0x08129a24`, which every panic passes through) before the console halts or resets, or, after reset on panic, report the panic line the syslog keeps across the reset at the next boot | IOSU kernel, IOSU | research (the line surviving a reset is proven) |
-| Silence after a crash | Stop the last 6 ms of sound the TV and GamePad keep repeating after a PowerPC crash: the agent holds the TV's I2S5 output in reset (`LT_RSTCTRL` bit 3) as soon as it sees the crash. Zeroing the output buffers silences both but needs their address, which differs between programs | IOSU | TV: proven after a crash; GamePad: research |
-| Restart countdown | On the crash screen, restart the console after 30 s unless a GamePad button is pressed ("Press any button to cancel the restart"), and restart on a button press too. The restart from IOSU is proven (`iosu reboot`); whether IOSU can see the GamePad's buttons after a PowerPC crash (through IOS-PAD, or MCP's power button handling for POWER) is open | IOSU | research |
-| Crash history | Every crash with its kind, program, build and report, to see repeats | Host | plausible |
+| Silence after a crash | Stop the last 6 ms of sound the TV and GamePad keep repeating after a PowerPC crash: the agent holds the TV's I2S5 output (`LT_RSTCTRL` bit 3) and the GamePad's I2S3 output (`HW_RSTCTRL` bit 14) in reset as soon as it sees the crash; both then hold their last sample, a DC level. Zeroing the output buffers silences both but needs their address, which differs between programs | IOSU | TV: proven after a crash; GamePad: I2S3 reset measured outside a crash, crash test pending |
+| Restart countdown | On the crash screen, restart the console after 30 s unless a GamePad button is pressed ("Press any button to cancel the restart"), and restart on a button press too. The restart from IOSU is proven (`iosu reboot`); whether IOSU can see the GamePad's buttons after a PowerPC crash (through IOS-PAD) is open. POWER after a crash turns the console off through the agent (agent/README.md); the flag half worked on hardware on 2026-11-21 | IOSU | research |
+| Crash history | Every crash with its kind, program, build and report, to see repeats | Host | proven (crashes recorded from the console's logs and listed by the app) |
 
 ## Debugger
 
@@ -90,11 +90,11 @@ Each tool names where it runs and how far it is:
 |---|---|---|---|
 | Memory viewer and editor | Any process's virtual memory, physical memory, IOSU memory, as bytes, words, floats, text | PPC kernel, IOSU | proven (reads from IOSU) |
 | Memory map | Every region of an address space with its permissions, backing and owner; the page tables | PPC kernel | plausible |
-| Mapped-memory guard | Refuse a read of memory not known to be mapped, so a probe can never fault IOSU | Host | plausible |
+| Mapped-memory guard | Refuse a read of memory not known to be mapped, so a probe can never fault IOSU | Host | plausible (the agent and the Memory view refuse reads outside the permitted ranges; host-tested, `MemoryRegions` not yet run on hardware) |
 | Budgets | Code against the 64 MiB limit, data, MEM1, MEM2, GPU memory, live | PPC | plausible |
 | Heap inspector | Every heap (default, expanded, frame, unit, newlib's sbrk heap): blocks, free space, fragmentation | PPC | plausible |
 | Allocation tracker | Every allocation with its call stack and age; leaks; the largest owners | PPC | plausible |
-| Snapshots | Save memory and compare two moments | Host | plausible |
+| Snapshots | Save memory and compare two moments | Host | plausible (the Memory view keeps one snapshot of an IOSU read and marks changed bytes; host-tested, not saved to disk) |
 | Search | Find a value, a string or a pattern; narrow it down as it changes | PPC kernel, IOSU | plausible |
 | Dump | Copy any range to the PC | IOSU | proven |
 
@@ -183,8 +183,8 @@ Each tool names where it runs and how far it is:
 
 | Tool | Does | Where | Status |
 |---|---|---|---|
-| MCP server | Every tool above for AI agents, with the same permission tiers as a person | Host | plausible |
-| Scripting | Drive the console from scripts: deploy, input, wait for a log line, read memory, screenshot | Host | plausible |
+| MCP server | Every tool above for AI agents, with the same permission tiers as a person | Host | partly proven (all 13 `wiiu-debug-mcp` tools ran against the console on 2026-11-21, `build/mcp-validation/2026-11-21`; no permission tiers) |
+| Scripting | Drive the console from scripts: deploy, input, wait for a log line, read memory, screenshot | Host | partly proven (`wiiu-debug` deploys, waits for a log line and reads memory; input and screenshots open) |
 | Hardware tests | Run a test suite on the console and report results, for CI | Host | plausible |
 | Cemu comparison | Run the same build in Cemu and on the console, and compare logs, screenshots and timing | Host | plausible |
 

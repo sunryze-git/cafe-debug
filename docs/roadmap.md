@@ -6,12 +6,12 @@ of `tools.md`; `app.md` describes what exists.
 | # | Slice | Implements | Status |
 |---|---|---|---|
 | 1 | Crash screen | Crash screen, Keep IOSU alive, Safety net: drawn by the agent in IOS-MCP, installed at every boot by the MochaPayload fork | done |
-| 2 | Silence after a crash | Silence after a crash | TV done (I2S5 reset); GamePad open |
+| 2 | Silence after a crash | Silence after a crash | TV done (I2S5 reset); GamePad I2S3 reset found 2026-11-21, crash test pending |
 | 3 | Agent connection | Own network channel, Post-mortem (memory), Dump, Power control: the agent's TCP server and the `wiiu-debug` command line | done |
 | 4 | Desktop app | Crash report, Memory viewer, Unified log (reading `console_logs.py`'s files): the GPUI app | done |
 | 5 | Design and logs | The app's design standard (`design.md`) on every view; Unified log with the app's own receiver: each line's origin, subsystem, uptime and wall time, level, repeats collapsed, filters | done |
 | 6 | History | Recording, Crash history, Lifetime crash archive: each console boot recorded, the History tab, the console's last 100 fatal logs read through the agent | done |
-| 7 | MCP server | MCP server, Scripting, Run and wait: the same functions for AI agents and scripts | CLI, desktop and stdio MCP server implemented; native uploader host-tested |
+| 7 | MCP server | MCP server, Scripting, Run and wait: the same functions for AI agents and scripts | CLI, desktop and stdio MCP server implemented; all 13 MCP tools and the native uploader exercised on the console on 2026-11-21 (`build/mcp-validation/2026-11-21`); no permission tiers |
 | 8 | Post-mortem threads | Post-mortem (saved thread contexts), Live call stacks, Crash dump file | |
 | 9 | Hangs and IOSU failures | Hang detector, IOSU panic screen, Restart countdown | |
 | 10 | Live inspector | Process list, Loaded modules, Thread list, Budgets, Heap inspector, Core use: a PowerPC module reporting through the app | |
@@ -42,9 +42,9 @@ and BSP queries/LED previews. Thread contexts and live process inspection remain
 |---|---|---|
 | Built-in WIILOAD sender | Implemented in the shared runner; a loopback CLI run transferred 1 MiB, matched its marker and saved a successful result | WIILOAD 0.4 sender ran the verified module installer |
 | AI tools | Stdio MCP server exposes inspection, program runs and SD listing/download | MCP system-clock query succeeded on the deployed agent |
-| SD filesystem access | Agent protocol, CLI and Files workspace implement paginated listing and downloads | Agent deployed; SD root returns NOT_FOUND after reboot. Mount lifecycle, uploads and file management remain open |
+| SD filesystem access | Agent protocol, CLI and Files workspace implement paginated listing and downloads | Reads measured after reboot on 2026-11-21 through MochaPayload's MCP mount; uploads and file management remain open |
 | Desktop design | Slate palette and scalable Geist/Geist Mono; checked at desktop and compact window sizes | Host interface only |
-| BSP hardware | 19 fixed read/query attributes, timed notification-LED preview with restoration, desktop Hardware workspace, CLI and MCP tools | All 19 reads succeeded on the deployed agent; manual LED preview remains host-tested only |
+| BSP hardware | 19 fixed read/query attributes, timed notification-LED preview with restoration, desktop Hardware workspace, CLI and MCP tools | All 19 reads succeeded on the deployed agent; timed, held and early-restored LED previews measured with readback on 2026-11-21 |
 | Telemetry graphs | Explicit monitoring of bus-clock reference and fan control state, timestamped graph history and gaps | Live bus reference 248.625 MHz and fan state displayed; temperature/RPM unavailable; CPU/GPU inference not implemented |
 
 Later research-dependent slices remain open. Host tests and interface screenshots do not establish

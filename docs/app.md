@@ -13,7 +13,7 @@ The desktop side of the toolkit (`vision.md`), and the protocol between it and t
 | `logs` | `app/logs` | The console's log lines parsed and grouped, filters, and the receiver that writes the two log files (`Logs`) |
 | `history` | `app/history` | The recorder that writes what the receiver gets into sessions, and the store that reads them back (`History`) |
 | `runner` | `app/runner` | Shared upload, log capture, marker/settle handling and host cancellation |
-| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `cpu`, `read`, `crash`, `restart`, `archive`, `sd`, `watch`, `run` |
+| `wiiu-debug` | `app/cli` | Command line: `info`, `regions`, `led`, `cpu`, `read`, `write`, `threads`, `crash`, `restart`, `archive`, `sd`, `watch`, `run` |
 | `wiiu-debug-mcp` | `app/mcp` | Stdio MCP server for AI clients, including run-and-wait and SD access |
 | `toolkit` | `app/toolkit` | The GPUI desktop application, binary `wiiu-debug-toolkit` |
 
@@ -275,13 +275,16 @@ character set are omitted. After 1024 directory reads, one additional read check
 further entries produce an error. Pagination reopens the folder and skips earlier entries, so a changing folder
 can produce duplicates or omissions. File-size checks cannot detect changes that keep the same size.
 
-This implementation reads the mounted SD volume. It does not mount devices or expose internal
-storage. Uploading, renaming, deleting and folder synchronization remain unimplemented. New SD
+`/vol/external01` is mounted only for PowerPC processes, so the agent reads the card through
+MochaPayload's own mount in MCP, `/vol/storage_iosu_homebrew`, mounting it there itself if it is
+missing (`agent/fsa.c`). Paths on the wire stay `/vol/external01`. Uploading, renaming, deleting and folder synchronization remain unimplemented. New SD
 requests require the updated agent; an older agent returns an unsupported-request error.
 
 On the 2026-11-14 deployment, `/vol/external01` returned FSA `0xfffcffe9` (NOT_FOUND) after reboot.
-The read protocol is installed, but browsing needs an existing visible SD mount. Mount lifecycle
-support remains open.
+A mount of `/dev/sdcard01` at `/vol/external01` from the agent's own client (build `84063d51`) still
+gave NOT_FOUND. Agent `3fb2b1b7` (2026-11-21) uses MochaPayload's mount: after a restart `sd list`
+showed the card's root, and `sd get` of the installed `00_mocha.rpx` (88552 bytes) matched the build's
+SHA-256 `a361b84a...`.
 
 ## BSP hardware and telemetry
 
@@ -364,7 +367,9 @@ app/target/debug/wiiu-debug bsp led status
 `bsp list` is an offline catalog. The other commands contact the console; `bsp led pulse` and
 `bsp led restore` change its physical LED. There is no arbitrary BSP write, fan setter, clock
 setter, power/reset, EEPROM or boot control in these new BSP requests. All 19 reads succeeded on the deployed agent on 2026-11-14,
-and live clock/fan-state graphs were displayed. Manual LED previews remain host-tested only.
+and live clock/fan-state graphs were displayed. On 2026-11-21 timed (red, 3000 ms), held (`0x10`) and early-restored previews changed
+`SMC/NotificationLED` from `0x28` and back, checked by `bsp read notification_led` (agent `da081377`).
+`purple` is `0x28`, the console's normal byte, so it shows no change.
 
 ## AI client connection
 
@@ -440,6 +445,8 @@ Requests from the PC, and the agent's replies:
 | `0x0d` BspLedStatus | none | `0x8d` | u32 ticket, u32 state, i32 last error, u32 requested color, u32 original byte, u32 requested duration ms |
 | `0x0f` CpuTimes | none | `0x8f` | u32 count (3), then per core 20 bytes: u32 status (0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable), u64 idle ticks, u64 idle start time (both 0 unless status is 0). Ticks are the PowerPC timebase, 62,156,250 Hz. Idle ticks cover finished idle periods; the start time is nonzero while the core's idle loop is running |
 | `0x10` RestoreLed | u32 ticket | `0x90` | i32 status: 0 when the ticket's queued or active pulse will restore the original byte, `-1004` otherwise |
+| `0x11` WriteMemory | u32 physical address (4-byte aligned), u32 length (4..64, a multiple of 4), then exactly that many bytes | `0x91` | u32 status (0 written, 1 refused: not inside a writable range or a bad shape), then on status 0 the bytes read back after the write |
+| `0x12` FindThreads | u32 start, u32 end exclusive (both 4-byte aligned, end above start, at most 0x04000000 apart), u32 max count (1..256) | `0x92` | u32 status (0 ok, 1 refused), u32 next, u32 count, then count u32 OSThread physical addresses in ascending order. The agent answers a refusal with next = start and count 0; the client also accepts the status alone |
 
 Messages the agent sends on its own:
 
@@ -481,6 +488,39 @@ address with `OSEffectiveToPhysical` on the PowerPC and flush its data with `DCF
 reading through IOSU. Do not pass the application's Cafe OS effective address directly. See the
 measured address-space and cache behavior in [research.md](research.md), and the
 [memory-layout reference](architecture/memory-layout.md). Live reads are not an atomic snapshot.
+
+### Writable ranges
+
+`WriteMemory` has its own table, separate from the readable one. For now it holds only the PowerPC
+application area, `0x50000000` to `0x90000000`. That it is writable from MCP rests on static analysis only:
+`__iosMemMapInit` maps `0x28000000..0xd0000000` with flags `0x20`, which the mapping wrapper turns into access
+3 (read/write), cacheable (`0x0812272c..0x08122778` and `0x081221e0..0x08122208` in
+`build/dumps/kernel-08120000.bin`). The live section descriptor was not read and no write has run on the
+console yet; if the assumption is wrong, the first write data-aborts IOSU. The whole
+`[address, address + length)` must lie inside one writable range; anything else is answered with status 1
+and no bytes. A payload whose length does not match its length field is answered with error 2 (bad length),
+like the other requests.
+
+On success the agent stores each 32-bit word with a volatile store, flushes the IOSU data cache over the written
+lines so the bytes reach RAM, then invalidates and reads the same range back. The reply carries that read-back,
+so the sender can compare it with what it wrote. The PowerPC's own caches are not touched: a PowerPC core
+can keep using a stale cached copy of the line until it is evicted, so a write that the program does not see
+may only mean the program's core has not reloaded it. Writing to the application area changes the running
+program; the client refuses a write that the agent would refuse for its shape (alignment, 4..64 bytes, whole
+words) before sending it.
+
+### Finding threads
+
+`FindThreads` scans `[start, end)` for the word `0x74487244` ("tHrD"), the tag at offset `0x320` of an
+`OSThread`, at 4-byte aligned addresses `p` with `p - 0x320 >= start`, and reports `p - 0x320`. The range must
+lie inside one readable range read with plain loads, not the kernel read32 range (MEM1), and at most 64 MiB.
+The agent gives the CPU back to MCP's other threads after every 1 MiB scanned, so a scan takes a while on a
+large range. It stops at the requested count; `next` is then the first address not yet scanned, and `end` when the
+whole range was scanned.
+
+A scan does not report a thread whose tag lies past where it stopped, and the next scan, starting at `next`,
+skips a thread that starts before it. The CLI therefore resumes `0x320` bytes before `next`. The tag word also
+occurs in data that is not a thread, so `threads` filters what it finds (see below).
 
 ### System logs
 
@@ -532,6 +572,8 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | `led` | Prints the crash LED worker's state, last error, verified transition count and last verified byte; requires an updated agent |
 | `cpu [seconds]` | Prints each PowerPC core's busy percentage once a second (default 5 seconds); requires an updated agent |
 | `read <address> <length> [--out FILE]` | Prints a hex dump, or writes the raw bytes to `FILE`; reads over 0x10000 bytes take several requests |
+| `write <address> <hex bytes> [--yes]` | Writes 4 to 64 bytes into the PowerPC application area (physical `0x50000000..0x90000000`); the bytes are one string of 8 to 128 hex digits, a multiple of 8, such as `d1e0d1e0`. Without `--yes` it prints what it would write, exits with 1 and does not connect. With `--yes` it prints the read-back as a hex dump like `read`, and exits with 1 if the agent refused or the read-back differs from what was written (it prints both) |
+| `threads [--start ADDR --end ADDR] [--context]` | Finds OSThreads in `0x50000000..0x90000000` or the given range, in scans of 64 MiB with up to 256 threads each, continuing until the end, and prints one line per thread (see below); `--context` adds the saved context's registers |
 | `crash [--raw] [--elf FILE] [--file FILE]` | Prints the last crash as the crash screen shows it: title, detail, where, facts, the stack trace, the registers and MCP's crash count. `--raw` prints the crash number and the syslog text instead, `--elf` adds source lines from the program's ELF, `--file` reads the syslog text from `FILE` and does not connect |
 | `restart` | Restarts the console |
 | `archive list` | Prints the files of the console's fatal log archive: name, size, and the created and modified time words in hexadecimal |
@@ -547,7 +589,25 @@ to stderr and exits with 1; a mistake in the arguments exits with 2.
 | `launch PROGRAM [--timeout SECONDS]` | Uploads a `.wuhb` or `.rpx` without requiring a marker; transfer completion does not confirm execution |
 | `run PROGRAM --until TEXT --out DIR [options]` | Uploads a `.wuhb` or `.rpx`, records logs, and waits for a literal program-log marker followed by a crash-free settle window |
 
-The client's tests run against a mock agent in `app/protocol/tests/client.rs`; none needs a console.
+### Write and threads
+
+`write` changes the memory of the running program, so it needs `--yes`; the PowerPC's caches are not touched
+(see "Writable ranges"), so a core may keep running on its cached copy of the line. A read-back is the IOSU's
+view after its own flush, not proof that the program sees the new bytes.
+
+`threads` prints one line per thread: the physical address of the OSThread, its state (byte `0x324`: none,
+ready, running, waiting or moribund), attr (`0x325`), id (`0x326`), suspend counter (`0x328`), priority
+(`0x32c`), entry point (`0x39c`), the stack as `0x398-0x394` (end-start), and the name. The name field
+(`0x5c0`) is an effective address; when it lies in `0x10000000..0x50000000` the CLI reads up to 64 bytes at
+physical +`0x40000000` and prints the string, otherwise it prints the address in angle brackets. The tag also
+matches other data, so a hit is skipped unless its state byte is one of the five states and its priority is
+in 0..127; a summary of shown threads and tag hits goes to stderr. With `--context` each line adds `srr0` (`0x98`), `lr`
+(`0x8c`) and `r1` (`gpr[1]`, `0x0c`) of the embedded OSContext, and marks the line when the `OSContxt` tag at
+offset 0 is missing. Both commands need an agent that has the requests; an older one answers with error 1 and
+the CLI says it needs an updated MochaPayload.
+
+The client's tests run against a mock agent in `app/protocol/tests/client.rs`; the CLI's `write` and
+`threads` run against one in `app/cli/tests/memory.rs`. None needs a console.
 
 ### Run and wait
 
