@@ -55,16 +55,28 @@ write_agent_layout() {
 LAYOUT
 }
 
+# Rust parts of the agent: core only, built for the big-endian ARM926 of IOS-MCP. The toolchain
+# needs rust-src, which the flake's rustc lacks.
+build_rust() {
+    local toolchain=${RUST_TOOLCHAIN:-$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu}
+    PATH=$toolchain/bin:$PATH RUSTC_BOOTSTRAP=1 cargo build --release --offline \
+        --manifest-path "$agent/rust/Cargo.toml" --target-dir "$agent_work/rust" \
+        -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem \
+        --target "$agent/rust/armebv5te-mcp.json"
+}
+
 # The agent runs in IOS-MCP: big-endian ARM926
 build_agent() {
     mkdir -p "$agent_work"
+    build_rust
     python3 -I "$agent/fonts.py" "$deps/spleen/spleen-8x16.bdf" "$deps/spleen/spleen-16x32.bdf" "$agent_work/fonts.bin"
     bin2h "$agent_work/fonts.bin" "$agent_work/fonts_blob.h" fonts_blob
     arm-none-eabi-gcc -mbig-endian -mcpu=arm926ej-s -marm -msoft-float -mfloat-abi=soft -Os -std=gnu11 \
         -Wall -Wextra -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -nostartfiles \
         -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" \
         "-DAGENT_BUILD_ID=\"$agent_build_id\"" -o "$agent_work/agent.elf" \
-        "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/bsp.c" "$agent/led.c" "$agent/render.c" "$agent/demangle.c"
+        "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/bsp.c" "$agent/led.c" "$agent/render.c" \
+        "$agent_work/rust/armebv5te-mcp/release/libagent_rust.a" -Wl,--gc-sections,-u,rust_demangle,--defsym=demangle=rust_demangle
     arm-none-eabi-objcopy -O binary "$agent_work/agent.elf" "$agent_work/agent.bin"
     bin2h "$agent_work/agent.bin" "$agent_work/agent_blob.h" agent_blob
     write_agent_layout

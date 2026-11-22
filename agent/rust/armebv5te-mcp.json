@@ -1,0 +1,22 @@
+{
+  "abi": "eabi",
+  "arch": "arm",
+  "c-enum-min-bits": 8,
+  "cpu": "arm926ej-s",
+  "data-layout": "E-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+  "disable-redzone": true,
+  "emit-debug-gdb-scripts": false,
+  "executables": true,
+  "features": "+soft-float,+strict-align",
+  "has-thumb-interworking": true,
+  "linker": "arm-none-eabi-gcc",
+  "linker-flavor": "gnu-cc",
+  "llvm-floatabi": "soft",
+  "llvm-target": "armebv5te-none-eabi",
+  "max-atomic-width": 0,
+  "os": "none",
+  "panic-strategy": "abort",
+  "relocation-model": "static",
+  "target-endian": "big",
+  "target-pointer-width": 32
+}
