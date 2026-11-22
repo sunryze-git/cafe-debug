@@ -17,7 +17,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: version
         name: Check the tag against the Cargo workspace version
         run: |
@@ -45,11 +45,11 @@ jobs:
           # The oldest available image, so the binaries run on older glibc
           - os: ubuntu-22.04
             platform: linux-x86_64
-          - os: macos-14
+          - os: macos-latest
             platform: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install gpui build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -59,7 +59,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --workspace
       - run: cargo build --release --locked --workspace --bins
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: console
           path: build
@@ -67,7 +67,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           PLATFORM: ${{ matrix.platform }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.platform }}
           path: build/release/cafe-debug-*.tar.gz
@@ -81,13 +81,13 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: console
           path: build
       - run: bash scripts/package-release.sh "$VERSION" sd-card
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: build/release
@@ -106,7 +106,7 @@ jobs:
             echo "CHANGELOG.md has no section for $VERSION" >&2
             exit 1
           fi
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           draft: false
           prerelease: ${{ needs.version.outputs.prerelease }}
