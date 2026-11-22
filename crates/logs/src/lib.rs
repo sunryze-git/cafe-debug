@@ -1,5 +1,5 @@
 //! The console's logs: parsing, grouping into entries, filters, and the receiver that writes the log files
-//! (`docs/app.md`). The syslog's formats are described in `docs/app.md` and `parse.rs`.
+//! (`docs/toolkit.md`). The syslog's formats are described in `docs/toolkit.md` and `parse.rs`.
 
 mod capture;
 mod clock;

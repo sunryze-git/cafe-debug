@@ -1,4 +1,4 @@
-//! The protocol between the PC and the toolkit's agent in IOSU (`docs/app.md`)
+//! The protocol between the PC and the toolkit's agent in IOSU (`docs/protocol.md`)
 mod client;
 mod cpu;
 mod error;

@@ -1,4 +1,4 @@
-/* The frames of docs/app.md */
+/* The frames of docs/protocol.md */
 #pragma once
 #include <stdint.h>
 

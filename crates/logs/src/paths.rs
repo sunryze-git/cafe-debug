@@ -11,15 +11,6 @@ pub struct Paths {
     pub commands: PathBuf,
 }
 
-impl Default for Paths {
-    fn default() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        Paths::in_directory(home.join("workspace/celeste-wiiu/build/console"))
-    }
-}
-
 impl Paths {
     pub fn in_directory(directory: PathBuf) -> Paths {
         Paths {

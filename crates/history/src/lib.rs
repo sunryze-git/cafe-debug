@@ -1,5 +1,5 @@
 //! Records what the receiver gets into sessions, one for each boot of the console, reads them back, and keeps
-//! the console's own fatal log archive (`docs/app.md`)
+//! the console's own fatal log archive (`docs/toolkit.md`)
 
 mod archive;
 mod layout;

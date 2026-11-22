@@ -27,10 +27,12 @@ def crash_count(command, display=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--console", default=os.environ.get("WIIU_CONSOLE", "192.168.1.20"))
+    parser.add_argument("--console", default=os.environ.get("WIIU_CONSOLE"))
     parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/cafe-debug")
     parser.add_argument("--sample", type=Path, default=ROOT / "build/memory-target/memory-target.wuhb")
     args = parser.parse_args()
+    if not args.console:
+        parser.error("give --console ADDR or set WIIU_CONSOLE")
     console_ip = socket.gethostbyname(args.console)
     for path in (args.cli, args.sample):
         if not path.is_file():

@@ -1,4 +1,4 @@
-/* The TCP server of docs/app.md: serves one client at a time on SERVER_PORT in a thread of its own, so
+/* The TCP server of docs/protocol.md: serves one client at a time on SERVER_PORT in a thread of its own, so
  * that it keeps answering after the PowerPC crashed. */
 #include "server.h"
 #include "bsp.h"
@@ -42,7 +42,7 @@
 #define SD_ENTRY_MAX (4 + 4 + 1 + MAX_SD_PATH)
 #define SD_LIST_BUFFER (12 + SD_LIST_LIMIT * SD_ENTRY_MAX)
 
-/* An OSThread carries the tag "tHrD" at offset 0x320 (docs/app.md, FindThreads) */
+/* An OSThread carries the tag "tHrD" at offset 0x320 (docs/protocol.md, FindThreads) */
 #define THREAD_TAG 0x74487244
 #define THREAD_TAG_OFFSET 0x320
 #define THREAD_YIELD_BYTES 0x100000
@@ -50,8 +50,7 @@
 
 /*
  * Cafe OS keeps one idle OSContext per core, tagged "iDlEcNtX", three in a row in coreinit's data,
- * and adds the time the core spends idle to coretime[core] (docs/research.md, "CPU counters and
- * per-core utilization"). They sit at 0x10055e90 in the coreinit this was measured on; elsewhere the
+ * and adds the time the core spends idle to coretime[core]. They sit at 0x10055e90 in the coreinit this was measured on; elsewhere the
  * start of the PowerPC application area is searched. That area, [0x10000000, 0x50000000), is read at
  * physical effective + 0x40000000.
  */
@@ -87,9 +86,8 @@ static const Range readable_ranges[] = {
 };
 
 /*
- * __iosMemMapInit maps 0x28000000..0xd0000000 with flags 0x20 (access 3 read/write, domain 0,
- * cacheable; kernel 0x0812272c..0x08122778 in build/dumps/kernel-08120000.bin). Reads of the
- * application area are measured; a write from MCP has not been tried.
+ * The IOSU kernel maps 0x28000000..0xd0000000 read/write and cacheable for MCP. Writes are limited to
+ * the application area.
  */
 static const Range writable_ranges[] = {
 	{ 0x50000000, 0x90000000, METHOD_LOADS },

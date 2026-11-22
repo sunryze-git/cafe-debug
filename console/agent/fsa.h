@@ -1,5 +1,5 @@
 /* Read-only access to the file system through the ioctls of /dev/fsa. Layouts are those of MCP's own
- * FSA library (0x05038730 and its neighbours in the dump) and of MochaPayload's ios_mcp (fsa.c). No
+ * FSA library and of MochaPayload's ios_mcp (fsa.c). No
  * command that changes a file or the file system is defined here; a mount changes only the client's
  * view. */
 #pragma once
