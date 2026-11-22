@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds every console artifact into build/: the agent update package with 00_mocha.rpx,
+# vwii-launch.wuhb and cpu-flusher.wps
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+: "${DEVKITPRO:?set DEVKITPRO to the devkitPro root}"
+export PATH=$DEVKITPRO/portlibs/wiiu/bin:$DEVKITPRO/devkitPPC/bin:$PATH
+
+require() {
+    if [[ ! -s "$1" ]]; then
+        echo "missing build output: $1" >&2
+        exit 1
+    fi
+}
+
+bash "$root/scripts/build-agent-update.sh"
+
+powerpc-eabi-cmake -S "$root/console/vwii-launch" -B "$root/build/vwii-launch" -G Ninja
+cmake --build "$root/build/vwii-launch"
+
+bash "$root/scripts/build-cpu-flusher.sh"
+
+for output in mochapayload/00_mocha.rpx agent-update/toolkit-install.wuhb agent-update/manifest.json \
+    vwii-launch/vwii-launch.wuhb cpu-flusher/cpu-flusher.wps; do
+    require "$root/build/$output"
+done
+sha256sum "$root/build/mochapayload/00_mocha.rpx" "$root/build/agent-update/toolkit-install.wuhb" \
+    "$root/build/vwii-launch/vwii-launch.wuhb" "$root/build/cpu-flusher/cpu-flusher.wps"

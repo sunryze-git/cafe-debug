@@ -1,0 +1,61 @@
+name: Console build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # The agent's Rust part builds core with -Zbuild-std, so its toolchain is pinned
+  AGENT_RUST: 1.95.0
+
+jobs:
+  console:
+    runs-on: ubuntu-latest
+    container: ghcr.io/wiiu-env/devkitppc:20260225
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the agent's Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          "$HOME/.cargo/bin/rustup" toolchain install "$AGENT_RUST" --profile minimal --component rust-src
+          echo "RUST_TOOLCHAIN=$HOME/.rustup/toolchains/$AGENT_RUST-x86_64-unknown-linux-gnu" >> "$GITHUB_ENV"
+
+      # scripts/build-mochapayload.sh builds MochaPayload in /project, like the upstream image
+      - name: Build console artifacts
+        run: |
+          mkdir -p /project
+          bash scripts/build-console.sh
+
+      - name: Agent host tests
+        run: |
+          agent=console/agent
+          out=build/host-tests
+          flags=(-std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast
+            -ffunction-sections -fdata-sections "-Wl,--gc-sections")
+          mkdir -p "$out"
+          gcc "${flags[@]}" "$agent/server-test.c" -o "$out/server-test"
+          gcc "${flags[@]}" "$agent/bsp-test.c" -o "$out/bsp-test"
+          gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
+          gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
+          gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/demangle.c" -o "$out/render-test"
+          gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
+          for test in server bsp led screen render demangle; do
+            "$out/$test-test"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console
+          if-no-files-found: error
+          path: |
+            build/mochapayload/00_mocha.rpx
+            build/agent-update/toolkit-install.wuhb
+            build/agent-update/manifest.json
+            build/vwii-launch/vwii-launch.wuhb
+            build/cpu-flusher/cpu-flusher.wps
