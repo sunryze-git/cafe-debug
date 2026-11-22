@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     let options = match args::parse(std::env::args().skip(1), environment_console) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("wiiu-debug: {message}\n\n{}", args::usage());
+            eprintln!("cafe-debug: {message}\n\n{}", args::usage());
             return ExitCode::from(2);
         }
     };
@@ -37,7 +37,7 @@ fn main() -> ExitCode {
         return match run::run(&options.console, run_options) {
             Ok(code) => ExitCode::from(code),
             Err(message) => {
-                eprintln!("wiiu-debug: {message}");
+                eprintln!("cafe-debug: {message}");
                 ExitCode::FAILURE
             }
         };
@@ -64,7 +64,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(message) => {
-                eprintln!("wiiu-debug: launch: {message}");
+                eprintln!("cafe-debug: launch: {message}");
                 ExitCode::FAILURE
             }
         };
@@ -73,7 +73,7 @@ fn main() -> ExitCode {
         return match bsp::list() {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
-                eprintln!("wiiu-debug: {message}");
+                eprintln!("cafe-debug: {message}");
                 ExitCode::FAILURE
             }
         };
@@ -81,7 +81,7 @@ fn main() -> ExitCode {
     match run(&options.console, options.command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("wiiu-debug: {message}");
+            eprintln!("cafe-debug: {message}");
             ExitCode::FAILURE
         }
     }

@@ -38,7 +38,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Wii U Development Utility".into()),
+                    title: Some("Cafe Debug".into()),
                     ..Default::default()
                 }),
                 ..Default::default()

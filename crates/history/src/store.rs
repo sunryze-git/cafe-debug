@@ -48,7 +48,7 @@ impl Store {
         Store { root }
     }
 
-    /// The store in the default place (`$XDG_DATA_HOME/wiiu-debug/sessions`)
+    /// The store in the default place (`$XDG_DATA_HOME/cafe-debug/sessions`)
     pub fn standard() -> Store {
         Store::new(default_root())
     }

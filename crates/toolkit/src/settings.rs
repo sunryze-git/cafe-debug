@@ -52,7 +52,7 @@ fn path() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
-    root.join("wiiu-debug/toolkit.json")
+    history::product_directory(&root).join("toolkit.json")
 }
 
 impl Settings {

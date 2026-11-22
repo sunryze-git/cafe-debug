@@ -11,7 +11,7 @@ pub use runner::RunOptions;
 
 pub fn usage() -> String {
     format!("\
-usage: wiiu-debug [--console ADDR] <command>
+usage: cafe-debug [--console ADDR] <command>
 
 commands:
   info                           the agent's name, protocol version and crash count

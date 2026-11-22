@@ -12,7 +12,7 @@
 #ifndef AGENT_BUILD_ID
 #define AGENT_BUILD_ID "development"
 #endif
-#define AGENT_NAME "wiiu-debug iosu agent build:" AGENT_BUILD_ID
+#define AGENT_NAME "cafe-debug iosu agent build:" AGENT_BUILD_ID
 #define LISTEN_BACKLOG 1
 #define POLL_US 10000
 #define RETRY_US 1000000

@@ -1,11 +1,11 @@
 [package]
 name = "toolkit"
-description = "The Wii U debug toolkit desktop application"
+description = "The cafe-debug desktop application"
 edition.workspace = true
 version.workspace = true
 
 [[bin]]
-name = "wiiu-debug-toolkit"
+name = "cafe-debug-toolkit"
 path = "src/main.rs"
 
 [dependencies]

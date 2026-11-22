@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-const AGENT_PREFIX: &str = "wiiu-debug iosu agent build:";
+const AGENT_PREFIX: &str = "cafe-debug iosu agent build:";
+/// The names agents gave before the toolkit was called cafe-debug
+const OLD_AGENT_PREFIX: &str = "wiiu-debug iosu agent build:";
+const OLD_UNVERSIONED_AGENT: &str = "wiiu-debug iosu agent";
 
 #[derive(Clone, Deserialize)]
 pub struct Package {
@@ -16,7 +19,9 @@ pub struct Package {
 }
 
 pub fn build_id(name: &str) -> Option<&str> {
-    name.strip_prefix(AGENT_PREFIX).filter(|id| valid_hash(id))
+    name.strip_prefix(AGENT_PREFIX)
+        .or_else(|| name.strip_prefix(OLD_AGENT_PREFIX))
+        .filter(|id| valid_hash(id))
 }
 
 fn valid_hash(value: &str) -> bool {
@@ -108,7 +113,7 @@ impl Package {
     pub fn status(&self, name: &str) -> &'static str {
         if build_id(name) == Some(self.build_id.as_str()) {
             "Agent matches the bundled update"
-        } else if name == "wiiu-debug iosu agent" {
+        } else if name == OLD_UNVERSIONED_AGENT {
             "Update available for this older agent"
         } else if build_id(name).is_some() {
             "A different agent build is installed"
@@ -118,7 +123,7 @@ impl Package {
     }
 
     pub fn can_update(&self, name: &str) -> bool {
-        name == "wiiu-debug iosu agent" || build_id(name).is_some_and(|id| id != self.build_id)
+        name == OLD_UNVERSIONED_AGENT || build_id(name).is_some_and(|id| id != self.build_id)
     }
 
     pub fn marker(&self) -> String {
@@ -139,11 +144,13 @@ mod tests {
             module_sha256: "c".repeat(64),
             installer: PathBuf::new(),
         };
-        assert!(package.can_update("wiiu-debug iosu agent"));
+        assert!(package.can_update(OLD_UNVERSIONED_AGENT));
+        assert!(package.can_update(&format!("{OLD_AGENT_PREFIX}{}", "d".repeat(64))));
+        assert!(!package.can_update(&format!("{OLD_AGENT_PREFIX}{}", package.build_id)));
         assert!(!package.can_update(&format!("{AGENT_PREFIX}{}", package.build_id)));
         assert!(package.can_update(&format!("{AGENT_PREFIX}{}", "d".repeat(64))));
         assert!(!package.can_update("unrecognized agent"));
-        assert!(!package.can_update("wiiu-debug iosu agent build:development"));
+        assert!(!package.can_update("cafe-debug iosu agent build:development"));
     }
 
     #[test]

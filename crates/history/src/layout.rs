@@ -9,8 +9,8 @@ pub const PROGRAM_FILE: &str = "program.log";
 pub const SESSION_FILE: &str = "session.json";
 pub const CRASH_DIRECTORY: &str = "crashes";
 
-/// The directory sessions are kept in: `$XDG_DATA_HOME/wiiu-debug/sessions`, else
-/// `~/.local/share/wiiu-debug/sessions`
+/// The directory sessions are kept in: `$XDG_DATA_HOME/cafe-debug/sessions`, else
+/// `~/.local/share/cafe-debug/sessions`
 pub fn default_root() -> PathBuf {
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|path| !path.is_empty())
@@ -21,7 +21,18 @@ pub fn default_root() -> PathBuf {
                 .unwrap_or_default();
             home.join(".local/share")
         });
-    data.join("wiiu-debug/sessions")
+    product_directory(&data).join("sessions")
+}
+
+/// `parent/cafe-debug`. A `parent/wiiu-debug` left by releases before the rename is moved there
+/// first, so recorded sessions and settings carry over.
+pub fn product_directory(parent: &Path) -> PathBuf {
+    let directory = parent.join("cafe-debug");
+    let old = parent.join("wiiu-debug");
+    if !directory.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, &directory);
+    }
+    directory
 }
 
 /// The console's fatal log archive is kept beside the sessions, in `archive/<console address>`
@@ -88,23 +99,37 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_from_before_the_rename_is_moved_once() {
+        let parent = std::env::temp_dir().join(format!("cafe-debug-layout-{}", std::process::id()));
+        std::fs::create_dir_all(parent.join("wiiu-debug/sessions")).unwrap();
+        let directory = product_directory(&parent);
+        assert_eq!(directory, parent.join("cafe-debug"));
+        assert!(directory.join("sessions").is_dir());
+        assert!(!parent.join("wiiu-debug").exists());
+        std::fs::create_dir_all(parent.join("wiiu-debug")).unwrap();
+        product_directory(&parent);
+        assert!(parent.join("wiiu-debug").is_dir());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
     fn the_archive_is_kept_beside_the_sessions_by_console_address() {
-        let root = Path::new("/data/wiiu-debug/sessions");
+        let root = Path::new("/data/cafe-debug/sessions");
         assert_eq!(
             archive_directory(root, "192.168.1.20"),
-            Path::new("/data/wiiu-debug/archive/192.168.1.20")
+            Path::new("/data/cafe-debug/archive/192.168.1.20")
         );
         assert_eq!(
             archive_directory(root, " host:7970 "),
-            Path::new("/data/wiiu-debug/archive/host_7970")
+            Path::new("/data/cafe-debug/archive/host_7970")
         );
         assert_eq!(
             archive_directory(root, "../x"),
-            Path::new("/data/wiiu-debug/archive/_x")
+            Path::new("/data/cafe-debug/archive/_x")
         );
         assert_eq!(
             archive_directory(root, ""),
-            Path::new("/data/wiiu-debug/archive/console")
+            Path::new("/data/cafe-debug/archive/console")
         );
     }
 

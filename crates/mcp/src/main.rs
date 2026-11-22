@@ -35,7 +35,7 @@ fn main() {
                 continue;
             }
             Err(LineReadError::Io(error)) => {
-                eprintln!("wiiu-debug-mcp: stdin: {error}");
+                eprintln!("cafe-debug-mcp: stdin: {error}");
                 break;
             }
         };
@@ -159,7 +159,7 @@ fn handle_one(request: Value) -> Option<Value> {
                 json!({
                     "protocolVersion": MCP_VERSION,
                     "capabilities": {"tools": {"listChanged": false}},
-                    "serverInfo": {"name": "wiiu-debug", "version": env!("CARGO_PKG_VERSION")}
+                    "serverInfo": {"name": "cafe-debug", "version": env!("CARGO_PKG_VERSION")}
                 }),
             )
         }),
@@ -895,7 +895,7 @@ mod tests {
     fn initialize_advertises_mcp_tools() {
         let response = handle(json!({"jsonrpc":"2.0", "id":1, "method":"initialize"})).unwrap();
         assert_eq!(response["result"]["protocolVersion"], MCP_VERSION);
-        assert_eq!(response["result"]["serverInfo"]["name"], "wiiu-debug");
+        assert_eq!(response["result"]["serverInfo"]["name"], "cafe-debug");
     }
 
     #[test]
@@ -1183,7 +1183,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let directory =
-            std::env::temp_dir().join(format!("wiiu-debug-mcp-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("cafe-debug-mcp-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&directory).unwrap();
         directory
     }

@@ -29,7 +29,7 @@ fn serve(mut reply: impl FnMut(&Request) -> Message + Send + 'static) -> Mock {
 }
 
 fn wiiu_debug(console: &str, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wiiu-debug"))
+    Command::new(env!("CARGO_BIN_EXE_cafe-debug"))
         .args(["--console", console])
         .args(arguments)
         .output()

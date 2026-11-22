@@ -10,7 +10,7 @@ mod stamp;
 mod store;
 
 pub use archive::{ArchiveCrash, is_archive_name, write_file as write_archive_file};
-pub use layout::default_root;
+pub use layout::{default_root, product_directory};
 pub use record::{CrashRecord, ProgramRecord, SessionInfo, StoredCrash};
 pub use recorder::Recorder;
 pub use stamp::Stamp;

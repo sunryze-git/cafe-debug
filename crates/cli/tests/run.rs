@@ -21,7 +21,7 @@ impl TempDir {
             .unwrap()
             .as_nanos();
         let path =
-            std::env::temp_dir().join(format!("wiiu-debug-run-{}-{unique}", std::process::id()));
+            std::env::temp_dir().join(format!("cafe-debug-run-{}-{unique}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -266,7 +266,7 @@ fn run_cli(
     settle_seconds: &str,
 ) -> Child {
     let program_port = program_port.to_string();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_wiiu-debug"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cafe-debug"));
     command
         .args([
             "--console",

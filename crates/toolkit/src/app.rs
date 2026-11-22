@@ -1620,7 +1620,7 @@ impl Toolkit {
                         gpui::rgb(0xffffff),
                     ))
                     .child(div().text_size(px(25.)).child(if self.menu_open {
-                        "Wii U Toolkit"
+                        "Cafe Debug"
                     } else {
                         self.tab.title()
                     })),

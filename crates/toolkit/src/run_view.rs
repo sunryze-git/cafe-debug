@@ -1,4 +1,4 @@
-//! Browse the bounded result bundles produced by `wiiu-debug run`.
+//! Browse the bounded result bundles produced by `cafe-debug run`.
 
 use std::fs::{self, File};
 use std::io::Read;
