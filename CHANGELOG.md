@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.1.0] - 2026-11-22
+
+The first release.
+
+### Added
+
+- IOSU agent, a thread in IOS-MCP installed at every boot by a fork of MochaPayload that replaces
+  Aroma's `00_mocha.rpx` setup module.
+- Crash screen on the TV and the GamePad after a PowerPC crash, with the crash kind, location,
+  stack trace and registers, drawn in the Spleen font.
+- After a crash: TV and GamePad audio is silenced, the notification LED alternates blue and red,
+  and POWER turns the console off once the system has stored the crash log.
+- TCP protocol on port 7970 that keeps answering after a crash: agent info, crash report, memory
+  reads and writes within fixed ranges, thread search, the console's fatal log archive, SD card
+  listing and reads, BSP reads from a fixed catalog, LED control, per-core CPU idle times, restart
+  and power off.
+- `cafe-debug` command line tool: `info`, `regions`, `led`, `cpu`, `read`, `write`, `threads`,
+  `crash`, `restart`, `archive`, `sd`, `bsp`, `launch`, `watch` and `run`.
+- `cafe-debug-toolkit` desktop app with Dashboard, Launch, Terminal, Inspect, Files and History
+  areas: live system and program logs with filters and shell commands, crash reports with source
+  lines from an ELF, memory viewer, CPU, clock and fan state monitor, BSP readings, LED control,
+  frame captures from instrumented applications, SD browser, recorded sessions and crashes, and the
+  console's crash archive.
+- Console controls in the desktop app: reset, power off, agent update from the bundled installer,
+  and starting Wii Mode.
+- `cafe-debug-mcp`, a stdio MCP server with 13 tools for AI clients.
+- Built-in WIILOAD uploader and run-and-wait: upload a `.wuhb` or `.rpx`, capture its logs, wait for
+  a log marker, and save the result, logs and any crash in a run folder.
+- Optional `cpu-flusher` Aroma plugin that keeps the CPU readings accurate.
+- Release archives for Linux x86_64 and macOS arm64, and an SD card zip.

@@ -1,0 +1,250 @@
+# Agent protocol
+
+The IOSU agent listens on TCP port 7970 of the console and serves one client at a time. The PC side
+of the protocol is `crates/protocol` (`frame.rs`, `message.rs`, `client.rs`); the agent side is
+`console/agent/protocol.h` and `console/agent/server.c`. This page describes protocol version 1.
+
+The console's log output does not use this connection. The PC sends a beacon to UDP 4445 of the
+console, the console connects back to TCP 7965 with its system log, and programs send their own log to
+UDP 4405 on the PC (see [toolkit.md](toolkit.md#logs)).
+
+## Frames
+
+Every message is a frame: an 8-byte header followed by `length` bytes of payload. All numbers are
+big-endian.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | magic `0x5744` ("WD") |
+| 2 | 1 | protocol version, 1 |
+| 3 | 1 | message type |
+| 4 | 4 | payload length, at most `0x10010` |
+
+The PC sends requests. The agent answers each request with exactly one reply, whose type is the
+request type with bit 7 set (`0x01` is answered by `0x81`, and so on), or with an `Error` message.
+The agent also sends `Crash` events on its own.
+
+## Requests and replies
+
+`u8`, `u16`, `u32` and `u64` are unsigned, `i32` is signed. "Name" and "path" fields are a `u8`
+length followed by that many bytes, with no terminator.
+
+| Request | Request payload | Reply | Reply payload |
+|---|---|---|---|
+| `0x01` Hello | none | `0x81` | `u16` protocol version, `u16` 0, then the agent's name in ASCII |
+| `0x02` ReadMemory | `u32` address, `u32` length (at most `0x10000`) | `0x82` | `u32` status (0 read, 1 refused), then on status 0 exactly `length` bytes |
+| `0x03` CrashReport | none | `0x83` | `u32` crash number since the agent started (0: none yet), then the system log text the agent saved for it (at most 12 KiB) |
+| `0x04` Restart | none | `0x84` | none. The agent then closes the connection and restarts the console with `IOS_Shutdown(1)` |
+| `0x05` ListSystemLogs | none | `0x85` | `u32` status, `u32` count, then per file: `u32` size, the 8-byte created and 8-byte modified words of the directory entry, and the name. At most 256 files |
+| `0x06` ReadSystemLog | `u32` offset, `u32` length (at most `0x10000`), name | `0x86` | `u32` status, then on status 0 the bytes read, fewer than asked at the end of the file |
+| `0x07` MemoryRegions | none | `0x87` | `u32` count, then per range: `u32` start, `u32` end (exclusive), `u32` read method (0 kernel read32, 1 MCP loads) |
+| `0x08` LedStatus | none | `0x88` | `u32` state (0 waiting, 1 starting, 2 alternating, 3 failed), `i32` last error, `u32` verified transitions, `u32` last verified LED byte (0 to 255) |
+| `0x09` ListSd | `u32` offset, `u16` limit (must be 16), path | `0x89` | `u32` status, `u32` next offset (`0xffffffff` at the end), `u32` count (at most 16), then per entry: `u32` size, `u32` directory flag (0 or 1), name |
+| `0x0a` ReadSd | `u32` offset, `u32` length (at most `0x10000`), path | `0x8a` | `u32` status; on status 0, `u32` size of the whole file, then the bytes read, fewer at the end of the file |
+| `0x0b` ReadBsp | `u32` attribute ID | `0x8b` | `i32` BSP status; on status 0, the attribute's bytes (exactly its catalog size) |
+| `0x0c` PulseLed | `u32` LED byte (`0x00` to `0x3f`), `u32` duration in ms (100 to 5000, or 0 to hold until restored) | `0x8c` | `i32` status, `u32` ticket (0 unless status is 0) |
+| `0x0d` BspLedStatus | none | `0x8d` | `u32` ticket, `u32` state, `i32` last error, `u32` requested byte, `u32` original byte, `u32` requested duration in ms |
+| `0x0e` PowerOff | none | `0x8e` | none. The agent then closes the connection and turns the console off with `IOS_Shutdown(0)` |
+| `0x0f` CpuTimes | none | `0x8f` | `u32` count (3), then per core 20 bytes: `u32` status, `u64` idle ticks, `u64` idle start time |
+| `0x10` RestoreLed | `u32` ticket | `0x90` | `i32` status: 0 when the ticket's queued or active preview will restore the original byte, `-1004` otherwise |
+| `0x11` WriteMemory | `u32` address (4-byte aligned), `u32` length (4 to 64, a multiple of 4), then exactly that many bytes | `0x91` | `u32` status (0 written, 1 refused), then on status 0 the bytes read back after the write |
+| `0x12` FindThreads | `u32` start, `u32` end (exclusive), `u32` maximum count (1 to 256) | `0x92` | `u32` status (0 scanned, 1 refused), `u32` next, `u32` count, then `count` `u32` thread addresses in ascending order |
+
+Messages the agent sends without a request:
+
+| Type | Payload | When |
+|---|---|---|
+| `0xc1` Crash | `u32` crash number | The crash screen has drawn a new crash; `CrashReport` returns its text |
+| `0xff` Error | `u32` code | The agent cannot answer a request (see [Bad requests](#bad-requests)) |
+
+A `Crash` event reaches only the client that is connected when the crash screen draws the crash. When
+a client connects, the agent treats the current crash number as already announced, so a client that
+connects later reads `CrashReport` instead.
+
+## Status codes
+
+| Reply | Status |
+|---|---|
+| ReadMemory, WriteMemory, FindThreads | 0 success, 1 refused. A refused reply carries only the status (FindThreads may also send `next` = start and count 0) |
+| ListSystemLogs, ReadSystemLog | 0 success, 1 refused name, any other value is the console file system's (FSA) status |
+| ListSd, ReadSd | 0 success, 1 refused path, any other value is the FSA status. A failed list has next offset `0xffffffff` and count 0; a failed read carries only the status |
+| ReadBsp | 0 success, `-1002` unknown attribute, other nonzero values are the BSP service's errors |
+| PulseLed, RestoreLed, BspLedStatus error | `-1003` busy (a preview is queued or active), `-1004` invalid value, duration or ticket, `-1005` unavailable after a crash or a failed LED worker |
+| LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
+| CpuTimes, per core | 0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable. Ticks are 0 unless the status is 0 |
+| Error code | 1 unknown type, 2 bad length, 3 bad magic or version |
+
+BspLedStatus states: 0 idle, 1 queued, 2 active, 3 restored, 4 failed, 5 cancelled. The original byte
+is valid once the LED worker has read it, so a preview cancelled or restored before it started can
+report 0 there. Tickets skip 0 when they wrap.
+
+## Memory access
+
+Addresses are physical addresses in IOSU's view, not Cafe OS effective addresses. To inspect an
+application buffer, get its physical address with `OSEffectiveToPhysical` on the PowerPC and flush it
+with `DCFlushRange` before reading it through the agent. Reads are not an atomic snapshot.
+
+### Readable ranges
+
+`ReadMemory` refuses anything outside these ranges, because a read of unmapped memory makes IOSU
+panic and loses the state the read was meant to show:
+
+| Range (end exclusive) | Contents | Read with |
+|---|---|---|
+| `0x00000000..0x02000000` | MEM1 | the IOSU kernel's 32-bit read |
+| `0x14000000..0x1d000000` | MEM2, the PowerPC's region below the IOS heap | MCP's own loads |
+| `0x50000000..0x90000000` | MEM2, the foreground program's 1 GiB | MCP's own loads |
+
+A read must lie inside one range; a read that crosses a boundary is refused. A length of 0 inside a
+range returns no bytes. `MemoryRegions` returns this table without reading the ranges. The client
+rejects truncated replies, wrong counts, empty or reversed ranges and unknown methods.
+
+### Writable ranges
+
+`WriteMemory` has its own table, which holds only the PowerPC application area,
+`0x50000000..0x90000000`. The whole `[address, address + length)` must lie inside it, the address must
+be 4-byte aligned and the length 4 to 64 bytes in whole words; anything else is answered with status 1.
+A payload whose size does not match its length field is answered with error 2.
+
+The agent stores each word, flushes the IOSU data cache over the written lines so the bytes reach RAM,
+then invalidates the lines and reads the range back into the reply. The PowerPC's caches are not
+touched, so a PowerPC core can keep using a stale cached copy of the line until it is evicted. The
+read-back shows what IOSU sees, not proof that the program sees the new bytes. The client refuses a
+write of the wrong shape before sending it.
+
+### Finding threads
+
+`FindThreads` scans `[start, end)` for the word `0x74487244` ("tHrD"), the tag at offset `0x320` of an
+`OSThread`, at 4-byte aligned addresses `p` with `p - 0x320 >= start`, and reports `p - 0x320`. Both
+bounds must be 4-byte aligned, the span at most 64 MiB (`0x04000000`), and the range must lie inside one
+readable range that is read with MCP loads (not MEM1). The agent yields to MCP's other threads after
+every 1 MiB scanned. It stops after the requested count; `next` is then the first address not yet
+scanned, or `end` when the whole range was scanned.
+
+A scan does not report a thread whose tag lies past where it stopped, and a scan that starts at `next`
+skips a thread that begins before it. The CLI therefore resumes `0x320` bytes before `next`. The tag word
+also occurs in data that is not a thread, so callers filter the results (see `threads` in
+[cli.md](cli.md#threads)).
+
+## Files
+
+### The fatal log archive
+
+IOS-MCP keeps the logs of fatal errors in `/vol/system/logs`: `<n>.log` and `<n>.dsc`, with `n` the
+console's lifetime count of fatal errors modulo 100, and `meta.bin`, which holds the count as a
+big-endian `u32`. Only the last 100 crashes are kept.
+
+- `ListSystemLogs` lists the regular files whose names `ReadSystemLog` accepts.
+- `ReadSystemLog` accepts `meta.bin` and `<digits>.log` or `<digits>.dsc` with 1 to 3 digits, nothing
+  else. The agent builds the path itself. Any other name is answered with status 1.
+- The time words are passed on as the file system returns them; their unit and epoch are not known.
+- Both requests open `/dev/fsa` for the request and close it and every handle afterwards. They open
+  files with mode `"r"` and send only the FSA commands that open, read and close directories and files,
+  `StatFile` and `SetPosFile`.
+
+### Storage
+
+`ListSd` and `ReadSd` read files below these roots, read-only:
+
+| Root | Storage |
+|---|---|
+| `/vol/external01` | SD card |
+| `/vol/storage_mlc01` | Internal storage (MLC) |
+| `/vol/storage_usb01` | USB storage |
+| `/vol/system` | System files |
+| `/vol/system_slc` | System storage (SLC) |
+| `/vol/storage_slccmpt01` | Wii storage |
+
+A path must be ASCII, at most 255 bytes, start with one of the roots, and have no empty, `.` or `..`
+components, backslashes or control bytes. A path ending in `/` is refused. Entries whose names fall
+outside printable ASCII, or contain `/` or `\`, are left out of listings. A listing makes at most 1024
+directory reads, then one more to check for the end; a longer folder returns an error.
+
+Pagination reopens the folder and skips the earlier entries, so a folder that changes between pages can
+show duplicates or omissions. Size checks across chunks cannot detect a change that keeps the size.
+
+`/vol/external01` is mounted only for PowerPC processes. The agent reads the SD card through
+MochaPayload's own mount in MCP, `/vol/storage_iosu_homebrew`, and mounts it there itself if it is
+missing. Paths on the wire stay `/vol/external01`. Agents built before the other roots were added
+answer them with status 1. The agent never writes, renames or deletes files.
+
+## Hardware (BSP)
+
+`ReadBsp` reads one attribute of a fixed catalog through `/dev/bsp` (`console/agent/bsp.c`,
+`protocol::BspAttribute`). There is no generic BSP access, and no request sets fans, clocks, power,
+EEPROM or boot state.
+
+| ID | Name | BSP attribute | Bytes |
+|---|---|---|---|
+| 1 | `board_revision` | `Sys/BoardRevision` | 2 |
+| 2 | `asic_revision` | `Sys/ASICRevision` | 8 |
+| 3 | `device_presence` | `Sys/devicePresence` | 4 |
+| 4 | `power_mode` | `Sys/powerMode` | 4 |
+| 5 | `iop_clock` | `Sys/iopClock` | 8 |
+| 6 | `cpu_util` | `Sys/cpuUtil` | 4 |
+| 7 | `smc_revision` | `SMC/ProgramRevision` | 1 |
+| 8 | `notification_led` | `SMC/NotificationLED` | 1 |
+| 9 | `rtc_revision` | `RTC/RTC_REVISION` | 4 |
+| 10 | `rtc_counter` | `RTC/RTC_COUNTER` | 4 |
+| 11 | `rtc_low_battery` | `RTC/LOW_BATT` | 4 |
+| 12 | `ppc_summary` | `PPC[0]/Summary` (cached) | 16 |
+| 13 | `ppc_core0_properties` | `PPC[0]/CoreProperties` (cached) | 21 |
+| 14 | `ppc_core1_properties` | `PPC[1]/CoreProperties` (cached) | 21 |
+| 15 | `ppc_core2_properties` | `PPC[2]/CoreProperties` (cached) | 21 |
+| 16 | `os_version` | `Sys/osVer` | 148 |
+| 17 | `system_clock` | `Sys/ClockInfo` | 8 |
+| 18 | `fan_mode` | `GPIO/FanSpeed` | 4 |
+| 19 | `fan_power` | `GPIO/FanPower` | 4 |
+
+Values are raw bytes. `system_clock` is the `Sys/ClockInfo` result, not an Espresso CPU or GPU
+frequency. `fan_mode` and `fan_power` are GPIO control states, not measured fan speed. No temperature
+reading is exposed.
+
+### Notification LED previews
+
+`PulseLed` queues a change of the notification LED to the agent's LED worker. The byte's bits are blue
+on `0x20`, blue blink `0x10`, red on `0x08`, red blink `0x04`, orange on `0x02` and orange blink `0x01`
+(the layout documented on wiiubrew); a blink shows only with its color bit set. The worker saves the
+original byte, writes and reads back the requested byte, then restores and verifies the original when
+the duration ends. Duration 0 holds the byte until `RestoreLed` with the preview's ticket, which also
+ends a timed preview early; a queued preview that is restored is never written. Only one preview can be
+queued or active at a time. A crash cancels the preview, because crash indication takes priority. A BSP
+failure disables further LED writes after one attempt to restore the original byte. The worker runs
+independently of the client connection.
+
+`LedStatus` reports the crash LED, which alternates blue and red every 500 ms after a PowerPC crash
+(see [console/agent/README.md](../console/agent/README.md)).
+
+## CPU times
+
+`CpuTimes` returns, for each of the three PowerPC cores, the idle time Cafe OS accumulates in the idle
+contexts it keeps in coreinit's data. The agent finds them by their tag `iDlEcNtX` and reads them
+through the application-area range; it writes nothing. Ticks are in PowerPC timebase units,
+62,156,250 Hz. Idle ticks cover finished idle periods; the idle start time is nonzero while the core's
+idle loop is running. The agent has no PowerPC clock, so callers measure elapsed time with their own
+clock between replies (`protocol::CpuMeter`).
+
+The idle contexts live in the PowerPC's write-back cache, which IOSU does not see. The values are
+current while something writes those lines back to RAM; under a light application they can be stale.
+The optional `cpu-flusher` Aroma plugin writes them back every 100 ms.
+
+A core reports a nonzero status while its contexts cannot be read, for example briefly while the
+foreground application changes.
+
+## Bad requests
+
+- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog` or `ReadSd`
+  length above `0x10000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
+  `Error` and keeps the connection.
+- Bad magic or version: the agent answers `Error` code 3 and closes the connection. A payload length
+  above `0x10010`: `Error` code 2, then it closes the connection, since it cannot find the next frame.
+
+## Compatibility
+
+Requests were added over time. An agent that predates a request answers it with `Error` code 1 (unknown
+type) and keeps the connection, so clients can probe optional features. The CLI reports this as "this
+agent needs an updated toolkit MochaPayload".
+
+The Hello name has the form `cafe-debug iosu agent build:<build id>`, where the build ID is the SHA-256
+fingerprint of the `console/agent` and `console/mochapayload` sources (`scripts/agent-build-id.py`). It
+does not change with the protocol version, and it does not order builds.

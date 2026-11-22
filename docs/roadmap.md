@@ -1,51 +1,93 @@
 # Roadmap
 
-The order in which the toolkit is built, as slices that each work end to end. Tool names are the rows
-of `tools.md`; `app.md` describes what exists.
+Cafe Debug aims to be a complete development and debugging toolkit for the Wii U: a desktop app that
+connects to a console and gives low-level remote control and inspection of the whole system, and an MCP
+server so AI agents and scripts can do the same through the same functions. It works below any one
+program, from IOSU, so it keeps working when Cafe OS has crashed.
 
-| # | Slice | Implements | Status |
-|---|---|---|---|
-| 1 | Crash screen | Crash screen, Keep IOSU alive, Safety net: drawn by the agent in IOS-MCP, installed at every boot by the MochaPayload fork | done |
-| 2 | Silence after a crash | Silence after a crash | TV done (I2S5 reset); GamePad I2S3 reset found 2026-11-21, crash test pending |
-| 3 | Agent connection | Own network channel, Post-mortem (memory), Dump, Power control: the agent's TCP server and the `wiiu-debug` command line | done |
-| 4 | Desktop app | Crash report, Memory viewer, Unified log (reading `console_logs.py`'s files): the GPUI app | done |
-| 5 | Design and logs | The app's design standard (`design.md`) on every view; Unified log with the app's own receiver: each line's origin, subsystem, uptime and wall time, level, repeats collapsed, filters | done |
-| 6 | History | Recording, Crash history, Lifetime crash archive: each console boot recorded, the History tab, the console's last 100 fatal logs read through the agent | done |
-| 7 | MCP server | MCP server, Scripting, Run and wait: the same functions for AI agents and scripts | CLI, desktop and stdio MCP server implemented; all 13 MCP tools and the native uploader exercised on the console on 2026-11-21 (`build/mcp-validation/2026-11-21`); no permission tiers |
-| 8 | Post-mortem threads | Post-mortem (saved thread contexts), Live call stacks, Crash dump file | |
-| 9 | Hangs and IOSU failures | Hang detector, IOSU panic screen, Restart countdown | |
-| 10 | Live inspector | Process list, Loaded modules, Thread list, Budgets, Heap inspector, Core use: a PowerPC module reporting through the app | |
-| 11 | Performance | Frame timeline, Zones, Sampling profiler, Performance counters | Capture viewer, instrumented live streams and memory graphs implemented; verified per-core CPU utilization, arbitrary-title collection, GPU timing, sampling and counters remain open. See `app.md` and the slice 11 checkpoints in `research.md` |
-| 12 | Debugger | GDB bridge, Breakpoints, Stepping, Disassembly and source | |
-| 13 | Graphics, audio and input | Screen capture, Frame capture, Voice list, Input viewer and injection | |
-| 14 | Recovery | Restart only the PowerPC | research |
+This page lists what exists and what is planned. The plans have no dates.
 
-Slices are built in bounded stages. The current request authorizes continuing offline development
-across stages. Live hardware work still follows the console preflight rules. Slices 5 to 10 hold the tools
-that would have saved the most time in the Celeste port: the crash report and post-mortem, the unified
-log, budgets and heaps, the frame timeline, and run-and-wait.
+## Current features
 
-The crash LED requested on 2026-11-13 is implemented and installed: a separate IOSU thread
-alternates blue/red every 500 ms after a PowerPC crash. A bounded test verified restoration,
-and the installed worker was tested with the existing crash sample. The user confirmed visible
-alternation. `wiiu-debug led` reports state and verified transitions. The
-[controller research](architecture/research-groups/12-system-controllers.md#10-toolkit-crash-led-investigation-2026-11-13)
-records minute's color definitions, the BSP interface and the hardware results.
+- Crash screen. The agent, a thread in IOS-MCP installed at every boot by the MochaPayload fork, draws a
+  crash report on the TV and GamePad after a PowerPC crash, silences the repeating audio, alternates the
+  notification LED blue and red, and turns the console off on a press of POWER.
+- A connection that survives PowerPC crashes. The agent's TCP server on port 7970 answers before and
+  after a crash ([protocol.md](protocol.md)).
+- Command line ([cli.md](cli.md)): console information, crash reports with source lines from the ELF,
+  memory reads and guarded writes, thread discovery, restart, the console's fatal log archive, read-only
+  storage access, BSP hardware readings, notification LED previews, program launch and run-and-wait.
+- Desktop app ([toolkit.md](toolkit.md)): connection management, a unified system and program log with
+  filters and a command field, crash reports, recorded sessions and crash history, the console's fatal log
+  archive, a memory viewer, read-only file browsing and downloads, a monitor for CPU use, clocks, fan state
+  and the LED, frame capture views for instrumented programs, run-and-wait, agent updates and Wii Mode.
+- MCP server ([mcp.md](mcp.md)): 13 tools for inspection, storage downloads, BSP readings, LED previews,
+  program launch and run-and-wait.
+- Release packages for Linux x86_64 and macOS arm64, and a zip of the SD card files, built by CI.
 
-The desktop also supports opening saved raw crash logs, typed memory values with explicit byte order,
-literal text search and saved addresses. The stdio MCP server exposes inspection, launching, SD downloads
-and BSP queries/LED previews. Thread contexts and live process inspection remain separate roadmap work.
+## Planned
 
-## Development utility additions, 2026-11-14
+### Platforms
 
-| Feature | Source and host validation | Console validation |
-|---|---|---|
-| Built-in WIILOAD sender | Implemented in the shared runner; a loopback CLI run transferred 1 MiB, matched its marker and saved a successful result | WIILOAD 0.4 sender ran the verified module installer |
-| AI tools | Stdio MCP server exposes inspection, program runs and SD listing/download | MCP system-clock query succeeded on the deployed agent |
-| SD filesystem access | Agent protocol, CLI and Files workspace implement paginated listing and downloads | Reads measured after reboot on 2026-11-21 through MochaPayload's MCP mount; uploads and file management remain open |
-| Desktop design | Slate palette and scalable Geist/Geist Mono; checked at desktop and compact window sizes | Host interface only |
-| BSP hardware | 19 fixed read/query attributes, timed notification-LED preview with restoration, desktop Hardware workspace, CLI and MCP tools | All 19 reads succeeded on the deployed agent; timed, held and early-restored LED previews measured with readback on 2026-11-21 |
-| Telemetry graphs | Explicit monitoring of bus-clock reference and fan control state, timestamped graph history and gaps | Live bus reference 248.625 MHz and fan state displayed; temperature/RPM unavailable; CPU/GPU inference not implemented |
+- Windows support. `crates/runner` and `crates/logs` use Unix-only APIs (process groups, FIFOs, socket
+  options) that need Windows equivalents.
+- Console discovery on the local network, showing which consoles answer.
 
-Later research-dependent slices remain open. Host tests and interface screenshots do not establish
-post-mortem thread access, live profiling, PPC-only recovery or other unimplemented console behavior.
+### Crashes and hangs
+
+- Saved thread contexts after a crash: registers and call stacks of every thread, not only the crashed
+  one, and memory around the faulting instruction.
+- Crash dump files: a whole crash (memory regions, threads, logs, modules) saved to the PC and opened
+  later like a core file.
+- A hang detector that notices a PowerPC that stops and an IOSU that stops, and says which.
+- An IOSU panic screen, and a report at the next boot of the panic line the system log keeps across the
+  reset.
+- A restart countdown on the crash screen that a GamePad button cancels.
+- Restarting only the PowerPC side instead of the whole console.
+- Catching more kinds of failure: aborts and panics (`OSFatal`, `KeAppPanic`), system fatal errors with an
+  error screen, and hard locks.
+
+### Live inspection
+
+A PowerPC module reporting through the app, for what IOSU cannot see on its own:
+
+- Process list and loaded modules (every RPX and RPL with its load addresses, imports and exports).
+- Thread list of every process with state, priority, core affinity and what it waits on; live call
+  stacks; stack use; suspend and resume.
+- Memory budgets (code against the 64 MiB limit, MEM1, MEM2, GPU memory), a heap inspector and an
+  allocation tracker.
+- A memory map of each address space, memory search, and snapshots saved to disk.
+- Installed titles with a launcher, and a manager for Aroma plugins and modules.
+
+### Performance
+
+- Verified per-core CPU utilization for any title, without an instrumented build.
+- A sampling profiler with hot functions and flame graphs.
+- Named zones from a small client library, on a frame timeline with GPU time and missed vsyncs.
+- Espresso performance counters, IPC latency and file I/O timing.
+
+### Debugger
+
+- A GDB bridge, so GDB, LLDB or an IDE can connect through the app.
+- Breakpoints, hardware watchpoints, stepping and stopping all cores.
+- PowerPC disassembly with symbols and source lines, and variables shown by their DWARF types.
+
+### Graphics, audio and input
+
+- Screenshots and video of the TV and GamePad images, and GX2 frame capture with a texture and shader
+  viewer.
+- An AX voice list, DSP load, underrun reports and output capture.
+- An input viewer, and input injection and replay from the PC or a script.
+
+### Files and storage
+
+- Uploads, renames and deletes on the SD card, and folder synchronization with the PC.
+- Title content and save data browsing and backup.
+
+### Automation and safety
+
+- MCP tools for every function above, with permission tiers: read, change running state, change
+  persistent state.
+- Screenshots and input in scripts and run-and-wait, for hardware tests in CI.
+- Running the same build in Cemu and on the console and comparing logs, screenshots and timing.
+- An audit log of every action that changed the console, with who asked for it.
