@@ -18,7 +18,6 @@ crashes, with everything also available to scripts and AI agents. None of this h
 - A hang detector that notices a PowerPC that stops and an IOSU that stops, and says which.
 - An IOSU panic screen, and a report at the next boot of the panic line the system log keeps across the
   reset.
-- A restart countdown on the crash screen that a GamePad button cancels.
 - Restarting only the PowerPC side instead of the whole console.
 - Catching more kinds of failure: aborts and panics (`OSFatal`, `KeAppPanic`), system fatal errors with an
   error screen, and hard locks.
