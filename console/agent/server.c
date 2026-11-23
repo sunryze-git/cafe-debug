@@ -38,7 +38,9 @@
 #define SD_LIST_LIMIT 16
 #define SD_LIST_HEADER 7
 #define SD_READ_HEADER 9
-#define REQUEST_BUFFER (SD_READ_HEADER + MAX_SD_PATH)
+#define SD_WRITE_HEADER 9
+/* The longest request the buffer holds is a RenameSd with two paths */
+#define REQUEST_BUFFER (2 + 2 * MAX_SD_PATH)
 #define SD_ENTRY_MAX (4 + 4 + 1 + MAX_SD_PATH)
 #define SD_LIST_BUFFER (12 + SD_LIST_LIMIT * SD_ENTRY_MAX)
 
@@ -104,6 +106,7 @@ static uint8_t thread_reply[FIND_THREADS_HEADER + 4 * MAX_FIND_THREADS];
 /* The SD card as the PC names it; sd_path holds the request's path with it replaced by FSA_SD_VOLUME */
 static const char sd_root[] = "/vol/external01";
 static char sd_path[MAX_SD_PATH + sizeof FSA_SD_VOLUME - sizeof sd_root + 1];
+static char sd_rename_from[sizeof sd_path];
 static int sd_on_card;
 
 static const Range *find_in (const Range *ranges, uint32_t count, uint32_t address, uint32_t length)
@@ -829,7 +832,7 @@ static int handle_read_sd (int client, const uint8_t *payload, uint32_t length)
 	if (status)
 		return send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
 	int handle;
-	status = fsa_open_file (&fsa, sd_path, &handle);
+	status = fsa_open_file (&fsa, sd_path, "r", &handle);
 	int result;
 	if (status) {
 		result = send_with_word (client, REPLY_READ_SD, (uint32_t) status, 0);
@@ -871,6 +874,138 @@ static int handle_read_sd (int client, const uint8_t *payload, uint32_t length)
 	}
 	fsa_close (&fsa);
 	return result;
+}
+
+/* Changes are confined to the SD card, below its root */
+static int copy_sd_change_path (const uint8_t *bytes, uint32_t length)
+{
+	return length > sizeof sd_root - 1 && copy_sd_path (bytes, length) && sd_on_card;
+}
+
+/* Opens the file for a write at offset: a new or emptied file at 0, otherwise an append to a file of
+ * exactly that size. Returns LOG_REFUSED for any other offset. */
+static int open_for_write (Fsa *fsa, uint32_t offset, int *handle)
+{
+	int status = fsa_open_file (fsa, sd_path, offset ? "r+" : "w", handle);
+	if (status || !offset)
+		return status;
+	uint8_t stat[FSA_STAT_SIZE];
+	status = fsa_stat_file (fsa, *handle, stat);
+	if (!status && fsa_stat_word (stat, FSA_STAT_LENGTH) != offset)
+		status = LOG_REFUSED;
+	if (!status)
+		status = fsa_set_position (fsa, *handle, offset);
+	if (status)
+		fsa_close_file (fsa, *handle);
+	return status;
+}
+
+/* Receives the data that follows the path in chunks and writes each, and receives all of it even when
+ * the write fails, so that the next request starts where it should */
+static int handle_write_sd (int client, const uint8_t *payload, uint32_t path_length, uint32_t data_length)
+{
+	uint32_t offset = get_u32 (payload);
+	int status = copy_sd_change_path (payload + SD_WRITE_HEADER, path_length) ? 0 : LOG_REFUSED;
+	Fsa fsa = { 0 };
+	int handle = -1;
+	if (!status)
+		status = open_fsa_for_path (&fsa);
+	if (!status && (status = open_for_write (&fsa, offset, &handle)) != 0)
+		handle = -1;
+	uint8_t *data = shared_alloc (LOG_CHUNK);
+	if (!status && !data)
+		status = -1;
+	uint32_t written = 0;
+	int received = 0;
+	for (uint32_t left = data_length; left;) {
+		uint32_t part = left < LOG_CHUNK ? left : LOG_CHUNK;
+		if ((received = receive (client, data ? data : chunk, part)) < 0)
+			break;
+		left -= part;
+		if (status)
+			continue;
+		int count = fsa_write_file (&fsa, data, part, handle);
+		if (count != (int) part)
+			status = count < 0 ? count : -1;
+		else
+			written += part;
+	}
+	if (data)
+		shared_free (data);
+	if (handle >= 0) {
+		int closed = fsa_close_file (&fsa, handle);
+		if (!status)
+			status = closed;
+	}
+	if (fsa.buffer)
+		fsa_close (&fsa);
+	if (received < 0)
+		return -1;
+	uint8_t size[4];
+	put_u32 (size, status ? 0 : offset + written);
+	if (send_with_word (client, REPLY_WRITE_SD, (uint32_t) status, sizeof size) < 0)
+		return -1;
+	return net_send_all (client, size, sizeof size);
+}
+
+/* WriteSd's data follows its path and can be larger than the request buffer, so its handler receives it */
+static int receive_write_sd (int client, uint8_t *payload, uint32_t length)
+{
+	if (length < SD_WRITE_HEADER) {
+		if (receive (client, payload, length) < 0)
+			return -1;
+		return send_error (client, ERROR_BAD_LENGTH);
+	}
+	if (receive (client, payload, SD_WRITE_HEADER) < 0)
+		return -1;
+	uint32_t data_length = get_u32 (payload + 4);
+	uint32_t path_length = payload[8];
+	if (data_length > MAX_SD_WRITE || length != SD_WRITE_HEADER + path_length + data_length) {
+		if (discard (client, length - SD_WRITE_HEADER) < 0)
+			return -1;
+		return send_error (client, ERROR_BAD_LENGTH);
+	}
+	if (receive (client, payload + SD_WRITE_HEADER, path_length) < 0)
+		return -1;
+	return handle_write_sd (client, payload, path_length, data_length);
+}
+
+/* RemoveSd and MakeSdDirectory: one path, and a reply of only the status */
+static int handle_sd_path_change (int client, const uint8_t *payload, uint32_t length, uint8_t reply,
+				  int (*change) (Fsa *, const char *))
+{
+	if (!length || length != 1u + payload[0])
+		return send_error (client, ERROR_BAD_LENGTH);
+	if (!copy_sd_change_path (payload + 1, payload[0]))
+		return send_with_word (client, reply, LOG_REFUSED, 0);
+	Fsa fsa;
+	int status = open_fsa_for_path (&fsa);
+	if (!status) {
+		status = change (&fsa, sd_path);
+		fsa_close (&fsa);
+	}
+	return send_with_word (client, reply, (uint32_t) status, 0);
+}
+
+static int handle_rename_sd (int client, const uint8_t *payload, uint32_t length)
+{
+	if (!length || length < 2u + payload[0] || length != 2u + payload[0] + payload[1 + payload[0]])
+		return send_error (client, ERROR_BAD_LENGTH);
+	uint32_t from_length = payload[0];
+	const uint8_t *to = payload + 1 + from_length;
+	if (!copy_sd_change_path (payload + 1, from_length))
+		return send_with_word (client, REPLY_RENAME_SD, LOG_REFUSED, 0);
+	for (uint32_t i = 0; i < sizeof sd_path; i++)
+		sd_rename_from[i] = sd_path[i];
+	if (!copy_sd_change_path (to + 1, to[0]))
+		return send_with_word (client, REPLY_RENAME_SD, LOG_REFUSED, 0);
+	Fsa fsa;
+	int status = open_fsa_for_path (&fsa);
+	if (!status) {
+		status = fsa_rename (&fsa, sd_rename_from, sd_path);
+		fsa_close (&fsa);
+	}
+	return send_with_word (client, REPLY_RENAME_SD, (uint32_t) status, 0);
 }
 
 /* Lists the regular files with a name log_name_allowed accepts into log_list after its count word.
@@ -977,7 +1112,7 @@ static int handle_read_system_log (int client, const uint8_t *payload, uint32_t 
 	if (status)
 		return send_log_status (client, status);
 	int handle;
-	status = fsa_open_file (&fsa, log_path, &handle);
+	status = fsa_open_file (&fsa, log_path, "r", &handle);
 	if (status) {
 		result = send_log_status (client, status);
 	} else {
@@ -1013,6 +1148,12 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 						    : handle_read_memory (client, payload);
 	case REQUEST_WRITE_MEMORY:
 		return handle_write_memory (client, payload, length);
+	case REQUEST_REMOVE_SD:
+		return handle_sd_path_change (client, payload, length, REPLY_REMOVE_SD, fsa_remove);
+	case REQUEST_RENAME_SD:
+		return handle_rename_sd (client, payload, length);
+	case REQUEST_MAKE_SD_DIRECTORY:
+		return handle_sd_path_change (client, payload, length, REPLY_MAKE_SD_DIRECTORY, fsa_make_directory);
 	case REQUEST_FIND_THREADS:
 		return length != FIND_THREADS_LENGTH ? send_error (client, ERROR_BAD_LENGTH)
 						     : handle_find_threads (client, payload);
@@ -1065,6 +1206,11 @@ static void serve (int client)
 		if (length > MAX_PAYLOAD) {
 			send_error (client, ERROR_BAD_LENGTH);
 			return;
+		}
+		if (header[3] == REQUEST_WRITE_SD) {
+			if (receive_write_sd (client, payload, length) < 0)
+				return;
+			continue;
 		}
 		if (length <= sizeof payload) {
 			if (receive (client, payload, length) < 0)

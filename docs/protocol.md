@@ -49,6 +49,10 @@ length followed by that many bytes, with no terminator.
 | `0x10` RestoreLed | `u32` ticket | `0x90` | `i32` status: 0 when the ticket's queued or active preview will restore the original byte, `-1004` otherwise |
 | `0x11` WriteMemory | `u32` address (4-byte aligned), `u32` length (4 to 64, a multiple of 4), then exactly that many bytes | `0x91` | `u32` status (0 written, 1 refused), then on status 0 the bytes read back after the write |
 | `0x12` FindThreads | `u32` start, `u32` end (exclusive), `u32` maximum count (1 to 256) | `0x92` | `u32` status (0 scanned, 1 refused), `u32` next, `u32` count, then `count` `u32` thread addresses in ascending order |
+| `0x13` WriteSd | `u32` offset, `u32` length (at most `0x8000`), path, then exactly `length` data bytes | `0x93` | `u32` status, `u32` file size after the request (0 unless status is 0) |
+| `0x14` RemoveSd | path | `0x94` | `u32` status |
+| `0x15` RenameSd | old path, new path | `0x95` | `u32` status |
+| `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
 
 Messages the agent sends without a request:
 
@@ -68,6 +72,7 @@ connects later reads `CrashReport` instead.
 | ReadMemory, WriteMemory, FindThreads | 0 success, 1 refused. A refused reply carries only the status (FindThreads may also send `next` = start and count 0) |
 | ListSystemLogs, ReadSystemLog | 0 success, 1 refused name, any other value is the console file system's (FSA) status |
 | ListSd, ReadSd | 0 success, 1 refused path, any other value is the FSA status. A failed list has next offset `0xffffffff` and count 0; a failed read carries only the status |
+| WriteSd, RemoveSd, RenameSd, MakeSdDirectory | 0 success, 1 refused (a path that is not below `/vol/external01`, or for WriteSd an offset that is not the file's current size), any other value is the FSA status. A WriteSd reply has size 0 unless the status is 0 |
 | ReadBsp | 0 success, `-1002` unknown attribute, other nonzero values are the BSP service's errors |
 | PulseLed, RestoreLed, BspLedStatus error | `-1003` busy (a preview is queued or active), `-1004` invalid value, duration or ticket, `-1005` unavailable after a crash or a failed LED worker |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
@@ -166,7 +171,25 @@ show duplicates or omissions. Size checks across chunks cannot detect a change t
 `/vol/external01` is mounted only for PowerPC processes. The agent reads the SD card through
 MochaPayload's own mount in MCP, `/vol/storage_iosu_homebrew`, and mounts it there itself if it is
 missing. Paths on the wire stay `/vol/external01`. Agents built before the other roots were added
-answer them with status 1. The agent never writes, renames or deletes files.
+answer them with status 1. The other roots are never written, renamed or deleted.
+
+### Changing the SD card
+
+`WriteSd`, `RemoveSd`, `RenameSd` and `MakeSdDirectory` change files below `/vol/external01` only.
+Their paths follow the rules above, and the card root itself is refused: it cannot be removed, renamed,
+replaced or created. Every other root is answered with status 1.
+
+- `WriteSd` at offset 0 creates the file, or truncates it if it exists (FSA mode `"w"`), then writes the
+  data; a length of 0 creates an empty file. At an offset above 0 the file must exist and its size must
+  equal the offset (append only), otherwise the answer is status 1 and nothing is written. An upload
+  sends consecutive chunks at offsets 0, then each chunk's end. The agent closes the file after each
+  request, and the reply's size is the file's size after the write.
+- `RemoveSd` removes a file or an empty folder.
+- `RenameSd` renames or moves a file or folder within the card; it fails if the target exists.
+- `MakeSdDirectory` creates one folder whose parent must exist.
+
+The data of one `WriteSd` is at most `0x8000` bytes, so the whole frame stays within the frame limit
+and an agent without SD writes can still answer with an unknown-type error.
 
 ## Hardware (BSP)
 
@@ -235,8 +258,8 @@ foreground application changes.
 
 ## Bad requests
 
-- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog` or `ReadSd`
-  length above `0x10000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
+- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog`, `ReadSd` or
+  `WriteSd` length above `0x8000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
   `Error` and keeps the connection.
 - Bad magic or version: the agent answers `Error` code 3 and closes the connection. A payload length
   above `0x10010`: `Error` code 2, then it closes the connection, since it cannot find the next frame.

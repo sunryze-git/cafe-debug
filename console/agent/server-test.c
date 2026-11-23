@@ -22,7 +22,7 @@ static void fake_flush (const volatile void *address, uint32_t length);
 static uint8_t output[8192];
 static uint32_t used;
 static int fail_send;
-static uint8_t incoming[HEADER_SIZE + SD_READ_HEADER + MAX_SD_PATH];
+static uint8_t incoming[SD_WRITE_HEADER + MAX_SD_PATH + MAX_SD_WRITE];
 static uint32_t incoming_length, incoming_used;
 static uint32_t fake_entries, fake_index;
 static int fake_read_error, fake_open_error, fake_close_directory;
@@ -128,10 +128,12 @@ int fsa_close_directory (Fsa *fsa, int handle)
 }
 /* Through a volatile pointer, as inlining into the system log path makes GCC compare sizes and warn */
 static const char *volatile expected_file = FSA_SD_VOLUME "/test.bin";
-int fsa_open_file (Fsa *fsa, const char *path, int *handle)
+static const char *fake_open_mode;
+int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle)
 {
 	(void) fsa;
 	assert (strcmp (path, expected_file) == 0);
+	fake_open_mode = mode;
 	*handle = 10;
 	fake_file_offset = 0;
 	return 0;
@@ -164,6 +166,46 @@ int fsa_close_file (Fsa *fsa, int handle)
 	(void) fsa;
 	(void) handle;
 	return 0;
+}
+
+static uint8_t fake_written[2 * MAX_SD_WRITE];
+static uint32_t fake_written_length, fake_writes;
+static int fake_write_error;
+int fsa_write_file (Fsa *fsa, const void *data, uint32_t length, int handle)
+{
+	(void) fsa;
+	assert (handle == 10 && length <= LOG_CHUNK);
+	fake_writes++;
+	if (fake_write_error)
+		return fake_write_error;
+	memcpy (fake_written + fake_written_length, data, length);
+	fake_written_length += length;
+	return length;
+}
+
+/* The last path command: its number and paths */
+static char fake_command, fake_path[sizeof sd_path], fake_second[sizeof sd_path];
+int fsa_remove (Fsa *fsa, const char *path)
+{
+	(void) fsa;
+	fake_command = 'r';
+	strcpy (fake_path, path);
+	return 0;
+}
+int fsa_make_directory (Fsa *fsa, const char *path)
+{
+	(void) fsa;
+	fake_command = 'd';
+	strcpy (fake_path, path);
+	return 0;
+}
+int fsa_rename (Fsa *fsa, const char *from, const char *to)
+{
+	(void) fsa;
+	fake_command = 'm';
+	strcpy (fake_path, from);
+	strcpy (fake_second, to);
+	return -0x30016;
 }
 void *shared_alloc (uint32_t size) { return fake_allocation_error ? 0 : malloc (size); }
 void shared_free (void *memory) { free (memory); }
@@ -498,11 +540,129 @@ static void check_find_threads (void)
 	fail_send = 0;
 }
 
+/* Queues a WriteSd payload as the server receives it after the frame header, and returns its length */
+static uint32_t queue_write (const char *path, uint32_t offset, uint32_t data_length)
+{
+	uint32_t path_length = strlen (path);
+	put_u32 (incoming, offset);
+	put_u32 (incoming + 4, data_length);
+	incoming[8] = path_length;
+	memcpy (incoming + SD_WRITE_HEADER, path, path_length);
+	for (uint32_t i = 0; i < data_length; i++)
+		incoming[SD_WRITE_HEADER + path_length + i] = (uint8_t) (i * 7);
+	incoming_length = SD_WRITE_HEADER + path_length + data_length;
+	incoming_used = 0;
+	used = 0;
+	fake_written_length = fake_writes = 0;
+	fake_open_mode = 0;
+	return incoming_length;
+}
+
+static void check_sd_changes (void)
+{
+	/* A new file, written in chunks */
+	expected_file = FSA_SD_VOLUME "/new.bin";
+	uint32_t length = queue_write ("/vol/external01/new.bin", 0, 5000);
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && !strcmp (fake_open_mode, "w"));
+	assert (fake_writes == 2 && fake_written_length == 5000);
+	assert (!memcmp (fake_written, incoming + SD_WRITE_HEADER + 23, 5000));
+	assert (output[3] == REPLY_WRITE_SD && get_u32 (output + 4) == 8);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_OK && get_u32 (output + HEADER_SIZE + 4) == 5000);
+
+	/* An append at the file's size, and one elsewhere that writes nothing but still reads the data */
+	expected_file = FSA_SD_VOLUME "/test.bin";
+	length = queue_write ("/vol/external01/test.bin", sizeof fake_file_data - 1, 3);
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (!strcmp (fake_open_mode, "r+") && fake_file_offset == sizeof fake_file_data - 1);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_OK);
+	assert (get_u32 (output + HEADER_SIZE + 4) == sizeof fake_file_data - 1 + 3);
+	length = queue_write ("/vol/external01/test.bin", 2, 3);
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && !fake_writes);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED && get_u32 (output + HEADER_SIZE + 4) == 0);
+
+	/* A failed write reports the file system's status after reading all the data */
+	length = queue_write ("/vol/external01/test.bin", 0, 5000);
+	fake_write_error = -0x3001c;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	fake_write_error = 0;
+	assert (incoming_used == incoming_length && fake_writes == 1);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001c);
+
+	/* Only below the card's root */
+	static const char *refused[] = { "/vol/external01", "/vol/system/x", "/vol/storage_mlc01/usr/a", "/vol/external01/../x" };
+	for (uint32_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+		length = queue_write (refused[i], 0, 10);
+		assert (receive_write_sd (42, incoming, length) == 0);
+		assert (incoming_used == incoming_length && !fake_open_mode && !fake_writes);
+		assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+	}
+
+	/* A length that does not match the payload, or more data than a request may carry, is discarded */
+	length = queue_write ("/vol/external01/new.bin", 0, 10);
+	assert (receive_write_sd (42, incoming, length + 1) == -1);
+	length = queue_write ("/vol/external01/new.bin", 0, 10);
+	put_u32 (incoming + 4, MAX_SD_WRITE + 1);
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && output[3] == EVENT_ERROR);
+	assert (get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+
+	/* Remove, make a folder and rename, each confined the same way */
+	uint8_t request[REQUEST_BUFFER];
+	static const char folder[] = "/vol/external01/apps/new";
+	request[0] = sizeof folder - 1;
+	memcpy (request + 1, folder, sizeof folder - 1);
+	used = 0;
+	assert (handle_request (42, REQUEST_MAKE_SD_DIRECTORY, request, sizeof folder) == 0);
+	assert (fake_command == 'd' && !strcmp (fake_path, FSA_SD_VOLUME "/apps/new"));
+	assert (output[3] == REPLY_MAKE_SD_DIRECTORY && get_u32 (output + 4) == 4 && get_u32 (output + HEADER_SIZE) == LOG_OK);
+	used = 0;
+	fake_command = 0;
+	assert (handle_request (42, REQUEST_REMOVE_SD, request, sizeof folder) == 0);
+	assert (fake_command == 'r' && output[3] == REPLY_REMOVE_SD);
+	used = 0;
+	assert (handle_request (42, REQUEST_REMOVE_SD, request, sizeof folder + 1) == 0);
+	assert (output[3] == EVENT_ERROR);
+	static const char root[] = "/vol/external01";
+	request[0] = sizeof root - 1;
+	memcpy (request + 1, root, sizeof root - 1);
+	used = 0;
+	fake_command = 0;
+	assert (handle_request (42, REQUEST_REMOVE_SD, request, sizeof root) == 0);
+	assert (!fake_command && get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+
+	static const char from[] = "/vol/external01/a.txt", to[] = "/vol/external01/b/c.txt";
+	request[0] = sizeof from - 1;
+	memcpy (request + 1, from, sizeof from - 1);
+	request[sizeof from] = sizeof to - 1;
+	memcpy (request + 1 + sizeof from, to, sizeof to - 1);
+	used = 0;
+	assert (handle_request (42, REQUEST_RENAME_SD, request, sizeof from + sizeof to) == 0);
+	assert (fake_command == 'm' && !strcmp (fake_path, FSA_SD_VOLUME "/a.txt") && !strcmp (fake_second, FSA_SD_VOLUME "/b/c.txt"));
+	assert (output[3] == REPLY_RENAME_SD && (int32_t) get_u32 (output + HEADER_SIZE) == -0x30016);
+	static const char outside[] = "/vol/system/x";
+	request[sizeof from] = sizeof outside - 1;
+	memcpy (request + 1 + sizeof from, outside, sizeof outside - 1);
+	used = 0;
+	fake_command = 0;
+	assert (handle_request (42, REQUEST_RENAME_SD, request, sizeof from + sizeof outside) == 0);
+	assert (!fake_command && get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+	used = 0;
+	assert (handle_request (42, REQUEST_RENAME_SD, request, sizeof from) == 0);
+	assert (output[3] == EVENT_ERROR);
+	puts ("SD writes, removes, renames and folders stay below the card's root, read all their data and report the file system's status");
+	fake_sd_mounts = 0;
+	incoming_length = incoming_used = 0;
+	used = 0;
+}
+
 int main (void)
 {
 	check_cpu_times ();
 	check_write_memory ();
 	check_find_threads ();
+	check_sd_changes ();
 	uint8_t bsp_payload[8];
 	put_u32 (bsp_payload, BSP_BOARD_REVISION);
 	used = 0;
