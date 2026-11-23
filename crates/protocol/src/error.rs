@@ -24,6 +24,8 @@ pub enum Error {
         length: u32,
     },
     ReadTooLong(u32),
+    /// A write of more bytes than one `WriteSd` carries
+    SdWriteTooLong(usize),
     AddressOverflow {
         address: u32,
         length: u64,
@@ -83,6 +85,9 @@ impl fmt::Display for Error {
             Error::ReadTooLong(length) => {
                 write!(f, "{length:#x} bytes are more than one read returns")
             }
+            Error::SdWriteTooLong(length) => {
+                write!(f, "{length:#x} bytes are more than one SD write carries")
+            }
             Error::AddressOverflow { address, length } => {
                 write!(
                     f,
@@ -98,7 +103,7 @@ impl fmt::Display for Error {
             Error::NameTooLong(length) => write!(f, "a file name of {length} bytes is too long"),
             Error::SdPathRefused(path) => write!(
                 f,
-                "the agent only reads canonical paths under /vol/external01, not `{path}`"
+                "the agent only accepts canonical paths under /vol/external01, not `{path}`"
             ),
             Error::BspStatus { status } => {
                 write!(f, "BSP service returned {status} ({status:#010x})")

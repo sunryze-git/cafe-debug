@@ -33,7 +33,7 @@ Numbers can be decimal or `0x` hex. `cafe-debug help` prints the usage.
 | [`write`](#write) | Write to the running program's memory |
 | [`threads`](#threads) | List the program's threads |
 | [`regions`](#regions) | Memory ranges the agent can read |
-| [`sd`](#sd) | Browse and download console storage |
+| [`sd`](#sd) | Browse, download and change console storage |
 | [`archive`](#archive) | The console's crash archive |
 | [`cpu`](#cpu) | Per-core CPU use |
 | [`bsp`](#bsp) | Hardware readings and LED control |
@@ -156,10 +156,19 @@ addresses.
 cafe-debug sd list
 cafe-debug sd list /vol/external01/wiiu/apps
 cafe-debug sd get /vol/external01/wiiu/apps/example.wuhb ./example.wuhb
+cafe-debug sd put ./example.wuhb /vol/external01/wiiu/apps/example.wuhb
+cafe-debug sd mkdir /vol/external01/backup
+cafe-debug sd mv /vol/external01/wiiu/apps/example.wuhb /vol/external01/backup/example.wuhb
+cafe-debug sd rm /vol/external01/backup/example.wuhb
 ```
 
-`list` defaults to the SD card (`/vol/external01`). `get` never overwrites a local file. Other storage
-roots work too ([protocol.md](protocol.md#storage)). Everything is read-only.
+`list` defaults to the SD card (`/vol/external01`). `get` never overwrites a local file. `list` and
+`get` work on other storage roots too ([protocol.md](protocol.md#storage)).
+
+`put`, `rm`, `mv` and `mkdir` work only below `/vol/external01`; the other roots are read-only. `put`
+replaces an existing file and reads it back to check it. `rm` removes a file or an empty folder, `mv`
+fails if the target exists, and `mkdir` needs the parent to exist. Older agents fail with "the
+console's agent is too old for SD writes; update it".
 
 ### archive
 

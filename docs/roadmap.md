@@ -56,7 +56,7 @@ A PowerPC module reporting through the app, for what IOSU cannot see on its own:
 
 ## Files and storage
 
-- Uploads, renames and deletes on the SD card, and folder synchronization with the PC.
+- Folder synchronization between the SD card and the PC.
 - Title content and save data browsing and backup.
 
 ## Automation and safety

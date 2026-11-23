@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use protocol::{
     BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus, Error,
-    ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ, MemoryRead,
-    MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead, ThreadScan,
-    WriteResult,
+    ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ,
+    MAX_SD_WRITE, MemoryRead, MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry,
+    SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -426,6 +426,176 @@ fn sd_read_returns_a_bounded_chunk_and_rejects_wrong_sizes() {
     assert!(matches!(
         mock.client().read_sd("/vol/external01/test.bin", 4, 4),
         Err(Error::BadPayload { .. })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn sd_write_checks_the_resulting_size() {
+    let mock = script(vec![
+        (
+            Request::WriteSd {
+                path: "/vol/external01/a.bin".into(),
+                offset: 0,
+                data: vec![1, 2, 3],
+            },
+            vec![Message::SdWrite(SdWrite::Written { size: 3 })],
+        ),
+        (
+            Request::WriteSd {
+                path: "/vol/external01/a.bin".into(),
+                offset: 3,
+                data: vec![4],
+            },
+            vec![Message::SdWrite(SdWrite::Written { size: 5 })],
+        ),
+        (
+            Request::WriteSd {
+                path: "/vol/external01/a.bin".into(),
+                offset: 9,
+                data: vec![4],
+            },
+            vec![Message::SdWrite(SdWrite::Refused)],
+        ),
+        (
+            Request::WriteSd {
+                path: "/vol/external01/missing/a.bin".into(),
+                offset: 0,
+                data: Vec::new(),
+            },
+            vec![Message::SdWrite(SdWrite::Failed(0xffff_fff0))],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(
+        client
+            .write_sd("/vol/external01/a.bin", 0, &[1, 2, 3])
+            .unwrap(),
+        SdWrite::Written { size: 3 }
+    );
+    assert!(matches!(
+        client.write_sd("/vol/external01/a.bin", 3, &[4]),
+        Err(Error::BadPayload { .. })
+    ));
+    assert_eq!(
+        client.write_sd("/vol/external01/a.bin", 9, &[4]).unwrap(),
+        SdWrite::Refused
+    );
+    assert_eq!(
+        client
+            .write_sd("/vol/external01/missing/a.bin", 0, &[])
+            .unwrap(),
+        SdWrite::Failed(0xffff_fff0)
+    );
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn sd_write_refuses_bad_paths_and_long_data_without_sending() {
+    let mock = Mock::spawn(|mut stream| {
+        assert!(Frame::read_from(&mut stream).is_err());
+    });
+    let mut client = mock.client();
+    for path in [
+        "/vol/external01",
+        "/vol/storage_mlc01/a",
+        "/vol/system/a",
+        "/vol/external01/../a",
+        "/vol/external01/a/",
+    ] {
+        assert!(
+            matches!(client.write_sd(path, 0, &[1]), Err(Error::SdPathRefused(_))),
+            "{path}"
+        );
+        assert!(matches!(
+            client.remove_sd(path),
+            Err(Error::SdPathRefused(_))
+        ));
+        assert!(matches!(
+            client.make_sd_directory(path),
+            Err(Error::SdPathRefused(_))
+        ));
+        assert!(matches!(
+            client.rename_sd(path, "/vol/external01/b"),
+            Err(Error::SdPathRefused(_))
+        ));
+        assert!(matches!(
+            client.rename_sd("/vol/external01/b", path),
+            Err(Error::SdPathRefused(_))
+        ));
+    }
+    assert!(matches!(
+        client.write_sd("/vol/external01/a", 0, &vec![0; MAX_SD_WRITE as usize + 1]),
+        Err(Error::SdWriteTooLong(0x8001))
+    ));
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn sd_changes_report_the_agent_status() {
+    let mock = script(vec![
+        (
+            Request::RemoveSd {
+                path: "/vol/external01/a".into(),
+            },
+            vec![Message::SdRemove(SdStatus::Done)],
+        ),
+        (
+            Request::RenameSd {
+                from: "/vol/external01/a".into(),
+                to: "/vol/external01/b".into(),
+            },
+            vec![Message::SdRename(SdStatus::Failed(0xffff_fff0))],
+        ),
+        (
+            Request::MakeSdDirectory {
+                path: "/vol/external01/d".into(),
+            },
+            vec![Message::SdMakeDirectory(SdStatus::Refused)],
+        ),
+        (
+            Request::MakeSdDirectory {
+                path: "/vol/external01/d".into(),
+            },
+            vec![Message::SdRemove(SdStatus::Done)],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(
+        client.remove_sd("/vol/external01/a").unwrap(),
+        SdStatus::Done
+    );
+    assert_eq!(
+        client
+            .rename_sd("/vol/external01/a", "/vol/external01/b")
+            .unwrap(),
+        SdStatus::Failed(0xffff_fff0)
+    );
+    assert_eq!(
+        client.make_sd_directory("/vol/external01/d").unwrap(),
+        SdStatus::Refused
+    );
+    assert!(matches!(
+        client.make_sd_directory("/vol/external01/d"),
+        Err(Error::UnexpectedMessage(0x94))
+    ));
+    drop(client);
+    mock.finish();
+}
+
+#[test]
+fn an_agent_without_sd_writes_answers_unknown_type() {
+    let mock = script(vec![(
+        Request::RemoveSd {
+            path: "/vol/external01/a".into(),
+        },
+        vec![Message::Error(ErrorCode::UnknownType)],
+    )]);
+    assert!(matches!(
+        mock.client().remove_sd("/vol/external01/a"),
+        Err(Error::Agent(ErrorCode::UnknownType))
     ));
     mock.finish();
 }

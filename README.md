@@ -37,7 +37,7 @@ CafeOS goes down, but IOSU stays running allowing you to see what happened.
 - **Live logs** from the system and your program in one searchable view, recorded per boot.
 - **Crash history**, including the console's own archive of its last 100 fatal errors.
 - **Memory viewer** with search, typed values and snapshots.
-- **SD card browser** with downloads.
+- **SD card browser** with downloads, uploads, renames and deletes.
 - **Run and wait**: upload a `.wuhb` or `.rpx`, capture its logs, and stop when a marker shows up.
   Handy for hardware tests in CI. Requires WIILOAD.
 - **CPU monitor**, hardware readings and LED control.

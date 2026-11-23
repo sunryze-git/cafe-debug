@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - After a crash, a press of EJECT restarts the console once the system has stored the crash log.
+- `cafe-debug sd put`, `sd rm`, `sd mv` and `sd mkdir` change the SD card over new protocol requests
+  (`WriteSd`, `RemoveSd`, `RenameSd`, `MakeSdDirectory`). `sd put` reads the uploaded file back and
+  compares it.
+- The desktop app's Files workspace uploads files, creates folders, and renames and deletes entries on
+  the SD card, with a confirmation before a delete.
 - BSP attribute `power_failure_state` (`SMC/PowerFailureState`), shown decoded in the desktop app.
 
 ## [0.2.0] - 2026-11-30

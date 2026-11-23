@@ -90,8 +90,11 @@ Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readabl
 
 ![Files](images/files.png)
 
-Browse the SD card, internal storage, USB and system storage, and download files. It's read-only:
-no uploads, renames or deletes yet.
+Browse the SD card, internal storage, USB and system storage, and download files. On the SD card you
+can also upload files, create folders, and rename or delete entries; the other locations are
+read-only. Delete asks first and removes a file or an empty folder. Cancelling an upload leaves the
+part already written on the card. Older agents answer that they are too old; update them from
+Dashboard.
 
 ## History
 

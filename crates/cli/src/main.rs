@@ -135,6 +135,10 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         }
         Command::Sd(SdCommand::List { path }) => sd::list(&mut client, &path),
         Command::Sd(SdCommand::Get { remote, local }) => sd::get(&mut client, &remote, &local),
+        Command::Sd(SdCommand::Put { local, remote }) => sd::put(&mut client, &local, &remote),
+        Command::Sd(SdCommand::Remove { path }) => sd::remove(&mut client, &path),
+        Command::Sd(SdCommand::Rename { from, to }) => sd::rename(&mut client, &from, &to),
+        Command::Sd(SdCommand::MakeDirectory { path }) => sd::make_directory(&mut client, &path),
         Command::Bsp(BspCommand::List) => unreachable!("BSP catalog is printed offline"),
         Command::Bsp(BspCommand::Read { attribute }) => bsp::read(&mut client, attribute),
         Command::Bsp(BspCommand::LedPulse { color, duration_ms }) => {

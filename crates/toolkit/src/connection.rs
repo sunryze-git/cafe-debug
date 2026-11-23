@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use protocol::{Client, Error, Event};
+use protocol::{Client, Error, Event, MAX_SD_WRITE};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
@@ -48,6 +48,13 @@ pub enum Request {
         destination: PathBuf,
         cancel: Arc<AtomicBool>,
     },
+    /// Copy a file of the PC to `path` on the SD card, replacing what is there
+    UploadSd {
+        source: PathBuf,
+        path: String,
+        cancel: Arc<AtomicBool>,
+    },
+    ChangeSd(SdChange),
     ReadBsp {
         id: u64,
         attribute: protocol::BspAttribute,
@@ -76,6 +83,22 @@ pub enum Request {
     /// Copy the console's fatal log archive into `directory`
     FetchArchive {
         directory: PathBuf,
+    },
+}
+
+/// A change of the SD card that takes one request
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SdChange {
+    MakeDirectory {
+        path: String,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    /// A file or an empty folder
+    Remove {
+        path: String,
     },
 }
 
@@ -118,6 +141,8 @@ pub enum Update {
         result: Result<protocol::SdList, String>,
     },
     SdDownload(Result<(u64, bool), String>),
+    SdUpload(Result<(u64, bool), String>),
+    SdChange(Result<(), String>),
     BspRead {
         id: u64,
         attribute: protocol::BspAttribute,
@@ -228,6 +253,14 @@ impl Connection {
 }
 
 /// `host` or `host:port`, with the agent's port when there is none
+fn sd_write_error(error: &Error) -> String {
+    if matches!(error, Error::Agent(protocol::ErrorCode::UnknownType)) {
+        "The agent is too old to change the SD card. Update it from Dashboard".into()
+    } else {
+        error.to_string()
+    }
+}
+
 fn target(address: &str) -> String {
     let address = address.trim();
     if address.parse::<SocketAddr>().is_ok() {
@@ -369,6 +402,14 @@ impl Worker {
                     "The console is not connected".into()
                 ))),
                 Ok(Envelope {
+                    request: Request::UploadSd { .. },
+                    ..
+                }) => self.send(Update::SdUpload(Err("The console is not connected".into()))),
+                Ok(Envelope {
+                    request: Request::ChangeSd(_),
+                    ..
+                }) => self.send(Update::SdChange(Err("The console is not connected".into()))),
+                Ok(Envelope {
                     request: Request::ReadBsp { id, attribute },
                     ..
                 }) => self.send(Update::BspRead {
@@ -457,6 +498,14 @@ impl Worker {
                 }) => self.send(Update::SdDownload(Err(
                     "The console is not connected".into()
                 ))),
+                Ok(Envelope {
+                    request: Request::UploadSd { .. },
+                    ..
+                }) => self.send(Update::SdUpload(Err("The console is not connected".into()))),
+                Ok(Envelope {
+                    request: Request::ChangeSd(_),
+                    ..
+                }) => self.send(Update::SdChange(Err("The console is not connected".into()))),
                 Ok(Envelope {
                     request: Request::ReadBsp { id, attribute },
                     ..
@@ -708,6 +757,43 @@ impl Worker {
                 // A failed transfer may have consumed only part of a frame.
                 return Ok(Some(Ended::AtOnce));
             }
+            Request::UploadSd {
+                source,
+                path,
+                cancel,
+            } => {
+                self.generation = generation;
+                let result = self.upload_sd(client, &source, &path, &cancel);
+                client.set_deadline(None);
+                let failed = result.is_err();
+                self.send(Update::SdUpload(result.map(|bytes| (bytes, true))));
+                // A failed transfer may have consumed only part of a frame.
+                if failed {
+                    return Ok(Some(Ended::AtOnce));
+                }
+            }
+            Request::ChangeSd(change) => {
+                self.generation = generation;
+                let status = match &change {
+                    SdChange::MakeDirectory { path } => client.make_sd_directory(path),
+                    SdChange::Rename { from, to } => client.rename_sd(from, to),
+                    SdChange::Remove { path } => client.remove_sd(path),
+                };
+                self.send(Update::SdChange(match &status {
+                    Ok(protocol::SdStatus::Done) => Ok(()),
+                    Ok(protocol::SdStatus::Refused) => {
+                        Err("The agent refused this change of the SD card".into())
+                    }
+                    Ok(protocol::SdStatus::Failed(status)) => {
+                        Err(format!("Filesystem status 0x{status:08x}"))
+                    }
+                    Err(error) => Err(sd_write_error(error)),
+                }));
+                match status {
+                    Ok(_) | Err(Error::SdPathRefused(_) | Error::Agent(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
             Request::ReadBsp { id, attribute } => {
                 self.generation = generation;
                 client.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
@@ -882,6 +968,61 @@ impl Worker {
         }
     }
 
+    fn upload_sd(
+        &self,
+        client: &mut Client,
+        source: &Path,
+        path: &str,
+        cancel: &AtomicBool,
+    ) -> Result<u64, String> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(source)
+            .map_err(|error| format!("Cannot open {}. {error}", source.display()))?;
+        let size = file
+            .metadata()
+            .map_err(|error| format!("Cannot read {}. {error}", source.display()))?
+            .len();
+        let size = u32::try_from(size)
+            .map_err(|_| format!("{} is larger than 4 GiB", source.display()))?;
+        let mut buffer = vec![0; MAX_SD_WRITE as usize];
+        let mut offset = 0u32;
+        let mut progress = Instant::now();
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(format!("Upload cancelled after {offset} bytes"));
+            }
+            let length = (size - offset).min(MAX_SD_WRITE);
+            let chunk = &mut buffer[..length as usize];
+            file.read_exact(chunk)
+                .map_err(|error| format!("Cannot read {}. {error}", source.display()))?;
+            client.set_deadline(Some(Instant::now() + Duration::from_secs(10)));
+            match client.write_sd(path, offset, chunk).map_err(|error| {
+                format!(
+                    "Upload incomplete at {offset} bytes. {}",
+                    sd_write_error(&error)
+                )
+            })? {
+                protocol::SdWrite::Written { .. } => {}
+                protocol::SdWrite::Refused => {
+                    return Err("The agent refused this SD path".into());
+                }
+                protocol::SdWrite::Failed(status) => {
+                    return Err(format!(
+                        "Upload incomplete at {offset} bytes. Filesystem status 0x{status:08x}"
+                    ));
+                }
+            }
+            offset += length;
+            if offset == size {
+                return Ok(u64::from(size));
+            }
+            if progress.elapsed() >= Duration::from_millis(100) {
+                self.send(Update::SdUpload(Ok((u64::from(offset), false))));
+                progress = Instant::now();
+            }
+        }
+    }
+
     fn archive(&self, update: ArchiveUpdate) {
         self.send(Update::Archive(update));
     }
@@ -1007,7 +1148,11 @@ mod tests {
                 | Wire::BspLedStatus
                 | Wire::CpuTimes
                 | Wire::WriteMemory { .. }
-                | Wire::FindThreads { .. } => Message::Error(protocol::ErrorCode::UnknownType),
+                | Wire::FindThreads { .. }
+                | Wire::WriteSd { .. }
+                | Wire::RemoveSd { .. }
+                | Wire::RenameSd { .. }
+                | Wire::MakeSdDirectory { .. } => Message::Error(protocol::ErrorCode::UnknownType),
                 Wire::Restart => Message::Restarting,
                 Wire::PowerOff => Message::PoweringOff,
                 Wire::MemoryRegions if unsupported => {
@@ -1633,6 +1778,90 @@ mod tests {
         drop(client);
         server.join().unwrap();
         (result, std::fs::read(destination).unwrap_or_default())
+    }
+
+    fn sd_upload_test(
+        content: &[u8],
+        statuses: Vec<protocol::SdWrite>,
+    ) -> (Result<u64, String>, Vec<(u32, usize)>) {
+        let source = std::env::temp_dir().join(format!(
+            "sd-upload-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&source, content).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut writes = Vec::new();
+            for status in statuses {
+                let frame = Frame::read_from(&mut stream).unwrap();
+                let Wire::WriteSd { offset, data, .. } = Wire::from_frame(&frame).unwrap() else {
+                    panic!("expected WriteSd");
+                };
+                writes.push((offset, data.len()));
+                let reply = match status {
+                    protocol::SdWrite::Written { .. } => protocol::SdWrite::Written {
+                        size: offset + data.len() as u32,
+                    },
+                    other => other,
+                };
+                Message::SdWrite(reply)
+                    .to_frame()
+                    .write_to(&mut stream)
+                    .unwrap();
+            }
+            writes
+        });
+        let mut client = Client::connect(address, Duration::from_secs(1)).unwrap();
+        let (_, requests) = mpsc::channel();
+        let (updates, _) = unbounded();
+        let worker = Worker {
+            address: address.to_string(),
+            requests,
+            updates,
+            start_paused: false,
+            generation: 0,
+        };
+        let result = worker.upload_sd(
+            &mut client,
+            &source,
+            "/vol/external01/file.bin",
+            &AtomicBool::new(false),
+        );
+        drop(client);
+        let writes = server.join().unwrap();
+        std::fs::remove_file(source).unwrap();
+        (result, writes)
+    }
+
+    #[test]
+    fn sd_upload_sends_consecutive_chunks_and_empty_files() {
+        let written = || protocol::SdWrite::Written { size: 0 };
+        let (result, writes) = sd_upload_test(
+            &vec![7; MAX_SD_WRITE as usize + 5],
+            vec![written(), written()],
+        );
+        assert_eq!(result, Ok(u64::from(MAX_SD_WRITE) + 5));
+        assert_eq!(writes, [(0, MAX_SD_WRITE as usize), (MAX_SD_WRITE, 5)]);
+        let (result, writes) = sd_upload_test(b"", vec![written()]);
+        assert_eq!(result, Ok(0));
+        assert_eq!(writes, [(0, 0)]);
+    }
+
+    #[test]
+    fn sd_upload_reports_refusals_and_file_system_errors() {
+        let (result, _) = sd_upload_test(b"data", vec![protocol::SdWrite::Refused]);
+        assert_eq!(result, Err("The agent refused this SD path".into()));
+        let (result, _) = sd_upload_test(b"data", vec![protocol::SdWrite::Failed(0xfff0)]);
+        assert_eq!(
+            result,
+            Err("Upload incomplete at 0 bytes. Filesystem status 0x0000fff0".into())
+        );
     }
 
     #[test]

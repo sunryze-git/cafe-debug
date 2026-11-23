@@ -536,7 +536,7 @@ impl Toolkit {
         if self.files.read(cx).is_busy() {
             self.launch.update(cx, |view, cx| {
                 view.preparation_failed(
-                    "Finish or cancel the download before launching a program".into(),
+                    "Finish or cancel the file transfer before launching a program".into(),
                     cx,
                 )
             });
@@ -1257,6 +1257,12 @@ impl Toolkit {
             Update::SdDownload(result) => self
                 .files
                 .update(cx, |files, cx| files.transfer_update(result, cx)),
+            Update::SdUpload(result) => self
+                .files
+                .update(cx, |files, cx| files.upload_update(result, cx)),
+            Update::SdChange(result) => self
+                .files
+                .update(cx, |files, cx| files.change_update(result, cx)),
             Update::BspRead {
                 id,
                 attribute,

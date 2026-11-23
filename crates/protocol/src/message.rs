@@ -4,6 +4,8 @@ use crate::error::Error;
 use crate::frame::Frame;
 
 pub const MAX_READ: u32 = 0x10000;
+/// A whole `WriteSd` frame stays within `MAX_PAYLOAD`, so older agents can still answer unknown type
+pub const MAX_SD_WRITE: u32 = 0x8000;
 /// One write request carries 4..=64 bytes, a multiple of 4
 pub const MIN_WRITE: usize = 4;
 pub const MAX_WRITE: usize = 64;
@@ -32,6 +34,10 @@ pub mod kind {
     pub const RESTORE_LED: u8 = 0x10;
     pub const WRITE_MEMORY: u8 = 0x11;
     pub const FIND_THREADS: u8 = 0x12;
+    pub const WRITE_SD: u8 = 0x13;
+    pub const REMOVE_SD: u8 = 0x14;
+    pub const RENAME_SD: u8 = 0x15;
+    pub const MAKE_SD_DIRECTORY: u8 = 0x16;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -50,6 +56,10 @@ pub mod kind {
     pub const RESTORE_LED_REPLY: u8 = 0x90;
     pub const WRITE_MEMORY_REPLY: u8 = 0x91;
     pub const FIND_THREADS_REPLY: u8 = 0x92;
+    pub const WRITE_SD_REPLY: u8 = 0x93;
+    pub const REMOVE_SD_REPLY: u8 = 0x94;
+    pub const RENAME_SD_REPLY: u8 = 0x95;
+    pub const MAKE_SD_DIRECTORY_REPLY: u8 = 0x96;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -74,6 +84,8 @@ pub const MAX_SD_PATH: usize = 255;
 pub const SD_LIST_LIMIT: u16 = 16;
 const SD_LIST_HEADER: usize = 7;
 const SD_READ_HEADER: usize = 9;
+/// u32 offset, u32 length, u8 path length
+const SD_WRITE_HEADER: usize = 9;
 const BSP_LED_STATUS_SIZE: usize = 24;
 
 pub const CPU_CORES: usize = 3;
@@ -356,6 +368,24 @@ pub enum Request {
         end: u32,
         max: u32,
     },
+    /// At most `MAX_SD_WRITE` bytes below `/vol/external01`. Offset 0 creates or truncates the file;
+    /// a later offset must equal the file's size
+    WriteSd {
+        path: String,
+        offset: u32,
+        data: Vec<u8>,
+    },
+    /// A file or an empty folder below `/vol/external01`
+    RemoveSd {
+        path: String,
+    },
+    RenameSd {
+        from: String,
+        to: String,
+    },
+    MakeSdDirectory {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -378,6 +408,26 @@ pub enum SdList {
 pub enum SdRead {
     Data { size: u32, bytes: Vec<u8> },
     Refused,
+    Failed(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SdWrite {
+    /// The file's size after the write
+    Written {
+        size: u32,
+    },
+    Refused,
+    /// The file system's status
+    Failed(u32),
+}
+
+/// The outcome of a request that changes the SD card without returning data
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SdStatus {
+    Done,
+    Refused,
+    /// The file system's status
     Failed(u32),
 }
 
@@ -453,6 +503,10 @@ pub enum Message {
     LedStatus(LedStatus),
     SdList(SdList),
     SdRead(SdRead),
+    SdWrite(SdWrite),
+    SdRemove(SdStatus),
+    SdRename(SdStatus),
+    SdMakeDirectory(SdStatus),
     BspRead { status: i32, bytes: Vec<u8> },
     LedPulse { status: i32, ticket: u32 },
     LedRestore { status: i32 },
@@ -504,6 +558,45 @@ fn bad_payload(frame: &Frame) -> Error {
 
 fn word(bytes: &[u8]) -> u32 {
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+fn push_path(payload: &mut Vec<u8>, path: &str) {
+    let path = &path.as_bytes()[..path.len().min(MAX_SD_PATH)];
+    payload.push(path.len() as u8);
+    payload.extend_from_slice(path);
+}
+
+/// Splits a length-prefixed path off the front of `bytes`
+fn split_path(bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let (&length, rest) = bytes.split_first()?;
+    let (path, rest) = rest.split_at_checked(usize::from(length))?;
+    Some((std::str::from_utf8(path).ok()?, rest))
+}
+
+/// A payload that is one path and nothing else
+fn single_path(frame: &Frame) -> Result<String, Error> {
+    match split_path(&frame.payload) {
+        Some((path, [])) => Ok(path.to_owned()),
+        _ => Err(bad_payload(frame)),
+    }
+}
+
+fn sd_status_payload(status: SdStatus) -> Vec<u8> {
+    match status {
+        SdStatus::Done => LOG_STATUS_OK,
+        SdStatus::Refused => LOG_STATUS_REFUSED,
+        SdStatus::Failed(status) => status,
+    }
+    .to_be_bytes()
+    .to_vec()
+}
+
+fn sd_status(payload: &[u8]) -> SdStatus {
+    match word(payload) {
+        LOG_STATUS_OK => SdStatus::Done,
+        LOG_STATUS_REFUSED => SdStatus::Refused,
+        status => SdStatus::Failed(status),
+    }
 }
 
 fn encode_log_files(files: &[LogFile]) -> Vec<u8> {
@@ -683,6 +776,29 @@ impl Request {
                 payload.extend_from_slice(&max.to_be_bytes());
                 Frame::new(kind::FIND_THREADS, payload)
             }
+            Request::WriteSd { path, offset, data } => {
+                let mut payload = offset.to_be_bytes().to_vec();
+                payload.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                push_path(&mut payload, path);
+                payload.extend_from_slice(data);
+                Frame::new(kind::WRITE_SD, payload)
+            }
+            Request::RemoveSd { path } => {
+                let mut payload = Vec::new();
+                push_path(&mut payload, path);
+                Frame::new(kind::REMOVE_SD, payload)
+            }
+            Request::RenameSd { from, to } => {
+                let mut payload = Vec::new();
+                push_path(&mut payload, from);
+                push_path(&mut payload, to);
+                Frame::new(kind::RENAME_SD, payload)
+            }
+            Request::MakeSdDirectory { path } => {
+                let mut payload = Vec::new();
+                push_path(&mut payload, path);
+                Frame::new(kind::MAKE_SD_DIRECTORY, payload)
+            }
         }
     }
 
@@ -763,6 +879,35 @@ impl Request {
                 end: word(&frame.payload[4..]),
                 max: word(&frame.payload[8..]),
             }),
+            (kind::WRITE_SD, length) if length >= SD_WRITE_HEADER => {
+                let (path, data) =
+                    split_path(&frame.payload[8..]).ok_or_else(|| bad_payload(frame))?;
+                if word(&frame.payload[4..]) > MAX_SD_WRITE
+                    || data.len() != word(&frame.payload[4..]) as usize
+                {
+                    return Err(bad_payload(frame));
+                }
+                Ok(Request::WriteSd {
+                    path: path.to_owned(),
+                    offset: word(&frame.payload),
+                    data: data.to_vec(),
+                })
+            }
+            (kind::REMOVE_SD, _) => Ok(Request::RemoveSd {
+                path: single_path(frame)?,
+            }),
+            (kind::RENAME_SD, _) => match split_path(&frame.payload)
+                .and_then(|(from, rest)| Some((from, split_path(rest)?)))
+            {
+                Some((from, (to, []))) => Ok(Request::RenameSd {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                }),
+                _ => Err(bad_payload(frame)),
+            },
+            (kind::MAKE_SD_DIRECTORY, _) => Ok(Request::MakeSdDirectory {
+                path: single_path(frame)?,
+            }),
             (
                 kind::HELLO
                 | kind::READ_MEMORY
@@ -778,7 +923,7 @@ impl Request {
                 | kind::FIND_THREADS,
                 _,
             ) => Err(bad_payload(frame)),
-            (kind::LIST_SD | kind::READ_SD, _) => Err(bad_payload(frame)),
+            (kind::LIST_SD | kind::READ_SD | kind::WRITE_SD, _) => Err(bad_payload(frame)),
             (kind::READ_BSP | kind::PULSE_LED | kind::RESTORE_LED | kind::BSP_LED_STATUS, _) => {
                 Err(bad_payload(frame))
             }
@@ -890,6 +1035,25 @@ impl Message {
                 }
 
                 Frame::new(kind::READ_SD_REPLY, payload)
+            }
+            Message::SdWrite(write) => {
+                let (status, size) = match write {
+                    SdWrite::Written { size } => (LOG_STATUS_OK, *size),
+                    SdWrite::Refused => (LOG_STATUS_REFUSED, 0),
+                    SdWrite::Failed(status) => (*status, 0),
+                };
+                let mut payload = status.to_be_bytes().to_vec();
+                payload.extend_from_slice(&size.to_be_bytes());
+                Frame::new(kind::WRITE_SD_REPLY, payload)
+            }
+            Message::SdRemove(status) => {
+                Frame::new(kind::REMOVE_SD_REPLY, sd_status_payload(*status))
+            }
+            Message::SdRename(status) => {
+                Frame::new(kind::RENAME_SD_REPLY, sd_status_payload(*status))
+            }
+            Message::SdMakeDirectory(status) => {
+                Frame::new(kind::MAKE_SD_DIRECTORY_REPLY, sd_status_payload(*status))
             }
             Message::BspRead { status, bytes } => {
                 let mut payload = status.to_be_bytes().to_vec();
@@ -1123,6 +1287,23 @@ impl Message {
                 status if payload.len() == 4 => Ok(Message::SdRead(SdRead::Failed(status))),
                 _ => Err(bad_payload(frame)),
             },
+            kind::WRITE_SD_REPLY if payload.len() == 8 => {
+                match (word(payload), word(&payload[4..])) {
+                    (LOG_STATUS_OK, size) => Ok(Message::SdWrite(SdWrite::Written { size })),
+                    (LOG_STATUS_REFUSED, 0) => Ok(Message::SdWrite(SdWrite::Refused)),
+                    (status, 0) => Ok(Message::SdWrite(SdWrite::Failed(status))),
+                    _ => Err(bad_payload(frame)),
+                }
+            }
+            kind::REMOVE_SD_REPLY if payload.len() == 4 => {
+                Ok(Message::SdRemove(sd_status(payload)))
+            }
+            kind::RENAME_SD_REPLY if payload.len() == 4 => {
+                Ok(Message::SdRename(sd_status(payload)))
+            }
+            kind::MAKE_SD_DIRECTORY_REPLY if payload.len() == 4 => {
+                Ok(Message::SdMakeDirectory(sd_status(payload)))
+            }
             kind::READ_BSP_REPLY if payload.len() >= 4 => {
                 let status = i32::from_be_bytes(payload[..4].try_into().unwrap());
                 if status == 0 {
@@ -1222,6 +1403,10 @@ impl Message {
             | kind::LED_STATUS_REPLY
             | kind::LIST_SD_REPLY
             | kind::READ_SD_REPLY
+            | kind::WRITE_SD_REPLY
+            | kind::REMOVE_SD_REPLY
+            | kind::RENAME_SD_REPLY
+            | kind::MAKE_SD_DIRECTORY_REPLY
             | kind::READ_BSP_REPLY
             | kind::PULSE_LED_REPLY
             | kind::RESTORE_LED_REPLY
@@ -1307,7 +1492,26 @@ mod tests {
             offset: 0x1000,
             length: 0x10000,
         });
-
+        request_round_trip(Request::WriteSd {
+            path: "/vol/external01/apps/test.rpx".into(),
+            offset: 0x10000,
+            data: vec![1; 0x1000],
+        });
+        request_round_trip(Request::WriteSd {
+            path: "/vol/external01/empty".into(),
+            offset: 0,
+            data: Vec::new(),
+        });
+        request_round_trip(Request::RemoveSd {
+            path: "/vol/external01/old".into(),
+        });
+        request_round_trip(Request::RenameSd {
+            from: "/vol/external01/a".into(),
+            to: "/vol/external01/apps/b".into(),
+        });
+        request_round_trip(Request::MakeSdDirectory {
+            path: "/vol/external01/new".into(),
+        });
         request_round_trip(Request::ReadBsp { id: 16 });
         request_round_trip(Request::PulseLed {
             color: BSP_LED_BLUE,
@@ -1634,6 +1838,18 @@ mod tests {
 
         message_round_trip(Message::SdRead(SdRead::Refused));
         message_round_trip(Message::SdRead(SdRead::Failed(0xffff_fff0)));
+        message_round_trip(Message::SdWrite(SdWrite::Written { size: 0x2000 }));
+        message_round_trip(Message::SdWrite(SdWrite::Refused));
+        message_round_trip(Message::SdWrite(SdWrite::Failed(0xffff_fff0)));
+        for status in [
+            SdStatus::Done,
+            SdStatus::Refused,
+            SdStatus::Failed(0xffff_fff0),
+        ] {
+            message_round_trip(Message::SdRemove(status));
+            message_round_trip(Message::SdRename(status));
+            message_round_trip(Message::SdMakeDirectory(status));
+        }
         message_round_trip(Message::BspRead {
             status: 0,
             bytes: vec![1; 148],
@@ -1862,6 +2078,86 @@ mod tests {
     }
 
     #[test]
+    fn sd_write_request_wire_format() {
+        assert_eq!(
+            Request::WriteSd {
+                path: "/vol/external01/a".into(),
+                offset: 0x20,
+                data: vec![9, 8, 7]
+            }
+            .to_frame(),
+            Frame::new(
+                0x13,
+                [
+                    vec![0, 0, 0, 0x20, 0, 0, 0, 3, 17],
+                    b"/vol/external01/a".to_vec(),
+                    vec![9, 8, 7]
+                ]
+                .concat()
+            )
+        );
+        assert_eq!(
+            Request::RemoveSd {
+                path: "/vol/external01/a".into()
+            }
+            .to_frame(),
+            Frame::new(0x14, [vec![17], b"/vol/external01/a".to_vec()].concat())
+        );
+        assert_eq!(
+            Request::RenameSd {
+                from: "/vol/external01/a".into(),
+                to: "/vol/external01/b".into()
+            }
+            .to_frame(),
+            Frame::new(
+                0x15,
+                [
+                    vec![17],
+                    b"/vol/external01/a".to_vec(),
+                    vec![17],
+                    b"/vol/external01/b".to_vec()
+                ]
+                .concat()
+            )
+        );
+        assert_eq!(
+            Request::MakeSdDirectory {
+                path: "/vol/external01/d".into()
+            }
+            .to_frame(),
+            Frame::new(0x16, [vec![17], b"/vol/external01/d".to_vec()].concat())
+        );
+    }
+
+    #[test]
+    fn sd_change_reply_wire_format() {
+        assert_eq!(
+            Message::SdWrite(SdWrite::Written { size: 0x1_0003 }).to_frame(),
+            Frame::new(0x93, vec![0, 0, 0, 0, 0, 1, 0, 3])
+        );
+        assert_eq!(
+            Message::SdWrite(SdWrite::Refused).to_frame(),
+            Frame::new(0x93, vec![0, 0, 0, 1, 0, 0, 0, 0])
+        );
+        assert_eq!(
+            Message::SdWrite(SdWrite::Failed(0xffff_fff0)).to_frame(),
+            Frame::new(0x93, vec![0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 0])
+        );
+        assert_eq!(
+            Message::SdRemove(SdStatus::Done).to_frame(),
+            Frame::new(0x94, vec![0, 0, 0, 0])
+        );
+        assert_eq!(
+            Message::SdRename(SdStatus::Refused).to_frame(),
+            Frame::new(0x95, vec![0, 0, 0, 1])
+        );
+        assert_eq!(
+            Message::SdMakeDirectory(SdStatus::Failed(7)).to_frame(),
+            Frame::new(0x96, vec![0, 0, 0, 7])
+        );
+    }
+
+    #[test]
     fn reply_wire_format() {
         assert_eq!(
             Message::Hello {
@@ -1930,6 +2226,20 @@ mod tests {
             Frame::new(kind::CRASH_REPORT, vec![0]),
             Frame::new(kind::RESTART, vec![0, 0]),
             Frame::new(kind::POWER_OFF, vec![0]),
+            Frame::new(kind::WRITE_SD, vec![0; 8]),
+            Frame::new(kind::WRITE_SD, vec![0, 0, 0, 0, 0, 0, 0, 1, 1, b'a']),
+            Frame::new(kind::WRITE_SD, vec![0, 0, 0, 0, 0, 0, 0, 0, 1, b'a', 0]),
+            Frame::new(kind::WRITE_SD, vec![0, 0, 0, 0, 0, 0, 0, 0, 2, b'a']),
+            Frame::new(
+                kind::WRITE_SD,
+                [vec![0, 0, 0, 0, 0, 1, 0, 1, 1, b'a'], vec![0; 0x10001]].concat(),
+            ),
+            Frame::new(kind::REMOVE_SD, Vec::new()),
+            Frame::new(kind::REMOVE_SD, vec![1, b'a', 0]),
+            Frame::new(kind::REMOVE_SD, vec![2, b'a']),
+            Frame::new(kind::RENAME_SD, vec![1, b'a']),
+            Frame::new(kind::RENAME_SD, vec![1, b'a', 1, b'b', 0]),
+            Frame::new(kind::MAKE_SD_DIRECTORY, vec![1, 0xff]),
         ] {
             assert!(
                 matches!(Request::from_frame(&frame), Err(Error::BadPayload { .. })),
@@ -1989,6 +2299,13 @@ mod tests {
                 .concat(),
             ),
             Frame::new(kind::READ_SD_REPLY, vec![0, 0, 0, 1, 7]),
+            Frame::new(kind::WRITE_SD_REPLY, vec![0; 4]),
+            Frame::new(kind::WRITE_SD_REPLY, vec![0; 9]),
+            Frame::new(kind::WRITE_SD_REPLY, vec![0, 0, 0, 1, 0, 0, 0, 1]),
+            Frame::new(kind::WRITE_SD_REPLY, vec![0, 0, 0, 5, 0, 0, 0, 1]),
+            Frame::new(kind::REMOVE_SD_REPLY, vec![0; 3]),
+            Frame::new(kind::RENAME_SD_REPLY, vec![0; 8]),
+            Frame::new(kind::MAKE_SD_DIRECTORY_REPLY, Vec::new()),
         ] {
             assert!(
                 matches!(Message::from_frame(&frame), Err(Error::BadPayload { .. })),
