@@ -42,6 +42,7 @@ static const struct {
 	{ "Sys", "ClockInfo", 0, 8, 5 },
 	{ "GPIO", "FanSpeed", 0, 4, 5 },
 	{ "GPIO", "FanPower", 0, 4, 5 },
+	{ "SMC", "PowerFailureState", 0, 1, 5 },
 	/* bsp_read_system_events, outside the PC's allowlist */
 	{ "SMC", "SystemEventFlag", 0, 1, 5 },
 };
@@ -85,7 +86,7 @@ int bsp_test_close (int device)
 int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
 		    void *output, uint32_t output_size)
 {
-	assert (device == 19 && current >= 1 && current <= 20);
+	assert (device == 19 && current >= 1 && current <= 21);
 	uint8_t request[0x48] = { 0 };
 	memcpy (request, expected[current - 1].entity, strlen (expected[current - 1].entity));
 	request[0x23] = expected[current - 1].instance;
@@ -113,7 +114,7 @@ int main (void)
 {
 	uint8_t output[BSP_READ_MAX + 1];
 	uint32_t length;
-	for (current = 1; current <= 19; current++) {
+	for (current = 1; current <= 20; current++) {
 		reset ();
 		memset (output, 0xcc, sizeof output);
 		length = 0xdeadbeef;
@@ -127,7 +128,7 @@ int main (void)
 	reset ();
 	length = 77;
 	assert (bsp_read (0, output, &length) == BSP_READ_REFUSED);
-	assert (bsp_read (20, output, &length) == BSP_READ_REFUSED);
+	assert (bsp_read (21, output, &length) == BSP_READ_REFUSED);
 	assert (bsp_read (0xffffffffu, output, &length) == BSP_READ_REFUSED);
 	assert (bsp_read (1, 0, &length) == BSP_READ_REFUSED);
 	assert (bsp_read (1, output, 0) == BSP_READ_REFUSED);
@@ -150,9 +151,9 @@ int main (void)
 		assert (allocations == 1 && frees == 1 && closes == 1 && calls == 1);
 	}
 	reset ();
-	current = 20;
+	current = 21;
 	uint8_t events = 0xcc;
-	assert (bsp_read_system_events (&events) == 0 && events == 20);
+	assert (bsp_read_system_events (&events) == 0 && events == 21);
 	assert (allocations == 1 && frees == 1 && opens == 1 && closes == 1 && calls == 1);
 	reset ();
 	ioctl_result = -5;

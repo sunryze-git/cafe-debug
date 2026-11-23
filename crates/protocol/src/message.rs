@@ -109,10 +109,11 @@ pub enum BspAttribute {
     SystemClock = 17,
     FanMode = 18,
     FanPower = 19,
+    PowerFailureState = 20,
 }
 
 impl BspAttribute {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::BoardRevision,
         Self::AsicRevision,
         Self::DevicePresence,
@@ -132,6 +133,7 @@ impl BspAttribute {
         Self::SystemClock,
         Self::FanMode,
         Self::FanPower,
+        Self::PowerFailureState,
     ];
 
     pub const fn id(self) -> u32 {
@@ -159,6 +161,7 @@ impl BspAttribute {
             Self::SystemClock => "system_clock",
             Self::FanMode => "fan_mode",
             Self::FanPower => "fan_power",
+            Self::PowerFailureState => "power_failure_state",
         }
     }
 
@@ -183,6 +186,7 @@ impl BspAttribute {
             Self::SystemClock => "Sys/ClockInfo",
             Self::FanMode => "GPIO/FanSpeed",
             Self::FanPower => "GPIO/FanPower",
+            Self::PowerFailureState => "SMC/PowerFailureState",
         }
     }
 
@@ -197,7 +201,7 @@ impl BspAttribute {
             | Self::RtcCounter
             | Self::RtcLowBattery => 4,
             Self::IopClock => 8,
-            Self::SmcRevision | Self::NotificationLed => 1,
+            Self::SmcRevision | Self::NotificationLed | Self::PowerFailureState => 1,
             Self::PpcSummary => 16,
             Self::PpcCore0Properties | Self::PpcCore1Properties | Self::PpcCore2Properties => 21,
             Self::OsVersion => 148,
@@ -1790,9 +1794,10 @@ mod tests {
             (17, "system_clock", "Sys/ClockInfo", 8),
             (18, "fan_mode", "GPIO/FanSpeed", 4),
             (19, "fan_power", "GPIO/FanPower", 4),
+            (20, "power_failure_state", "SMC/PowerFailureState", 1),
         ];
 
-        assert_eq!(BspAttribute::ALL.len(), 19);
+        assert_eq!(BspAttribute::ALL.len(), 20);
 
         for (id, name, entity, size) in expected {
             let attribute = BspAttribute::from_name(name).unwrap();

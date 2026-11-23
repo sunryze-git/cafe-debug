@@ -195,10 +195,12 @@ EEPROM or boot state.
 | 17 | `system_clock` | `Sys/ClockInfo` | 8 |
 | 18 | `fan_mode` | `GPIO/FanSpeed` | 4 |
 | 19 | `fan_power` | `GPIO/FanPower` | 4 |
+| 20 | `power_failure_state` | `SMC/PowerFailureState` | 1 |
 
 Values are raw bytes. `system_clock` is the `Sys/ClockInfo` result, not an Espresso CPU or GPU
 frequency. `fan_mode` and `fan_power` are GPIO control states, not measured fan speed. No temperature
-reading is exposed.
+reading is exposed. `power_failure_state` holds the error bits MCP's event poller logs: 0x01 front USB,
+0x02 rear USB, 0x04 POWER button and 0x08 EJECT button.
 
 ### Notification LED previews
 

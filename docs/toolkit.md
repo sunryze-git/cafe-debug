@@ -80,7 +80,7 @@ Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readabl
 
 - **CPU:** how busy each PowerPC core is, over the last 60 seconds. Install the `cpu-flusher` plugin
   for accurate readings when the program is mostly idle.
-- **Hardware:** the bus clock and fan state from BSP, and a list of all 19 BSP values. Fan RPM and
+- **Hardware:** the bus clock and fan state from BSP, and a list of all 20 BSP values. Fan RPM and
   temperatures aren't available.
 - **LED:** set the notification LED to a color for a few seconds, or until you restore it.
 - **Frame captures:** per-frame timing from programs built to send it. **View demo** shows what it
