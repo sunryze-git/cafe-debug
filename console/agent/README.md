@@ -38,7 +38,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 |---|---|
 | `agent.ld` | Links the agent at `0x05120000` and reserves its stacks: 8 KiB for the screen thread, 8 KiB for the server thread, 4 KiB for the LED thread |
 | `mcp.h` | MCP's functions and IOSU system call stubs used by the agent (threads, shared heap, device calls, cache maintenance, shutdown, kernel commands) |
-| `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER after a crash. Starts the server and LED threads |
+| `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER and EJECT after a crash. Starts the server and LED threads |
 | `block.h` | The crash text (up to 12 KiB) and parsed report shared by the screen and server threads |
 | `render.c`, `render.h` | The crash screen: parses the report and draws it into a 32-bit pixel canvas. Free of console calls, so it also runs on the PC (`preview.c`) |
 | `demangle.c`, `demangle.h` | Readable names for Itanium and CodeWarrior C++ symbols, for the host builds |
@@ -68,10 +68,11 @@ reset (otherwise both keep repeating their last few milliseconds of sound), pars
 it. The display controllers are reached through Latte's indirect GPU register access with MochaPayload's
 kernel commands. It then increments `crash_number`, which the server and LED threads watch.
 
-After a crash, one press of POWER turns the console off with `IOS_Shutdown(0)`, since Cafe OS is no
-longer there to do it. Every 250 ms the thread reads SMC's `SystemEventFlag` through BSP and looks for the
-power button bit, and it also scans the log ring for MCP's "MCP: Power button pressed" written since the
-crash. MCP's own event handling reads and clears the same flag on some events, which is why both sources
+After a crash, one press of POWER turns the console off with `IOS_Shutdown(0)` and one press of EJECT
+restarts it with `IOS_Shutdown(1)`, since Cafe OS is no longer there to do it. Every 250 ms the thread
+reads SMC's `SystemEventFlag` through BSP and looks for the power (0x40) and eject (0x20) button bits, and
+it also scans the log ring for MCP's "MCP: Power button pressed" and "MCP: Eject button pressed" written
+since the crash. The first press decides. MCP's own event handling reads and clears the same flag on some events, which is why both sources
 are checked. A press counts only after MCP logs "MCP: Finished storing current logs", so the crash's log
 reaches `/vol/system/logs` first, or 15 seconds after the crash screen if that line never comes. When the
 thread sees the crash it reads the flag once and discards it, so a press from before the crash does not

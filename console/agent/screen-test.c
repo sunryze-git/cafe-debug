@@ -1,5 +1,5 @@
-/* Host checks of the screen thread's POWER handling after a crash: MCP's logged press, the SMC flag,
- * the wait for MCP to store the crash's logs, nothing before a crash, and a line split by the ring's wrap. */
+/* Host checks of the screen thread's POWER and EJECT handling after a crash: MCP's logged press, the SMC
+ * flag, the wait for MCP to store the crash's logs, nothing before a crash, and a line split by the ring's wrap. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -129,7 +129,7 @@ static void crash (void)
 {
 	reset ();
 	crash_number = 1;
-	watch_power (ring.write_offset);
+	watch_buttons (ring.write_offset);
 }
 
 static void polls (uint32_t count)
@@ -162,7 +162,7 @@ int main (void)
 
 	/* A press before the logs are stored waits for them */
 	crash ();
-	flag = 0xbf;
+	flag = 0x9f;
 	poll (&ring);
 	assert (!shutdowns);
 	flag = SMC_EVENT_POWER_BUTTON;
@@ -205,6 +205,37 @@ int main (void)
 	poll (&ring);
 	assert (shutdowns == 1);
 
-	puts ("POWER after a crash: stored-log wait, logged and flagged presses, pre-crash events and ring wrap checks passed");
+	/* EJECT restarts, from MCP's line or the flag, once the logs are stored */
+	crash ();
+	append ("MCP: Eject button pressed\n");
+	poll (&ring);
+	assert (!shutdowns);
+	append ("MCP: Finished storing current logs\n");
+	poll (&ring);
+	assert (shutdowns == 1 && shutdown_type == 1);
+	crash ();
+	append ("MCP: Finished storing current logs\n");
+	flag = SMC_EVENT_EJECT_BUTTON;
+	poll (&ring);
+	assert (shutdowns == 1 && shutdown_type == 1);
+
+	/* The first press decides */
+	crash ();
+	append ("MCP: Power button pressed\n");
+	poll (&ring);
+	flag = SMC_EVENT_EJECT_BUTTON;
+	append ("MCP: Finished storing current logs\n");
+	poll (&ring);
+	assert (shutdowns == 1 && shutdown_type == 0);
+	crash ();
+	flag = SMC_EVENT_EJECT_BUTTON;
+	poll (&ring);
+	flag = SMC_EVENT_POWER_BUTTON;
+	append ("MCP: Finished storing current logs\n");
+	poll (&ring);
+	assert (shutdown_type == 1);
+
+	puts ("POWER and EJECT after a crash: stored-log wait, logged and flagged presses, first press, pre-crash "
+	      "events and ring wrap checks passed");
 	return 0;
 }

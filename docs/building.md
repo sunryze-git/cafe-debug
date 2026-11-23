@@ -217,7 +217,7 @@ checks it as an invalid memory access report.
 | `server-test.c` | The readable and writable range tables, reply frames, memory writes, thread scans and storage requests, with memory mapped at its physical address |
 | `bsp-test.c` | The fixed BSP read allowlist and the shared-buffer layout |
 | `led-test.c` | The named-attribute requests, crash LED error handling and LED previews |
-| `screen-test.c` | POWER handling after a crash |
+| `screen-test.c` | POWER and EJECT handling after a crash |
 | `render-test.c` | Crash cause classification |
 | `demangle-test.c` | The C demangler |
 

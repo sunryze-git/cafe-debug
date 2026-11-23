@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- After a crash, a press of EJECT restarts the console once the system has stored the crash log.
+
 ## [0.2.0] - 2026-11-30
 
 ### Changed
