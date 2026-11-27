@@ -552,6 +552,30 @@ static int handle_find_threads (int client, const uint8_t *payload)
 	return net_send_all (client, thread_reply, used);
 }
 
+/* Arms a trace of the next title switch (payload nonzero), or sends the last trace (payload 0): the trace
+ * revision, the record count, the records as display_trace holds them (big-endian, like the frame), and
+ * the revision again, so that the PC sees a trace recorded while it was sent */
+static int handle_display_trace (int client, const uint8_t *payload)
+{
+	uint32_t action = get_u32 (payload);
+	if (action)
+		trace_armed = 1;
+	uint32_t revision = trace_revision;
+	compiler_barrier ();
+	uint32_t count = display_trace.count < TRACE_RECORDS ? display_trace.count : TRACE_RECORDS;
+	uint32_t length = action ? 0 : count * sizeof (TraceRecord);
+	uint8_t words[8];
+	put_u32 (words, revision);
+	put_u32 (words + 4, action ? 0 : count);
+	if (send_header (client, REPLY_DISPLAY_TRACE, sizeof words + length + 4) < 0
+	    || net_send_all (client, words, sizeof words) < 0
+	    || (length && net_send_all (client, display_trace.records, length) < 0))
+		return -1;
+	compiler_barrier ();
+	put_u32 (words, trace_revision);
+	return net_send_all (client, words, 4);
+}
+
 static int handle_led_status (int client)
 {
 	uint8_t payload[16];
@@ -1167,6 +1191,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return handle_read_system_log (client, payload, length);
 	case REQUEST_MEMORY_REGIONS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_memory_regions (client);
+	case REQUEST_DISPLAY_TRACE:
+		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_display_trace (client, payload);
 	case REQUEST_LED_STATUS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_led_status (client);
 	case REQUEST_READ_BSP:

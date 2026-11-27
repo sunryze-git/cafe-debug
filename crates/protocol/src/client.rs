@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, LedStatus, LogFile, LogList,
-    LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS, MAX_SD_PATH, MAX_SD_WRITE,
-    MAX_WRITE, MIN_WRITE, MemoryRead, MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList,
-    SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
+    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, LedStatus,
+    LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS,
+    MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE, MIN_WRITE, MemoryRead, MemoryRegion, Message, Request,
+    SD_LIST_LIMIT, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -324,6 +324,14 @@ impl Client {
                 Ok(ThreadScan::Found { next, threads })
             }
             Message::FindThreads(ThreadScan::Refused) => Ok(ThreadScan::Refused),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Arms a trace of the next title switch (`arm`), or reads the last trace
+    pub fn display_trace(&mut self, arm: bool) -> Result<DisplayTrace, Error> {
+        match self.request(Request::DisplayTrace { arm })? {
+            Message::DisplayTrace(trace) => Ok(trace),
             other => Err(unexpected(&other)),
         }
     }

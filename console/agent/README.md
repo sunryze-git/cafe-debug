@@ -84,6 +84,10 @@ The server thread serves one client at a time on port 7970 and keeps answering a
 announces each new crash to the connected client. Requests that wait on the file system block only this
 thread. See [protocol.md](../../docs/protocol.md).
 
+When armed by `DisplayTrace`, the screen thread records the display controllers' registers through the
+next title switch (see [protocol.md](../../docs/protocol.md#display-trace)). It reads them through the
+same indirect GPU register access as the crash screen, from the same thread.
+
 `CpuTimes` reads the idle contexts that Cafe OS keeps in coreinit's data for each PowerPC core, three in
 a row tagged `iDlEcNtX`. The agent looks at the address they have in the coreinit it was developed
 against, and otherwise searches the first 1 MiB of the application area for the tag. It reads them

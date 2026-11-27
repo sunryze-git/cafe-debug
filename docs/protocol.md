@@ -53,6 +53,7 @@ length followed by that many bytes, with no terminator.
 | `0x14` RemoveSd | path | `0x94` | `u32` status |
 | `0x15` RenameSd | old path, new path | `0x95` | `u32` status |
 | `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
+| `0x17` DisplayTrace | `u32` action: 0 reads the last trace, any other value arms a trace of the next title switch | `0x97` | `u32` revision, `u32` count (0 when arming, at most 64), count records of 120 bytes, `u32` revision again (see [Display trace](#display-trace)) |
 
 Messages the agent sends without a request:
 
@@ -116,6 +117,22 @@ then invalidates the lines and reads the range back into the reply. The PowerPC'
 touched, so a PowerPC core can keep using a stale cached copy of the line until it is evicted. The
 read-back shows what IOSU sees, not proof that the program sees the new bytes. The client refuses a
 write of the wrong shape before sending it.
+
+### Display trace
+
+`DisplayTrace` records what the display controllers do during a title switch. Once armed, the agent waits
+for the next `KiPrepareTitleAsync` line in the system log. Then for 8 s it reads these registers of the
+TV's (D1) and the GamePad's (D2) controller every 5 ms: GRPH enable (`0x6100`), control (`0x6104`), swap
+control (`0x610c`), primary surface address (`0x6110`), pitch (`0x6120`) and X/Y end (`0x6134`,
+`0x6138`). It keeps a record whenever one of them changed, at most 64, and stops early when a crash
+starts so that the crash screen follows as usual. One arm records one switch. When not armed it reads no
+display register.
+
+A record is `u32` step (5 ms each since the switch's first line), `u32` system log ring offset, 6 `u32`
+registers for the TV then 6 for the GamePad (enable, control, swap control, surface address, pitch, and
+X end << 16 | Y end), and the system log line written before the change, zero-padded to 64 bytes. The
+revision is odd while a trace records. The two revision words differ when a new trace started while the
+reply was sent.
 
 ### Finding threads
 

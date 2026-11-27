@@ -38,6 +38,7 @@ pub mod kind {
     pub const REMOVE_SD: u8 = 0x14;
     pub const RENAME_SD: u8 = 0x15;
     pub const MAKE_SD_DIRECTORY: u8 = 0x16;
+    pub const DISPLAY_TRACE: u8 = 0x17;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -60,6 +61,7 @@ pub mod kind {
     pub const REMOVE_SD_REPLY: u8 = 0x94;
     pub const RENAME_SD_REPLY: u8 = 0x95;
     pub const MAKE_SD_DIRECTORY_REPLY: u8 = 0x96;
+    pub const DISPLAY_TRACE_REPLY: u8 = 0x97;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -87,6 +89,12 @@ const SD_READ_HEADER: usize = 9;
 /// u32 offset, u32 length, u8 path length
 const SD_WRITE_HEADER: usize = 9;
 const BSP_LED_STATUS_SIZE: usize = 24;
+/// Registers per display controller in a trace record
+pub const TRACE_REGISTERS: usize = 6;
+pub const TRACE_RECORDS: usize = 64;
+const TRACE_LINE: usize = 64;
+/// u32 step, u32 ring offset, two heads of registers, the line
+const TRACE_RECORD_SIZE: usize = 8 + 2 * TRACE_REGISTERS * 4 + TRACE_LINE;
 
 pub const CPU_CORES: usize = 3;
 /// u32 status, u64 idle ticks, u64 idle start time
@@ -315,6 +323,27 @@ pub struct MemoryRegion {
     pub method: ReadMethod,
 }
 
+/// The display controllers after a change during a title switch (`docs/protocol.md`, "Display trace")
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceRecord {
+    /// 5 ms steps since the switch's first line
+    pub step: u32,
+    pub ring_offset: u32,
+    /// TV, then GamePad: GRPH enable, control, swap control, primary surface address, pitch, and
+    /// X end << 16 | Y end
+    pub heads: [[u32; TRACE_REGISTERS]; 2],
+    /// The syslog line written before the change
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayTrace {
+    /// Odd while the agent records; the two differ when a trace started while this one was sent
+    pub revision_before: u32,
+    pub revision_after: u32,
+    pub records: Vec<TraceRecord>,
+}
+
 /// What the PC asks of the agent
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -385,6 +414,10 @@ pub enum Request {
     },
     MakeSdDirectory {
         path: String,
+    },
+    /// Arms a trace of the next title switch, or reads the last trace
+    DisplayTrace {
+        arm: bool,
     },
 }
 
@@ -514,6 +547,7 @@ pub enum Message {
     CpuTimes([CpuCoreTime; CPU_CORES]),
     WriteMemory(WriteResult),
     FindThreads(ThreadScan),
+    DisplayTrace(DisplayTrace),
     Crash { number: u32 },
     Error(ErrorCode),
 }
@@ -653,6 +687,56 @@ fn decode_log_list(payload: &[u8]) -> Option<Message> {
         .then_some(Message::SystemLogs(LogList::Files(files)))
 }
 
+fn encode_display_trace(trace: &DisplayTrace) -> Vec<u8> {
+    let mut payload = trace.revision_before.to_be_bytes().to_vec();
+    payload.extend_from_slice(&(trace.records.len() as u32).to_be_bytes());
+    for record in &trace.records {
+        payload.extend_from_slice(&record.step.to_be_bytes());
+        payload.extend_from_slice(&record.ring_offset.to_be_bytes());
+        for value in record.heads.iter().flatten() {
+            payload.extend_from_slice(&value.to_be_bytes());
+        }
+        let mut line = [0u8; TRACE_LINE];
+        let text = &record.line.as_bytes()[..record.line.len().min(TRACE_LINE - 1)];
+        line[..text.len()].copy_from_slice(text);
+        payload.extend_from_slice(&line);
+    }
+    payload.extend_from_slice(&trace.revision_after.to_be_bytes());
+    payload
+}
+
+fn decode_display_trace(payload: &[u8]) -> Option<DisplayTrace> {
+    if payload.len() < 12 {
+        return None;
+    }
+    let count = word(&payload[4..]) as usize;
+    if count > TRACE_RECORDS || payload.len() != 12 + count * TRACE_RECORD_SIZE {
+        return None;
+    }
+    let records = payload[8..8 + count * TRACE_RECORD_SIZE]
+        .chunks_exact(TRACE_RECORD_SIZE)
+        .map(|bytes| {
+            let mut heads = [[0u32; TRACE_REGISTERS]; 2];
+            for (i, value) in heads.iter_mut().flatten().enumerate() {
+                *value = word(&bytes[8 + 4 * i..]);
+            }
+            let line = &bytes[TRACE_RECORD_SIZE - TRACE_LINE..];
+            let end = line.iter().position(|&b| b == 0).unwrap_or(TRACE_LINE);
+            TraceRecord {
+                step: word(bytes),
+                ring_offset: word(&bytes[4..]),
+                heads,
+                line: String::from_utf8_lossy(&line[..end]).into_owned(),
+            }
+        })
+        .collect();
+    Some(DisplayTrace {
+        revision_before: word(payload),
+        revision_after: word(&payload[payload.len() - 4..]),
+        records,
+    })
+}
+
 fn encode_memory_regions(regions: &[MemoryRegion]) -> Vec<u8> {
     let mut payload = Vec::with_capacity(4 + regions.len() * MEMORY_REGION_SIZE);
     payload.extend_from_slice(&(regions.len() as u32).to_be_bytes());
@@ -770,6 +854,9 @@ impl Request {
                 payload.extend_from_slice(bytes);
                 Frame::new(kind::WRITE_MEMORY, payload)
             }
+            Request::DisplayTrace { arm } => {
+                Frame::new(kind::DISPLAY_TRACE, u32::from(*arm).to_be_bytes().to_vec())
+            }
             Request::FindThreads { start, end, max } => {
                 let mut payload = start.to_be_bytes().to_vec();
                 payload.extend_from_slice(&end.to_be_bytes());
@@ -874,6 +961,9 @@ impl Request {
                     bytes: frame.payload[8..].to_vec(),
                 })
             }
+            (kind::DISPLAY_TRACE, 4) => Ok(Request::DisplayTrace {
+                arm: word(&frame.payload) != 0,
+            }),
             (kind::FIND_THREADS, 12) => Ok(Request::FindThreads {
                 start: word(&frame.payload),
                 end: word(&frame.payload[4..]),
@@ -920,7 +1010,8 @@ impl Request {
                 | kind::POWER_OFF
                 | kind::CPU_TIMES
                 | kind::WRITE_MEMORY
-                | kind::FIND_THREADS,
+                | kind::FIND_THREADS
+                | kind::DISPLAY_TRACE,
                 _,
             ) => Err(bad_payload(frame)),
             (kind::LIST_SD | kind::READ_SD | kind::WRITE_SD, _) => Err(bad_payload(frame)),
@@ -1125,6 +1216,9 @@ impl Message {
                 kind::FIND_THREADS_REPLY,
                 SCAN_STATUS_REFUSED.to_be_bytes().to_vec(),
             ),
+            Message::DisplayTrace(trace) => {
+                Frame::new(kind::DISPLAY_TRACE_REPLY, encode_display_trace(trace))
+            }
             Message::Crash { number } => Frame::new(kind::CRASH, number.to_be_bytes().to_vec()),
             Message::Error(code) => Frame::new(kind::ERROR, code.to_u32().to_be_bytes().to_vec()),
         }
@@ -1388,6 +1482,9 @@ impl Message {
                 }
                 _ => Err(bad_payload(frame)),
             },
+            kind::DISPLAY_TRACE_REPLY => decode_display_trace(payload)
+                .map(Message::DisplayTrace)
+                .ok_or_else(|| bad_payload(frame)),
             kind::CRASH if payload.len() == 4 => Ok(Message::Crash {
                 number: word(payload),
             }),
@@ -2352,6 +2449,12 @@ mod tests {
                 ]
             )
         );
+        request_round_trip(Request::DisplayTrace { arm: true });
+        request_round_trip(Request::DisplayTrace { arm: false });
+        assert_eq!(
+            Request::DisplayTrace { arm: true }.to_frame(),
+            Frame::new(0x17, vec![0, 0, 0, 1])
+        );
         let scan = Request::FindThreads {
             start: 0x5000_0000,
             end: 0x5400_0000,
@@ -2377,6 +2480,7 @@ mod tests {
             ),
             Frame::new(kind::FIND_THREADS, vec![0; 11]),
             Frame::new(kind::FIND_THREADS, vec![0; 13]),
+            Frame::new(kind::DISPLAY_TRACE, vec![0; 3]),
         ] {
             assert!(
                 matches!(Request::from_frame(&frame), Err(Error::BadPayload { .. })),
@@ -2422,6 +2526,24 @@ mod tests {
         }));
 
         message_round_trip(Message::FindThreads(ThreadScan::Refused));
+        message_round_trip(Message::DisplayTrace(DisplayTrace {
+            revision_before: 4,
+            revision_after: 4,
+            records: vec![TraceRecord {
+                step: 3,
+                ring_offset: 0x1234,
+                heads: [
+                    [1, 0x0010_0002, 0, 0xf400_0000, 1280, 1280 << 16 | 720],
+                    [0; 6],
+                ],
+                line: "***PPC FAST CYCLE***".into(),
+            }],
+        }));
+        message_round_trip(Message::DisplayTrace(DisplayTrace {
+            revision_before: 5,
+            revision_after: 6,
+            records: Vec::new(),
+        }));
 
         assert_eq!(
             Message::FindThreads(ThreadScan::Refused).to_frame(),
@@ -2453,6 +2575,12 @@ mod tests {
             Frame::new(kind::WRITE_MEMORY_REPLY, vec![0, 0, 0, 2]),
             Frame::new(kind::FIND_THREADS_REPLY, vec![0, 0, 0]),
             Frame::new(kind::FIND_THREADS_REPLY, vec![0, 0, 0, 0, 0, 0, 0, 0]),
+            // A trace without its closing revision, and one record short of its count
+            Frame::new(kind::DISPLAY_TRACE_REPLY, vec![0; 8]),
+            Frame::new(
+                kind::DISPLAY_TRACE_REPLY,
+                vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+            ),
             // Count 1 without its address, count 0 with one
             Frame::new(
                 kind::FIND_THREADS_REPLY,

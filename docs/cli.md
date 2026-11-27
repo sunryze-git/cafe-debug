@@ -39,6 +39,7 @@ Numbers can be decimal or `0x` hex. `cafe-debug help` prints the usage.
 | [`bsp`](#bsp) | Hardware readings and LED control |
 | [`led`](#led) | Crash LED status |
 | [`restart`](#restart) | Restart the console |
+| [`display trace`](#display-trace) | Record the display controllers during a title switch |
 
 If a command fails with "this agent needs an updated toolkit MochaPayload", the agent on the console
 is too old. [Update it](install.md#updating-the-agent).
@@ -221,3 +222,15 @@ cafe-debug restart
 ```
 
 Restarts the console. Works after a crash too.
+
+### display trace
+
+```sh
+cafe-debug display trace arm
+cafe-debug display trace
+```
+
+`arm` asks the agent to record the display controllers through the next title switch
+([protocol.md](protocol.md#display-trace)). Switch titles, then `display trace` prints each change:
+its time after the switch began, the log line before it, and the TV's and GamePad's enable, control,
+swap control, surface address, pitch and size.

@@ -29,6 +29,8 @@ static int fake_read_error, fake_open_error, fake_close_directory;
 static int fake_allocation_error, fake_sd_mounts;
 Block block;
 volatile uint32_t crash_number, text_revision;
+DisplayTrace display_trace;
+volatile uint32_t trace_revision, trace_armed;
 static const uint8_t fake_file_data[] = "abcdef";
 static uint32_t fake_file_offset;
 volatile int led_last_error;
@@ -882,6 +884,29 @@ int main (void)
 		0,
 		8,
 	};
+	/* Arming sends no records and leaves the trace armed; reading sends the records as held, between two revisions */
+	used = 0;
+	trace_revision = 4;
+	display_trace.count = 2;
+	display_trace.records[1].step = 7;
+	memcpy (display_trace.records[1].line, "PPC FAST CYCLE", 15);
+	uint8_t arm[4] = { 0, 0, 0, 1 };
+	assert (handle_request (42, REQUEST_DISPLAY_TRACE, arm, sizeof arm) == 0);
+	assert (trace_armed == 1);
+	assert (output[3] == REPLY_DISPLAY_TRACE && get_u32 (output + 4) == 12);
+	assert (get_u32 (output + 8) == 4 && get_u32 (output + 12) == 0 && get_u32 (output + 16) == 4);
+	used = 0;
+	uint8_t read_trace[4] = { 0 };
+	assert (handle_request (42, REQUEST_DISPLAY_TRACE, read_trace, sizeof read_trace) == 0);
+	uint32_t trace_length = 2 * sizeof (TraceRecord);
+	assert (get_u32 (output + 4) == 12 + trace_length);
+	assert (get_u32 (output + 12) == 2);
+	assert (memcmp (output + 16, display_trace.records, trace_length) == 0);
+	assert (get_u32 (output + 16 + trace_length) == 4);
+	assert (handle_request (42, REQUEST_DISPLAY_TRACE, read_trace, 3) == 0);
+	assert (output[used - 12 + 3] == EVENT_ERROR && get_u32 (output + used - 4) == ERROR_BAD_LENGTH);
+	used = 0;
+
 	assert (handle_led_status (42) == 0);
 	assert (used == sizeof expected_led);
 	assert (memcmp (output, expected_led, sizeof expected_led) == 0);

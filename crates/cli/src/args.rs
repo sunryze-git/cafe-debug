@@ -54,6 +54,8 @@ commands:
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
+  display trace [arm]            print the display controllers' changes recorded during the last title
+                                 switch; `arm` records the next switch (up to 64 changes in 8 s)
   run PROGRAM --until TEXT --out DIR [options]
                                 launch PROGRAM with the built-in uploader; --until matches literal program-log
                                 text (system and program logs are captured). Success means the
@@ -95,6 +97,9 @@ pub enum Command {
         timeout: Duration,
     },
     Watch,
+    DisplayTrace {
+        arm: bool,
+    },
     Run(RunOptions),
     Help,
 }
@@ -266,6 +271,11 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("sd", rest) => parse_sd(rest),
         ("bsp", rest) => parse_bsp(rest),
         ("launch", rest) => parse_launch(rest),
+        ("display", [trace]) if trace == "trace" => Ok(Command::DisplayTrace { arm: false }),
+        ("display", [trace, arm]) if trace == "trace" && arm == "arm" => {
+            Ok(Command::DisplayTrace { arm: true })
+        }
+        ("display", _) => Err("`display` takes `trace` or `trace arm`".into()),
         ("run", rest) => parse_run(rest),
         ("info" | "regions" | "led" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
@@ -1230,6 +1240,30 @@ mod tests {
             "launch game.rpx --timeout 600.1",
             "launch game.rpx --timeout 2 --timeout 3",
             "launch game.rpx extra",
+        ] {
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn display_trace_and_arm() {
+        assert_eq!(
+            parse_words("display trace", Some("console"))
+                .unwrap()
+                .command,
+            Command::DisplayTrace { arm: false }
+        );
+        assert_eq!(
+            parse_words("display trace arm", Some("console"))
+                .unwrap()
+                .command,
+            Command::DisplayTrace { arm: true }
+        );
+        for line in [
+            "display",
+            "display arm",
+            "display trace now",
+            "display trace arm extra",
         ] {
             assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }

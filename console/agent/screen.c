@@ -20,7 +20,9 @@
 /* R6xx display controller registers, D1 at 0x6100 and D2 0x800 above */
 #define D2_OFFSET 0x800
 enum {
+	GRPH_ENABLE = 0x6100,
 	GRPH_CONTROL = 0x6104,
+	GRPH_SWAP_CONTROL = 0x610c,
 	GRPH_PRIMARY_SURFACE_ADDRESS = 0x6110,
 	GRPH_PITCH = 0x6120,
 	GRPH_X_END = 0x6134,
@@ -46,6 +48,8 @@ typedef struct {
 #define ACTIVE_SYSLOG ((SyslogRing *volatile *) 0x05095ecc)
 
 static const char crash_marker[] = "COS encountered unrecoverable";
+/* The PowerPC kernel's line at the start of every title switch */
+static const char switch_marker[] = "KiPrepareTitleAsync";
 static const char crash_count[] = "MCP: life time number of fatal errors - ";
 static const char power_pressed[] = "MCP: Power button pressed";
 static const char eject_pressed[] = "MCP: Eject button pressed";
@@ -59,6 +63,9 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define STORE_WAIT_US 15000000
 
 /* The priority and flag of the toolkit's other thread (toolkit.cpp) */
+/* A display trace samples both display controllers every 5 ms for 8 s */
+#define TRACE_STEP_US 5000
+#define TRACE_STEPS 1600
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
@@ -89,6 +96,9 @@ static void silence_audio (void)
 Block block;
 volatile uint32_t crash_number;
 volatile uint32_t text_revision;
+DisplayTrace display_trace;
+volatile uint32_t trace_revision;
+volatile uint32_t trace_armed;
 uint32_t agent_ready;
 
 static void show (uint32_t offset)
@@ -238,6 +248,94 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 	}
 }
 
+static const uint32_t trace_registers[TRACE_REGISTERS - 1] = {
+	GRPH_ENABLE,
+	GRPH_CONTROL,
+	GRPH_SWAP_CONTROL,
+	GRPH_PRIMARY_SURFACE_ADDRESS,
+	GRPH_PITCH,
+};
+
+static void sample_heads (uint32_t heads[2][TRACE_REGISTERS])
+{
+	for (uint32_t head = 0; head < 2; head++) {
+		uint32_t offset = head ? D2_OFFSET : 0;
+		for (uint32_t i = 0; i < TRACE_REGISTERS - 1; i++)
+			heads[head][i] = gpu_read (trace_registers[i] + offset);
+		heads[head][TRACE_REGISTERS - 1] = gpu_read (GRPH_X_END + offset) << 16
+						   | (gpu_read (GRPH_Y_END + offset) & 0xffff);
+	}
+}
+
+/* The last line written before end, without its line break, cut to its last TRACE_LINE - 1 characters */
+static void last_line (const volatile SyslogRing *ring, uint32_t end, char *out)
+{
+	uint32_t p = end + ring->capacity;
+	uint32_t floor = p - ring->capacity;
+	while (p > floor && (ring_at (ring, p - 1) == '\n' || ring_at (ring, p - 1) == '\r'))
+		p--;
+	uint32_t start = p;
+	while (start > floor && p - start < TRACE_LINE - 1 && ring_at (ring, start - 1) != '\n')
+		start--;
+	uint32_t length = p - start;
+	for (uint32_t i = 0; i < length; i++)
+		out[i] = ring_at (ring, start + i);
+	for (uint32_t i = length; i < TRACE_LINE; i++)
+		out[i] = 0;
+}
+
+static int heads_differ (uint32_t a[2][TRACE_REGISTERS], uint32_t b[2][TRACE_REGISTERS])
+{
+	for (uint32_t head = 0; head < 2; head++)
+		for (uint32_t i = 0; i < TRACE_REGISTERS; i++)
+			if (a[head][i] != b[head][i])
+				return 1;
+	return 0;
+}
+
+/* Whether an armed trace should start: a title switch began in what was written since seen */
+static int switch_to_trace (const volatile SyslogRing *ring, uint32_t seen, uint32_t now)
+{
+	return trace_armed && text_written (ring, seen, now, switch_marker, sizeof switch_marker - 1);
+}
+
+/* Records each change of the display controllers for TRACE_STEPS, and stops early at a crash. Returns the
+ * ring position read up to, which stays before a crash's marker so that the caller still sees it. */
+static uint32_t trace_display (const volatile SyslogRing *ring, uint32_t seen)
+{
+	uint32_t heads[2][TRACE_REGISTERS], previous[2][TRACE_REGISTERS];
+	trace_revision++;
+	compiler_barrier ();
+	display_trace.count = 0;
+	for (uint32_t step = 0; step < TRACE_STEPS; step++) {
+		sample_heads (heads);
+		uint32_t now = ring->write_offset;
+		if ((step == 0 || heads_differ (heads, previous)) && display_trace.count < TRACE_RECORDS) {
+			TraceRecord *record = &display_trace.records[display_trace.count];
+			record->step = step;
+			record->ring_offset = now;
+			for (uint32_t head = 0; head < 2; head++)
+				for (uint32_t i = 0; i < TRACE_REGISTERS; i++)
+					record->heads[head][i] = heads[head][i];
+			last_line (ring, now, record->line);
+			compiler_barrier ();
+			display_trace.count++;
+		}
+		for (uint32_t head = 0; head < 2; head++)
+			for (uint32_t i = 0; i < TRACE_REGISTERS; i++)
+				previous[head][i] = heads[head][i];
+		if (now != seen) {
+			if (text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1))
+				break;
+			seen = now;
+		}
+		mcp_usleep (TRACE_STEP_US);
+	}
+	compiler_barrier ();
+	trace_revision++;
+	return seen;
+}
+
 extern uint32_t __bss_start[], __bss_end[];
 extern char __server_stack_start[], __server_stack_end[];
 extern char __led_stack_start[], __led_stack_end[];
@@ -278,6 +376,11 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		if (now == seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
+		if (!crashed && switch_to_trace (ring, seen, now)) {
+			trace_armed = 0;
+			seen = trace_display (ring, now);
+			continue;
+		}
 		seen = now;
 		if (!crashed)
 			continue;
