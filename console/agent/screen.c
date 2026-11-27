@@ -63,6 +63,16 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define STORE_WAIT_US 15000000
 
 /* The priority and flag of the toolkit's other thread (toolkit.cpp) */
+/* Root's splash buffers, the TV's at 0x17500000 and the GamePad's at 0x178c0000, measured during a title
+ * switch (docs/protocol.md, "Display trace"); the server's write table holds the same range */
+#define SPLASH_START 0x17500000
+#define SPLASH_END 0x17a64000
+#define MAX_SPLASH_SIDE 0x1000
+/* The transition screen checks the heads every 20 ms for up to 15 s and redraws at most every 100 ms */
+#define TRANSITION_STEP_US 20000
+#define TRANSITION_STEPS 750
+#define REDRAW_STEPS 5
+#define LOG_TEXT 0x1800
 /* A display trace samples both display controllers every 5 ms for 8 s */
 #define TRACE_STEP_US 5000
 #define TRACE_STEPS 1600
@@ -99,6 +109,7 @@ volatile uint32_t text_revision;
 DisplayTrace display_trace;
 volatile uint32_t trace_revision;
 volatile uint32_t trace_armed;
+static char log_text[LOG_TEXT];
 uint32_t agent_ready;
 
 static void show (uint32_t offset)
@@ -207,9 +218,9 @@ static void poll (const volatile SyslogRing *ring)
 		shutdown_ios (press);
 }
 
-static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *out)
+static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *out, uint32_t capacity)
 {
-	uint32_t length = end >= REPORT_TEXT ? REPORT_TEXT : end;
+	uint32_t length = end >= capacity ? capacity : end;
 	uint32_t start = end + ring->capacity - length;
 	for (uint32_t i = 0; i < length; i++)
 		out[i] = ring_at (ring, start + i);
@@ -222,7 +233,7 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	uint32_t end = ring->write_offset;
 	text_revision++;
 	compiler_barrier ();
-	block.text_length = copy_text (ring, end, block.text);
+	block.text_length = copy_text (ring, end, block.text, REPORT_TEXT);
 	compiler_barrier ();
 	text_revision++;
 	parse_report (block.text, block.text_length, &block.report);
@@ -293,10 +304,60 @@ static int heads_differ (uint32_t a[2][TRACE_REGISTERS], uint32_t b[2][TRACE_REG
 	return 0;
 }
 
-/* Whether an armed trace should start: a title switch began in what was written since seen */
-static int switch_to_trace (const volatile SyslogRing *ring, uint32_t seen, uint32_t now)
+/* Whether a title switch began in what was written since seen */
+static int switch_started (const volatile SyslogRing *ring, uint32_t seen, uint32_t now)
 {
-	return trace_armed && text_written (ring, seen, now, switch_marker, sizeof switch_marker - 1);
+	return text_written (ring, seen, now, switch_marker, sizeof switch_marker - 1);
+}
+
+/* The canvas of a head that shows a linear buffer lying wholly inside root's splash buffers */
+static int splash_canvas (uint32_t offset, Canvas *canvas)
+{
+	if (gpu_read (GRPH_CONTROL + offset) != GRPH_CONTROL_LINEAR)
+		return 0;
+	uint32_t surface = gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + offset);
+	uint32_t pitch = gpu_read (GRPH_PITCH + offset);
+	uint32_t width = gpu_read (GRPH_X_END + offset), height = gpu_read (GRPH_Y_END + offset);
+	if (!width || !height || width > pitch || pitch > MAX_SPLASH_SIDE || height > MAX_SPLASH_SIDE
+	    || surface % 4 || surface < SPLASH_START || surface >= SPLASH_END
+	    || pitch * height * 4 > SPLASH_END - surface)
+		return 0;
+	*canvas = (Canvas) { (uint32_t *) surface, pitch, width, height };
+	return 1;
+}
+
+/* Draws the syslog's newest lines over root's splash on each head that shows it, at most every
+ * REDRAW_STEPS steps and only when something changed, until no head shows it after one did, a crash
+ * starts, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
+static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
+{
+	uint32_t drawn_heads = 0, drawn_at = 0, since_draw = REDRAW_STEPS;
+	for (uint32_t step = 0; step < TRANSITION_STEPS; step++, since_draw++) {
+		Canvas canvases[2];
+		uint32_t heads = splash_canvas (0, &canvases[0]) | splash_canvas (D2_OFFSET, &canvases[1]) << 1;
+		if (drawn_heads && !heads)
+			break;
+		uint32_t now = ring->write_offset;
+		if (now != seen) {
+			if (text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1))
+				break;
+			seen = now;
+		}
+		if (heads && since_draw >= REDRAW_STEPS && (heads != drawn_heads || now != drawn_at)) {
+			uint32_t length = copy_text (ring, now, log_text, LOG_TEXT);
+			for (uint32_t head = 0; head < 2; head++)
+				if (heads & (1 << head)) {
+					const Canvas *canvas = &canvases[head];
+					draw_log_screen (canvas, (const Fonts *) fonts_blob, log_text, length);
+					flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
+				}
+			drawn_heads = heads;
+			drawn_at = now;
+			since_draw = 0;
+		}
+		mcp_usleep (TRANSITION_STEP_US);
+	}
+	return seen;
 }
 
 /* Records each change of the display controllers for TRACE_STEPS, and stops early at a crash. Returns the
@@ -376,9 +437,13 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		if (now == seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
-		if (!crashed && switch_to_trace (ring, seen, now)) {
-			trace_armed = 0;
-			seen = trace_display (ring, now);
+		if (!crashed && switch_started (ring, seen, now)) {
+			if (trace_armed) {
+				trace_armed = 0;
+				seen = trace_display (ring, now);
+			} else {
+				seen = show_transition (ring, now);
+			}
 			continue;
 		}
 		seen = now;

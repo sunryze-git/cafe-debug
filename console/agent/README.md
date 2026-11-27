@@ -84,6 +84,13 @@ The server thread serves one client at a time on port 7970 and keeps answering a
 announces each new crash to the connected client. Requests that wait on the file system block only this
 thread. See [protocol.md](../../docs/protocol.md).
 
+On each title switch (a `KiPrepareTitleAsync` line in the system log), the screen thread draws the
+system log's newest lines over root's splash, on each of the TV and the GamePad that shows it, until the
+new title takes the screen. It draws only into a linear buffer that lies wholly inside root's splash
+buffers (`0x17500000..0x17a64000`), checks the display controllers every 20 ms for up to 15 s, redraws
+at most every 100 ms when there is new text, and stops at a crash so the crash screen follows. The chime
+still plays: it is root's transition audio. When a trace is armed, that switch is traced instead.
+
 When armed by `DisplayTrace`, the screen thread records the display controllers' registers through the
 next title switch (see [protocol.md](../../docs/protocol.md#display-trace)). It reads them through the
 same indirect GPU register access as the crash screen, from the same thread.

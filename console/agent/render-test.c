@@ -22,8 +22,51 @@ static int check (const char *text, ReportKind kind, uint32_t address)
 	return 0;
 }
 
+/* The log screen with a font whose every glyph is a full block: each pixel is written, the newest line
+ * wraps into the bottom rows, and drawing over an old frame gives the same frame as drawing on a new one */
+#define LOG_WIDTH 64
+#define LOG_HEIGHT 48
+#define LOG_PITCH 64
+#define LOG_BACKGROUND 0x0e1113ff
+#define LOG_TEXT 0xc9d1d4ff
+
+static int check_log_screen (void)
+{
+	static Fonts fonts;
+	memset (fonts.small, 0xff, sizeof fonts.small);
+	static uint32_t first[LOG_PITCH * LOG_HEIGHT], second[LOG_PITCH * LOG_HEIGHT];
+	for (uint32_t i = 0; i < LOG_PITCH * LOG_HEIGHT; i++)
+		first[i] = second[i] = 0x12345678;
+	Canvas a = { first, LOG_PITCH, LOG_WIDTH, LOG_HEIGHT }, b = { second, LOG_PITCH, LOG_WIDTH, LOG_HEIGHT };
+	static const char text[] = "cut\nolder\nsecond line\n";
+	draw_log_screen (&a, &fonts, text, strlen (text));
+	static const char other[] = "\nsomething else entirely\n";
+	draw_log_screen (&b, &fonts, other, strlen (other));
+	draw_log_screen (&b, &fonts, text, strlen (text));
+	for (uint32_t i = 0; i < LOG_PITCH * LOG_HEIGHT; i++)
+		if (first[i] != LOG_BACKGROUND && first[i] != LOG_TEXT) {
+			fprintf (stderr, "log pixel %u not written: %08x\n", i, first[i]);
+			return 1;
+		}
+	if (memcmp (first, second, sizeof first)) {
+		fprintf (stderr, "the log screen depends on the frame under it\n");
+		return 1;
+	}
+	/* One margin pixel; 7 columns and 2 rows at y 15 and 31: "second " above, "line" below, so x = 1 + 4 * 8
+	 * is empty */
+	uint32_t bottom = (LOG_HEIGHT - 2) * LOG_PITCH, top = 16 * LOG_PITCH;
+	if (first[bottom + 1] != LOG_TEXT || first[bottom + 1 + 4 * 8] != LOG_BACKGROUND
+	    || first[top + 1 + 6 * 8] != LOG_TEXT || first[0] != LOG_BACKGROUND) {
+		fprintf (stderr, "the log screen's rows are not where expected\n");
+		return 1;
+	}
+	return 0;
+}
+
 int main (int argc, char **argv)
 {
+	if (check_log_screen ())
+		return 1;
 	char text[4096];
 	snprintf (text, sizeof text, "%s%s%s", memory_cause,
 		  "00;36;18;547: ***\r"
@@ -60,6 +103,6 @@ int main (int argc, char **argv)
 		if (result)
 			return result;
 	}
-	puts ("crash cause diagnostics passed");
+	puts ("crash cause diagnostics and log screen passed");
 	return 0;
 }

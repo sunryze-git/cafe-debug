@@ -34,6 +34,8 @@ CafeOS goes down, but IOSU stays running allowing you to see what happened.
 ## Features
 
 - **Crash screen** on the TV and GamePad, with demangled stack traces and registers.
+- **Title switch log**: the newest system log lines on the TV and GamePad in place of the loading
+  splash.
 - **Live logs** from the system and your program in one searchable view, recorded per boot.
 - **Crash history**, including the console's own archive of its last 100 fatal errors.
 - **Memory viewer** with search, typed values and snapshots.
