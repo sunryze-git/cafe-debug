@@ -107,8 +107,10 @@ rejects truncated replies, wrong counts, empty or reversed ranges and unknown me
 
 ### Writable ranges
 
-`WriteMemory` has its own table, which holds only the PowerPC application area,
-`0x50000000..0x90000000`. The whole `[address, address + length)` must lie inside it, the address must
+`WriteMemory` has its own table: the PowerPC application area, `0x50000000..0x90000000`, and root's
+splash buffers, `0x17500000..0x17a64000` (TV at `0x17500000`, GamePad at `0x178c0000`, measured during a
+title switch; see [Display trace](#display-trace)). MCP's stores there were measured to work on
+2026-11-27. The whole `[address, address + length)` must lie inside it, the address must
 be 4-byte aligned and the length 4 to 64 bytes in whole words; anything else is answered with status 1.
 A payload whose size does not match its length field is answered with error 2.
 

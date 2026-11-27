@@ -89,9 +89,11 @@ static const Range readable_ranges[] = {
 
 /*
  * The IOSU kernel maps 0x28000000..0xd0000000 read/write and cacheable for MCP. Writes are limited to
- * the application area.
+ * the application area, and to root's splash buffers for the TV and the GamePad, where they were measured
+ * during a title switch (docs/protocol.md, "Display trace").
  */
 static const Range writable_ranges[] = {
+	{ 0x17500000, 0x17a64000, METHOD_LOADS },
 	{ 0x50000000, 0x90000000, METHOD_LOADS },
 };
 

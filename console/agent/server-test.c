@@ -398,6 +398,9 @@ static void check_write_memory (void)
 		{ 0x90000000, 4 },
 		{ 0x00000100, 4 },
 		{ 0x14000000, 4 },
+		{ 0x174ffffc, 4 },
+		{ 0x17a64000, 4 },
+		{ 0x17a63ffc, 8 },
 		{ 0x1cfffffc, 4 },
 		{ 0xfffffffc, 8 },
 	};
@@ -560,6 +563,19 @@ static uint32_t queue_write (const char *path, uint32_t offset, uint32_t data_le
 	return incoming_length;
 }
 
+/* Root's splash buffers take writes, which the find check's mapping of 0x14000000 lets run on the PC */
+static void check_splash_write (void)
+{
+	static const uint8_t pixel[4] = { 0xff, 0, 0, 0xff };
+	used = cache_count = 0;
+	assert (send_write (0x17500000, pixel, 4, WRITE_MEMORY_HEADER + 4) == HEADER_SIZE + 4 + 4);
+	assert (get_u32 (output + HEADER_SIZE) == ACCESS_OK && !memcmp ((uint8_t *) 0x17500000, pixel, 4));
+	used = cache_count = 0;
+	assert (send_write (0x17a63ffc, pixel, 4, WRITE_MEMORY_HEADER + 4) == HEADER_SIZE + 4 + 4);
+	assert (get_u32 (output + HEADER_SIZE) == ACCESS_OK);
+	used = 0;
+}
+
 static void check_sd_changes (void)
 {
 	/* A new file, written in chunks */
@@ -664,6 +680,7 @@ int main (void)
 	check_cpu_times ();
 	check_write_memory ();
 	check_find_threads ();
+	check_splash_write ();
 	check_sd_changes ();
 	uint8_t bsp_payload[8];
 	put_u32 (bsp_payload, BSP_BOARD_REVISION);
