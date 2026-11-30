@@ -21,12 +21,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig-dev libfreetype-dev \
             libvulkan-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned so new clippy lints arrive with a deliberate toolchain bump, not a random CI run
+      - uses: dtolnay/rust-toolchain@master
         with:
-          components: rustfmt
+          toolchain: 1.98.1
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path console/agent/rust/Cargo.toml --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+
+  c-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # clang-format output changes between versions, so it is pinned
+      - run: pipx install clang-format==21.1.8
+      - name: Check C and C++ formatting
+        run: |
+          git ls-files 'console/*.c' 'console/*.h' 'console/*.cpp' ':!console/mochapayload' \
+            | xargs clang-format --dry-run --Werror
 
   console:
     uses: ./.github/workflows/console.yml

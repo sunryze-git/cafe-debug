@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- CI checks the agent's Rust part with rustfmt, runs clippy on the workspace with warnings as
+  errors, and checks the console C and C++ code with clang-format.
+- The console C code follows a `.clang-format` style, and the PC code passes clippy.
+
 ### Fixed
 
 - `cafe-debug bsp list` runs without a console address again.
