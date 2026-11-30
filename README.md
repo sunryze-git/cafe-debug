@@ -11,9 +11,10 @@
 
 </div>
 
-Cafe Debug runs a small agent inside IOSU, the Wii U's ARM side. When your game crashes, the
-PowerPC goes down but IOSU keeps running, so the agent can still show you what happened and answer
-your PC.
+Cafe Debug is a debugging agent for the Wii U that runs inside of IOSU, allowing you to have
+low level system access, as well as persistence during PowerPC crashes. When PowerPC dies,
+CafeOS goes down, but IOSU stays running allowing you to see what happened.
+
 
 <p align="center">
   <img src="docs/images/dashboard.png" alt="The Cafe Debug desktop app's Dashboard" width="860">
@@ -38,11 +39,14 @@ your PC.
 - **Memory viewer** with search, typed values and snapshots.
 - **SD card browser** with downloads.
 - **Run and wait**: upload a `.wuhb` or `.rpx`, capture its logs, and stop when a marker shows up.
-  Handy for hardware tests in CI.
+  Handy for hardware tests in CI. Requires WIILOAD.
 - **CPU monitor**, hardware readings and LED control.
 - **Restart** the console, even after a crash.
 
-There are three ways to use it: a desktop app, a command line tool, and an MCP server for AI agents.
+Cafe Debug provides three interfaces:
+- **Desktop App**: For GUI users and interactive debugging.
+- **Command Line**: For power users and automated workflows.
+- **Model Context Protocol**: For AI agents.
 
 ## Quick start
 
@@ -76,8 +80,8 @@ If it doesn't connect, see [troubleshooting](docs/install.md#troubleshooting).
 
 ## Status
 
-Early software. Version 0.1.0 is the first release, and the protocol, CLI and file formats may still
-change. Only Linux is supported for now. Windows support is [planned](docs/roadmap.md).
+Cafe Debug is early software. The protocol, CLI and file formats may still
+change. Only Linux is supported for now. Windows and macOS support is [planned](docs/roadmap.md).
 
 ## Contributing
 
@@ -92,7 +96,7 @@ those binaries are GPL-3.0. Third-party notices are in
 ## Credits
 
 - [MochaPayload](https://github.com/wiiu-env/MochaPayload) and [wiiu-env](https://github.com/wiiu-env)
-  by Maschell and contributors. `console/mochapayload` is a fork; its changes are listed in
+  by Maschell and contributors. `console/mochapayload` is a fork. Changes are listed in
   [TOOLKIT.md](console/mochapayload/TOOLKIT.md).
 - [Aroma](https://aroma.foryour.cafe/), the homebrew environment Cafe Debug runs in.
 - [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus, the crash screen font.
