@@ -15,7 +15,7 @@
 int bsp_test_open (const char *path, int mode);
 int bsp_test_close (int device);
 int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
-	void *output, uint32_t output_size);
+		    void *output, uint32_t output_size);
 
 #include "bsp.c"
 
@@ -83,7 +83,7 @@ int bsp_test_close (int device)
 }
 
 int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
-	void *output, uint32_t output_size)
+		    void *output, uint32_t output_size)
 {
 	assert (device == 19 && current >= 1 && current <= 20);
 	uint8_t request[0x48] = { 0 };

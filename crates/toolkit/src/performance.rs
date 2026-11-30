@@ -137,13 +137,12 @@ impl Capture {
                 return Err("A resource sample comes after the last captured frame".into());
             }
 
-            if let Some(cpu) = sample.cpu_percent {
-                if cpu
+            if let Some(cpu) = sample.cpu_percent
+                && cpu
                     .iter()
                     .any(|value| !value.is_finite() || !(0. ..=100.).contains(value))
-                {
-                    return Err("CPU utilization must be a number from 0 to 100 percent".into());
-                }
+            {
+                return Err("CPU utilization must be a number from 0 to 100 percent".into());
             }
 
             if sample.mem1_total == 0 || sample.mem1_used > sample.mem1_total {

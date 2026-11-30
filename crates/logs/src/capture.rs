@@ -57,11 +57,11 @@ impl Capture {
         self.stop.store(true, Ordering::Release);
         self.connected.store(false, Ordering::Release);
 
-        if let Some(thread) = self.thread.take() {
-            if thread.join().is_err() {
-                *self.failure.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some("log capture thread panicked".into());
-            }
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            *self.failure.lock().unwrap_or_else(|p| p.into_inner()) =
+                Some("log capture thread panicked".into());
         }
     }
 }
@@ -151,6 +151,7 @@ fn resolve_ipv4(console: &str) -> io::Result<Ipv4Addr> {
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     listener: TcpListener,
     udp: UdpSocket,

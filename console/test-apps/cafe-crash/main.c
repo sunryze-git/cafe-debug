@@ -139,7 +139,7 @@ static BOOL run_action (unsigned selected)
 		catch_enabled = FALSE;
 		OSSetExceptionCallbackEx (OS_EXCEPTION_MODE_THREAD, OS_EXCEPTION_TYPE_DSI, previous);
 		OSReport ("cafe-crash: callback pc=%08x dar=%08x dsisr=%08x\n",
-			caught_pc, caught_dar, caught_dsisr);
+			  caught_pc, caught_dar, caught_dsisr);
 		return caught_pc == (uint32_t) demo_null_fault && caught_dar == 4;
 	}
 	case 1:
@@ -188,10 +188,10 @@ static void show_menu (unsigned selected, BOOL armed, const char *status)
 	unsigned page = (selected - start) / PAGE_ROWS;
 	unsigned first = start + page * PAGE_ROWS;
 	OSReport ("cafe-crash: selection=%u armed=%d editing=%d code=%u status=%s\n",
-		selected, armed, editing_code, fatal_code, status);
+		  selected, armed, editing_code, fatal_code, status);
 	/* Replace all 16 lines in libwhb's console ring on each change. */
 	WHBLogPrintf ("%s [%u/%u]", fatal ? "CAFE FATAL SCREENS" : "CPU EXCEPTIONS / PANICS",
-		page + 1, (count + PAGE_ROWS - 1) / PAGE_ROWS);
+		      page + 1, (count + PAGE_ROWS - 1) / PAGE_ROWS);
 	for (unsigned row = 0; row < PAGE_ROWS; row++) {
 		unsigned i = first + row;
 		if (i >= start + count)
@@ -204,7 +204,7 @@ static void show_menu (unsigned selected, BOOL armed, const char *status)
 	WHBLogPrint (actions[selected].detail);
 	if (fatal)
 		WHBLogPrintf ("Code: %03u-%04u%s", fatal_code / 10000, fatal_code % 10000,
-			armed ? "   CONFIRM THIS ERROR" : "");
+			      armed ? "   CONFIRM THIS ERROR" : "");
 	else
 		WHBLogPrint ("CPU tests are separate from fatal-process screens.");
 #ifdef CAFE_CAUGHT_TEST
@@ -311,8 +311,7 @@ int main (int argc, char **argv)
 				unsigned start = selected >= FIRST_FATAL ? FIRST_FATAL : 0;
 				unsigned count = start ? ACTION_COUNT - FIRST_FATAL : FIRST_FATAL;
 				unsigned pages = (count + PAGE_ROWS - 1) / PAGE_ROWS;
-				unsigned page = ((selected - start) / PAGE_ROWS +
-					((pressed & VPAD_BUTTON_LEFT) ? pages - 1 : 1)) % pages;
+				unsigned page = ((selected - start) / PAGE_ROWS + ((pressed & VPAD_BUTTON_LEFT) ? pages - 1 : 1)) % pages;
 				select_action (&selected, start + page * PAGE_ROWS);
 				status = "Ready. No fault runs automatically.";
 			} else if (!armed && (pressed & (VPAD_BUTTON_UP | VPAD_BUTTON_DOWN))) {

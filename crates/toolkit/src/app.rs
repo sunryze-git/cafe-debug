@@ -916,8 +916,8 @@ impl Toolkit {
             toolkit.receiver.stop();
             toolkit.recorder.finish();
             toolkit.pending_run = None;
-            let cleanup = toolkit.launch.update(cx, |launch, cx| launch.shutdown(cx));
-            async move { cleanup.await }
+
+            toolkit.launch.update(cx, |launch, cx| launch.shutdown(cx))
         })
         .detach();
 
@@ -2228,20 +2228,20 @@ impl Toolkit {
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = choice.await {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |view, cx| {
-                        if results {
-                            view.runs
-                                .update(cx, |runs, cx| runs.set_directory(path, cx));
-                        } else {
-                            view.launch
-                                .update(cx, |launch, cx| launch.set_output_root(path, cx));
-                        }
+            if let Ok(Ok(Some(paths))) = choice.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |view, cx| {
+                    if results {
+                        view.runs
+                            .update(cx, |runs, cx| runs.set_directory(path, cx));
+                    } else {
+                        view.launch
+                            .update(cx, |launch, cx| launch.set_output_root(path, cx));
+                    }
 
-                        cx.notify();
-                    });
-                }
+                    cx.notify();
+                });
             }
         })
         .detach();
@@ -2953,10 +2953,10 @@ impl Render for Toolkit {
                         }
                     }
 
-                    if let Ok(index) = event.keystroke.key.parse::<usize>() {
-                        if let Some((tab, _, _)) = index.checked_sub(1).and_then(|i| TABS.get(i)) {
-                            view.select_area(*tab, cx);
-                        }
+                    if let Ok(index) = event.keystroke.key.parse::<usize>()
+                        && let Some((tab, _, _)) = index.checked_sub(1).and_then(|i| TABS.get(i))
+                    {
+                        view.select_area(*tab, cx);
                     }
                 }
             }))

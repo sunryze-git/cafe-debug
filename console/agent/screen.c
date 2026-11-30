@@ -112,7 +112,7 @@ static char ring_at (const volatile SyslogRing *ring, uint32_t position)
 
 /* Whether text starts between from and to, ring positions with to possibly wrapped below from */
 static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_t to, const char *text,
-	uint32_t length)
+			 uint32_t length)
 {
 	if (to < from)
 		to += ring->capacity;
@@ -128,7 +128,7 @@ static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_
 
 /* Whether text that ends after seen appears in what was written up to now, which may cut it in two */
 static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_t now, const char *text,
-	uint32_t length)
+			 uint32_t length)
 {
 	uint32_t written = now >= seen ? now - seen : now + ring->capacity - seen;
 	uint32_t back = length - 1 < ring->capacity - written ? length - 1 : ring->capacity - written;
@@ -228,7 +228,7 @@ extern char __led_stack_start[], __led_stack_end[];
 static void start_server (void)
 {
 	int thread = create_thread (server_run, 0, __server_stack_end, __server_stack_end - __server_stack_start,
-		SERVER_PRIORITY, SERVER_FLAGS);
+				    SERVER_PRIORITY, SERVER_FLAGS);
 	if (thread >= 0)
 		start_thread (thread);
 }
@@ -236,7 +236,7 @@ static void start_server (void)
 static void start_led (void)
 {
 	int thread = create_thread (led_run, 0, __led_stack_end, __led_stack_end - __led_stack_start,
-		SERVER_PRIORITY, SERVER_FLAGS);
+				    SERVER_PRIORITY, SERVER_FLAGS);
 	int result = thread < 0 ? thread : start_thread (thread);
 	if (result < 0) {
 		led_last_error = result;

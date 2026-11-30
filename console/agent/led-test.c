@@ -18,7 +18,7 @@
 int led_test_open (const char *path, int mode);
 int led_test_close (int device);
 int led_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
-	void *output, uint32_t output_size);
+		    void *output, uint32_t output_size);
 void led_test_usleep (uint32_t duration);
 
 #include "server.h"
@@ -82,7 +82,7 @@ int led_test_close (int device)
 }
 
 static void check_request (int device, uint32_t command, const uint8_t *input,
-	uint32_t input_size)
+			   uint32_t input_size)
 {
 	assert (device == 0);
 	assert (command == BSP_READ_ATTRIBUTE || command == BSP_WRITE_ATTRIBUTE);
@@ -96,7 +96,7 @@ static void check_request (int device, uint32_t command, const uint8_t *input,
 }
 
 int led_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
-	void *output, uint32_t output_size)
+		    void *output, uint32_t output_size)
 {
 	const uint8_t *bytes = input;
 	check_request (device, command, bytes, input_size);
@@ -278,10 +278,16 @@ static void manual_checks (void)
 		registers[0x44] = 0x66;
 		assert (led_pulse (LED_BLUE, 100, &ticket) == 0);
 		in_manual_test = 1;
-		if (failure == 0) fail_write_at = 1;
-		if (failure == 1) mismatch_read_at = 2;
-		if (failure == 2) fail_read_at = 2;
-		if (failure == 3) { fail_write_at = 1; fail_restore = 1; }
+		if (failure == 0)
+			fail_write_at = 1;
+		if (failure == 1)
+			mismatch_read_at = 2;
+		if (failure == 2)
+			fail_read_at = 2;
+		if (failure == 3) {
+			fail_write_at = 1;
+			fail_restore = 1;
+		}
 		if (setjmp (stopped) == 0)
 			led_run (0);
 		assert (status ().state == LED_PULSE_FAILED && status ().error != 0);

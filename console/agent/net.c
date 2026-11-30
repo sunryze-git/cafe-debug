@@ -54,7 +54,7 @@ void net_open (void)
 }
 
 static int call (uint32_t command, const void *input, uint32_t input_length, void *output,
-	uint32_t output_length)
+		 uint32_t output_length)
 {
 	return ioctl (socket_handle, command, input, input_length, output, output_length);
 }

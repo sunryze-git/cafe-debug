@@ -122,7 +122,7 @@ fn parse_find_pattern(text: &str) -> Result<Vec<u8>, String> {
         return Err("Enter bytes such as `de ad be ef`".into());
     }
 
-    if compact.len() % 2 != 0 {
+    if !compact.len().is_multiple_of(2) {
         return Err("Hex byte patterns need an even number of digits".into());
     }
 
@@ -764,7 +764,7 @@ impl MemoryView {
 
                     let entity = view_entity.clone();
                     hex = hex.child(byte_cell.on_click(move |_, _, cx| {
-                        let _ = entity.update(cx, |view, cx| {
+                        entity.update(cx, |view, cx| {
                             view.inspect_offset = Some(offset);
                             cx.notify();
                         });
@@ -800,7 +800,7 @@ impl MemoryView {
 
                     let entity = view_entity.clone();
                     ascii = ascii.child(byte_cell.on_click(move |_, _, cx| {
-                        let _ = entity.update(cx, |view, cx| {
+                        entity.update(cx, |view, cx| {
                             view.inspect_offset = Some(offset);
                             cx.notify();
                         });
@@ -1065,7 +1065,7 @@ impl Render for MemoryView {
                                     .into_any_element(),
                                     destructive(button(("memory-bookmark-remove", index), "×"))
                                         .on_click(move |_, _, cx| {
-                                            let _ = entity.update(cx, |view, cx| {
+                                            entity.update(cx, |view, cx| {
                                                 view.remove_bookmark(&removed, cx)
                                             });
                                         })

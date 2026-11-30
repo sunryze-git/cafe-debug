@@ -16,7 +16,7 @@ static int check (const char *text, ReportKind kind, uint32_t address)
 	parse_report (text, strlen (text), &report);
 	if (report.kind != kind || report.address != address) {
 		fprintf (stderr, "expected kind %u address %08x; got kind %u address %08x (%s)\n",
-			kind, address, report.kind, report.address, report.message);
+			 kind, address, report.kind, report.address, report.message);
 		return 1;
 	}
 	return 0;
@@ -26,17 +26,19 @@ int main (int argc, char **argv)
 {
 	char text[4096];
 	snprintf (text, sizeof text, "%s%s%s", memory_cause,
-		"00;36;18;547: ***\r"
-		"00;36;18;547: *** Illegal access of Foreground Bucket (0xE0000000 - 0xE4000000)\r"
-		"00;36;18;547: *** while current process is in Background.\r"
-		"00;36;18;547: ***\r", context);
+		  "00;36;18;547: ***\r"
+		  "00;36;18;547: *** Illegal access of Foreground Bucket (0xE0000000 - 0xE4000000)\r"
+		  "00;36;18;547: *** while current process is in Background.\r"
+		  "00;36;18;547: ***\r",
+		  context);
 	if (check (text, REPORT_MEMORY, 0xe2800000))
 		return 1;
 	snprintf (text, sizeof text, "%s%sunclassified failure\r%s", memory_cause, context, context);
 	if (check (text, REPORT_CRASHED, 0))
 		return 1;
 	snprintf (text, sizeof text, "%s00;36;18;548: COS encountered unrecoverable error\r"
-		"unclassified failure\r%s", memory_cause, context);
+				     "unclassified failure\r%s",
+		  memory_cause, context);
 	/* The first marker ends the report, so a following context is not part of it. */
 	if (check (text, REPORT_STOPPED, 0))
 		return 1;

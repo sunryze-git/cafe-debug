@@ -38,10 +38,20 @@ useful when changing the screen's layout.
 
 ## Code style
 
-- Rust: format with `cargo fmt` before committing. The no_std staticlib in `console/agent/rust` has
-  its own `Cargo.toml`; format it too when you change it.
-- C in `console/agent`: follow the style of the surrounding code: tabs, a space before the opening
-  parenthesis of a call, and short comments above the code they explain.
+CI checks formatting and lints, so run these before you push:
+
+```sh
+cargo fmt --all
+cargo fmt --manifest-path console/agent/rust/Cargo.toml
+cargo clippy --workspace --all-targets -- -D warnings
+git ls-files 'console/*.c' 'console/*.h' 'console/*.cpp' ':!console/mochapayload' | xargs clang-format -i
+```
+
+CI uses Rust 1.98.1 and clang-format 21.1.8 (`pipx install clang-format==21.1.8`). Other versions can
+format slightly differently.
+
+- C: the style is in `console/.clang-format`: tabs, a space before the opening parenthesis of a call,
+  and short comments above the code they explain.
 - `console/mochapayload` is a fork of an upstream project. Keep changes there small and list each one
   in `console/mochapayload/TOOLKIT.md`.
 - Keep comments short. Explain constraints and workarounds the code cannot show.

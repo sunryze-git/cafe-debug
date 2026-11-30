@@ -443,15 +443,12 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
                 _ => return Err("give exactly one of color or value".into()),
             }
 
-            if let Some(duration) = object.get("duration_ms") {
-                if duration
+            if let Some(duration) = object.get("duration_ms")
+                && duration
                     .as_u64()
                     .is_none_or(|value| value != 0 && !(100..=5000).contains(&value))
-                {
-                    return Err(
-                        "duration_ms must be 0 (hold) or an integer from 100 to 5000".into(),
-                    );
-                }
+            {
+                return Err("duration_ms must be 0 (hold) or an integer from 100 to 5000".into());
             }
         }
         "bsp_restore_led" => {
@@ -465,13 +462,12 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
         "list_sd" => {
             validate_sd_path(string("path")?)?;
 
-            if let Some(offset) = object.get("offset") {
-                if offset
+            if let Some(offset) = object.get("offset")
+                && offset
                     .as_u64()
                     .is_none_or(|value| value > u64::from(u32::MAX))
-                {
-                    return Err("offset must be a u32 nonnegative integer".into());
-                }
+            {
+                return Err("offset must be a u32 nonnegative integer".into());
             }
         }
         "download_sd_file" => {

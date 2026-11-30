@@ -436,7 +436,7 @@ fn parse_seconds(value: &str, option: &str) -> Result<Duration, String> {
         return Err(format!("{option} must be finite nonnegative seconds"));
     }
 
-    Ok(Duration::try_from_secs_f64(seconds).map_err(|_| format!("invalid {option} duration"))?)
+    Duration::try_from_secs_f64(seconds).map_err(|_| format!("invalid {option} duration"))
 }
 
 fn parse_archive(arguments: &[String]) -> Result<Command, String> {

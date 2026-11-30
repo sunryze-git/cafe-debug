@@ -123,12 +123,14 @@ pub fn icon_tinted(index: usize, extent: f32, color: Rgba) -> impl IntoElement {
     .size(px(extent))
 }
 
+type IconLines = Vec<Vec<(f32, f32)>>;
+
 fn icon_lines(index: usize) -> &'static [Vec<(f32, f32)>] {
-    static LINES: std::sync::OnceLock<[Vec<Vec<(f32, f32)>>; 10]> = std::sync::OnceLock::new();
+    static LINES: std::sync::OnceLock<[IconLines; 10]> = std::sync::OnceLock::new();
     &LINES.get_or_init(|| std::array::from_fn(build_icon_lines))[index.min(9)]
 }
 
-fn build_icon_lines(index: usize) -> Vec<Vec<(f32, f32)>> {
+fn build_icon_lines(index: usize) -> IconLines {
     match index {
         0 => vec![
             vec![(8., 12.), (56., 12.), (56., 45.), (8., 45.), (8., 12.)],

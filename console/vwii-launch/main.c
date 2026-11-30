@@ -19,7 +19,7 @@ int main (int argc, char **argv)
 
 	WPADInit ();
 	WHBLogPrintf ("vwii-launch: WPAD motor %d speaker volume %d", WPADIsMotorEnabled (),
-	              WPADGetSpeakerVolume ());
+		      WPADGetSpeakerVolume ());
 
 	uint32_t size = 0;
 	int32_t result = CMPTGetDataSize (&size);
