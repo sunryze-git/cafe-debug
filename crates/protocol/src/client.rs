@@ -52,6 +52,7 @@ impl Client {
                 Err(error) => last_error = error,
             }
         }
+
         Err(last_error.into())
     }
 
@@ -92,6 +93,7 @@ impl Client {
         if length > MAX_READ {
             return Err(Error::ReadTooLong(length));
         }
+
         match self.request(Request::ReadMemory { address, length })? {
             Message::ReadMemory(MemoryRead::Data(bytes)) if bytes.len() == length as usize => {
                 Ok(bytes)
@@ -114,13 +116,16 @@ impl Client {
                 length: u64::from(length),
             });
         }
+
         let mut bytes = Vec::with_capacity(length as usize);
         let mut next = address;
+
         while (bytes.len() as u32) < length {
             let part = (length - bytes.len() as u32).min(MAX_READ);
             bytes.extend(self.read_memory(next, part)?);
             next = next.wrapping_add(part);
         }
+
         Ok(bytes)
     }
 
@@ -150,14 +155,17 @@ impl Client {
         if length > MAX_READ {
             return Err(Error::ReadTooLong(length));
         }
+
         if name.len() > MAX_LOG_NAME {
             return Err(Error::NameTooLong(name.len()));
         }
+
         let request = Request::ReadSystemLog {
             offset,
             length,
             name: name.to_string(),
         };
+
         match self.request(request)? {
             Message::SystemLog(LogRead::Data(bytes)) if bytes.len() <= length as usize => Ok(bytes),
             Message::SystemLog(LogRead::Data(bytes)) => Err(Error::BadPayload {
@@ -173,10 +181,12 @@ impl Client {
     /// A whole file, in as many requests as it takes
     pub fn read_system_log(&mut self, name: &str) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
+
         loop {
             let part = self.read_system_log_part(name, bytes.len() as u32, MAX_READ)?;
             let done = part.len() < MAX_READ as usize;
             bytes.extend(part);
+
             if done {
                 return Ok(bytes);
             }
@@ -215,6 +225,7 @@ impl Client {
         {
             return Err(Error::InvalidBspPulse { color, duration_ms });
         }
+
         match self.request(Request::PulseLed { color, duration_ms })? {
             Message::LedPulse { status: 0, ticket } => Ok(ticket),
             Message::LedPulse { status, .. } => Err(Error::BspStatus { status }),
@@ -260,10 +271,12 @@ impl Client {
                 length: bytes.len(),
             });
         }
+
         let request = Request::WriteMemory {
             address,
             bytes: bytes.to_vec(),
         };
+
         match self.request(request)? {
             Message::WriteMemory(WriteResult::Written(read_back))
                 if read_back.len() != bytes.len() =>
@@ -290,10 +303,12 @@ impl Client {
         {
             return Err(Error::InvalidScan { start, end, max });
         }
+
         match self.request(Request::FindThreads { start, end, max })? {
             Message::FindThreads(ThreadScan::Found { next, threads }) => {
                 let ordered = threads.windows(2).all(|pair| pair[0] < pair[1]);
                 let inside = threads.iter().all(|&thread| (start..end).contains(&thread));
+
                 if threads.len() > max as usize
                     || !ordered
                     || !inside
@@ -305,6 +320,7 @@ impl Client {
                         length: threads.len(),
                     });
                 }
+
                 Ok(ThreadScan::Found { next, threads })
             }
             Message::FindThreads(ThreadScan::Refused) => Ok(ThreadScan::Refused),
@@ -315,6 +331,7 @@ impl Client {
     /// Lists one page of an allowed storage mount. Paths must be canonical.
     pub fn list_sd(&mut self, path: &str, offset: u32) -> Result<SdList, Error> {
         validate_sd_path(path)?;
+
         match self.request(Request::ListSd {
             path: path.to_owned(),
             offset,
@@ -324,6 +341,7 @@ impl Client {
                 entries,
             }) => {
                 let expected_next = offset.checked_add(entries.len() as u32);
+
                 if entries.len() > usize::from(SD_LIST_LIMIT)
                     || next_offset.is_some_and(|next| {
                         entries.len() != usize::from(SD_LIST_LIMIT)
@@ -336,6 +354,7 @@ impl Client {
                         length: entries.len(),
                     });
                 }
+
                 Ok(SdList::Entries {
                     next_offset,
                     entries,
@@ -349,9 +368,11 @@ impl Client {
     /// Reads at most one protocol chunk from an SD file.
     pub fn read_sd(&mut self, path: &str, offset: u32, length: u32) -> Result<SdRead, Error> {
         validate_sd_path(path)?;
+
         if length > MAX_READ {
             return Err(Error::ReadTooLong(length));
         }
+
         match self.request(Request::ReadSd {
             path: path.to_owned(),
             offset,
@@ -392,6 +413,7 @@ impl Client {
         if let Some(event) = self.events.pop_front() {
             return Ok(event);
         }
+
         self.stream.set_read_timeout(None)?;
         let result = self.read_event();
         self.stream.set_read_timeout(self.read_timeout)?;
@@ -404,19 +426,23 @@ impl Client {
         if let Some(event) = self.events.pop_front() {
             return Ok(Some(event));
         }
+
         let peek_timeout = match self.deadline {
             Some(deadline) => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err(io::Error::from(io::ErrorKind::TimedOut).into());
                 }
+
                 timeout.min(remaining)
             }
             None => timeout,
         };
+
         self.stream.set_read_timeout(Some(peek_timeout))?;
         let arrived = self.stream.peek(&mut [0]);
         self.stream.set_read_timeout(self.read_timeout)?;
+
         match arrived {
             Ok(0) => Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
             Ok(_) => self.read_event().map(Some),
@@ -462,6 +488,7 @@ impl Client {
         } else {
             request.to_frame().write_to(&mut self.stream)?;
         }
+
         loop {
             match self.read_message()? {
                 Message::Crash { number } => self.events.push_back(Event::Crash { number }),
@@ -482,6 +509,7 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
         "/vol/system_slc",
         "/vol/storage_slccmpt01",
     ];
+
     let prefix = roots
         .iter()
         .find(|root| {
@@ -492,6 +520,7 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
         })
         .ok_or_else(|| Error::SdPathRefused(path.to_owned()))?
         .as_bytes();
+
     if bytes.len() > MAX_SD_PATH
         || bytes.len() < prefix.len()
         || !bytes.starts_with(prefix)
@@ -503,9 +532,11 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
     {
         return Err(Error::SdPathRefused(path.to_owned()));
     }
+
     if bytes.len() == prefix.len() {
         return Ok(());
     }
+
     let suffix = &bytes[prefix.len() + 1..];
     if suffix.is_empty()
         || suffix
@@ -514,6 +545,7 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
     {
         return Err(Error::SdPathRefused(path.to_owned()));
     }
+
     Ok(())
 }
 
@@ -533,6 +565,7 @@ mod sd_path_tests {
         ] {
             assert!(validate_sd_path(path).is_ok(), "{path}");
         }
+
         for path in [
             "/vol/system_other",
             "/vol/external010/x",

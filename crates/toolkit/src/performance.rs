@@ -67,27 +67,35 @@ impl Capture {
         if self.schema != 1 {
             return Err(format!("Unsupported capture schema {}", self.schema));
         }
+
         if !(1..=1_000_000_000_000).contains(&self.tick_hz) {
             return Err("Tick frequency must be between 1 and 1,000,000,000,000 Hz".into());
         }
+
         validate_name("Program", &self.program)?;
+
         if self.threads.len() > 256 {
             return Err("Capture has more than 256 threads".into());
         }
+
         if self.frames.is_empty() {
             return Err("Capture must contain at least one frame".into());
         }
+
         if self.frames.len() > 5_000 {
             return Err("Capture has more than 5,000 frames".into());
         }
+
         if self.zones.len() > 20_000 {
             return Err("Capture has more than 20,000 zones".into());
         }
+
         if self.resources.len() > 5_000 {
             return Err("Capture has more than 5,000 resource samples".into());
         }
 
         let mut thread_ids = HashSet::with_capacity(self.threads.len());
+
         for thread in &self.threads {
             if !thread_ids.insert(thread.id) {
                 return Err(format!("Duplicate thread id {}", thread.id));
@@ -97,30 +105,38 @@ impl Capture {
 
         let mut frame_ids = HashSet::with_capacity(self.frames.len());
         let mut previous_end = None;
+
         for frame in &self.frames {
             if !frame_ids.insert(frame.id) {
                 return Err(format!("Duplicate frame id {}", frame.id));
             }
+
             if frame.end <= frame.start {
                 return Err(format!("Frame {} has an invalid time range", frame.id));
             }
+
             if previous_end.is_some_and(|end| frame.start < end) {
                 return Err("Frames must be ordered and must not overlap".into());
             }
+
             previous_end = Some(frame.end);
         }
 
         let capture_start = self.frames.first().expect("nonempty frames").start;
         let capture_end = self.frames.last().expect("nonempty frames").end;
         let mut previous_resource_at = None;
+
         for sample in &self.resources {
             if previous_resource_at.is_some_and(|at| sample.at <= at) {
                 return Err("Resource samples must be ordered with unique timestamps".into());
             }
+
             previous_resource_at = Some(sample.at);
+
             if sample.at > capture_end {
                 return Err("A resource sample comes after the last captured frame".into());
             }
+
             if let Some(cpu) = sample.cpu_percent {
                 if cpu
                     .iter()
@@ -129,21 +145,27 @@ impl Capture {
                     return Err("CPU utilization must be a number from 0 to 100 percent".into());
                 }
             }
+
             if sample.mem1_total == 0 || sample.mem1_used > sample.mem1_total {
                 return Err("MEM1 total must be above zero and at least the amount used".into());
             }
+
             if sample.mem2_total == 0 || sample.mem2_used > sample.mem2_total {
                 return Err("MEM2 total must be above zero and at least the amount used".into());
             }
         }
+
         for zone in &self.zones {
             if !thread_ids.contains(&zone.thread_id) {
                 return Err(format!("Zone references unknown thread {}", zone.thread_id));
             }
+
             validate_name("Zone", &zone.name)?;
+
             if zone.end <= zone.start {
                 return Err(format!("Zone '{}' has an invalid time range", zone.name));
             }
+
             if zone.start < capture_start || zone.end > capture_end {
                 return Err(format!(
                     "Zone '{}' falls outside the captured frames",
@@ -151,11 +173,13 @@ impl Capture {
                 ));
             }
         }
+
         Ok(())
     }
 
     pub fn demo() -> Self {
         const TICK_HZ: u64 = 1_000_000;
+
         let threads = vec![
             Thread {
                 id: 1,
@@ -170,10 +194,12 @@ impl Capture {
                 name: "Audio thread".into(),
             },
         ];
+
         let mut frames = Vec::with_capacity(180);
         let mut zones = Vec::with_capacity(180 * 5);
         let mut resources = Vec::with_capacity(240);
         let mut cursor = 60 * TICK_HZ;
+
         for index in 0..180u32 {
             let frame_ticks = match index {
                 47 => 34_000,
@@ -181,6 +207,7 @@ impl Capture {
                 _ if index % 61 == 0 => 22_000,
                 _ => 16_667,
             };
+
             let start = cursor;
             let end = start + frame_ticks;
             frames.push(Frame {
@@ -198,32 +225,38 @@ impl Capture {
                 start,
                 end: update_end,
             });
+
             zones.push(Zone {
                 thread_id: 1,
                 name: "Physics".into(),
                 start: start + frame_ticks / 20,
                 end: start + frame_ticks / 5,
             });
+
             zones.push(Zone {
                 thread_id: 1,
                 name: "Render setup".into(),
                 start: submit_start,
                 end: submit_end,
             });
+
             zones.push(Zone {
                 thread_id: 2,
                 name: "Build draw list".into(),
                 start: start + frame_ticks / 10,
                 end: start + frame_ticks * 55 / 100,
             });
+
             zones.push(Zone {
                 thread_id: 3,
                 name: "Audio mix".into(),
                 start: start + frame_ticks / 20,
                 end: start + frame_ticks / 5,
             });
+
             cursor = end;
         }
+
         for index in 0..240u32 {
             let phase = index as f32 / 11.;
             let load = 56. + phase.sin() * 17. + (phase * 2.7).cos() * 8.;
@@ -240,6 +273,7 @@ impl Capture {
                 mem2_total: 128_000_000,
             });
         }
+
         Self {
             schema: 1,
             program: "Synthetic performance demo".into(),
@@ -276,6 +310,7 @@ impl Capture {
         if frame_times.is_empty() {
             return 0.;
         }
+
         frame_times.sort_by(f64::total_cmp);
         let index = (frame_times.len() * 95).div_ceil(100).saturating_sub(1);
         frame_times[index]
@@ -285,6 +320,7 @@ impl Capture {
         if self.frames.is_empty() {
             return 0.;
         }
+
         self.frames
             .iter()
             .map(|frame| self.frame_ms(frame))
@@ -294,6 +330,7 @@ impl Capture {
 
     pub fn zone_stats(&self) -> Vec<ZoneStat> {
         let mut grouped: HashMap<&str, (usize, f64, f64)> = HashMap::new();
+
         for zone in &self.zones {
             let duration = self.milliseconds(zone.end - zone.start);
             let entry = grouped.entry(zone.name.as_str()).or_insert((0, 0., 0.));
@@ -301,6 +338,7 @@ impl Capture {
             entry.1 += duration;
             entry.2 = entry.2.max(duration);
         }
+
         let mut stats: Vec<_> = grouped
             .into_iter()
             .map(|(name, (calls, total_ms, max_ms))| ZoneStat {
@@ -317,6 +355,7 @@ impl Capture {
                 .total_cmp(&left.total_ms)
                 .then_with(|| left.name.cmp(&right.name))
         });
+
         stats
     }
 }
@@ -326,12 +365,15 @@ fn validate_name(kind: &str, name: &str) -> Result<(), String> {
     if trimmed.is_empty() {
         return Err(format!("{kind} name cannot be empty"));
     }
+
     if name.chars().count() > 128 {
         return Err(format!("{kind} name cannot exceed 128 characters"));
     }
+
     if name.chars().any(char::is_control) {
         return Err(format!("{kind} name cannot contain control characters"));
     }
+
     Ok(())
 }
 
@@ -403,6 +445,7 @@ mod tests {
             id: 1000,
             name: "extra".into(),
         });
+
         assert!(capture.validate().unwrap_err().contains("256 threads"));
 
         let mut capture = Capture::demo();
@@ -411,6 +454,7 @@ mod tests {
             start: 0,
             end: 1,
         });
+
         assert!(capture.validate().unwrap_err().contains("5,000 frames"));
 
         let mut capture = Capture::demo();
@@ -429,6 +473,7 @@ mod tests {
             start: 0,
             end: 1,
         });
+
         assert!(capture.validate().unwrap_err().contains("20,000 zones"));
     }
 
@@ -438,6 +483,7 @@ mod tests {
         capture.zones.clear();
         capture.frames.clear();
         let mut cursor = u64::MAX - 1_000_000;
+
         for duration in 1..=20_u64 {
             capture.frames.push(Frame {
                 id: duration as u32,
@@ -446,6 +492,7 @@ mod tests {
             });
             cursor += duration * 1_000;
         }
+
         let parsed = Capture::parse(&serde_json::to_string(&capture).unwrap()).unwrap();
         assert_eq!(parsed.p95_frame_ms(), 19.);
         assert_eq!(parsed.average_frame_ms(), 10.5);
@@ -456,6 +503,7 @@ mod tests {
     fn rejects_broken_ranges_duplicate_ids_and_names() {
         for update in 0..5 {
             let mut capture = Capture::demo();
+
             match update {
                 0 => capture.frames[0].end = capture.frames[0].start,
                 1 => capture.frames[1].start = capture.frames[0].start,
@@ -463,6 +511,7 @@ mod tests {
                 3 => capture.zones[0].end = u64::MAX,
                 _ => capture.program = "bad\nname".into(),
             }
+
             assert!(Capture::parse(&serde_json::to_string(&capture).unwrap()).is_err());
         }
     }

@@ -505,6 +505,7 @@ fn word(bytes: &[u8]) -> u32 {
 fn encode_log_files(files: &[LogFile]) -> Vec<u8> {
     let mut payload = LOG_STATUS_OK.to_be_bytes().to_vec();
     payload.extend_from_slice(&(files.len() as u32).to_be_bytes());
+
     for file in files {
         let name = &file.name.as_bytes()[..file.name.len().min(MAX_LOG_NAME)];
         payload.extend_from_slice(&file.size.to_be_bytes());
@@ -513,6 +514,7 @@ fn encode_log_files(files: &[LogFile]) -> Vec<u8> {
         payload.push(name.len() as u8);
         payload.extend_from_slice(name);
     }
+
     payload
 }
 
@@ -521,28 +523,35 @@ fn decode_log_list(payload: &[u8]) -> Option<Message> {
     let status = word(payload);
     let count = word(&payload[4..]) as usize;
     let mut rest = &payload[8..];
+
     if status != LOG_STATUS_OK {
         return (count == 0 && rest.is_empty())
             .then_some(Message::SystemLogs(LogList::Failed(status)));
     }
+
     let mut files = Vec::new();
+
     for _ in 0..count {
         if rest.len() < LOG_FILE_HEADER {
             return None;
         }
+
         let name_length = usize::from(rest[LOG_FILE_HEADER - 1]);
         let entry_length = LOG_FILE_HEADER + name_length;
         if rest.len() < entry_length {
             return None;
         }
+
         files.push(LogFile {
             size: word(rest),
             created: u64::from_be_bytes(rest[4..12].try_into().ok()?),
             modified: u64::from_be_bytes(rest[12..20].try_into().ok()?),
             name: String::from_utf8_lossy(&rest[LOG_FILE_HEADER..entry_length]).into_owned(),
         });
+
         rest = &rest[entry_length..];
     }
+
     rest.is_empty()
         .then_some(Message::SystemLogs(LogList::Files(files)))
 }
@@ -550,6 +559,7 @@ fn decode_log_list(payload: &[u8]) -> Option<Message> {
 fn encode_memory_regions(regions: &[MemoryRegion]) -> Vec<u8> {
     let mut payload = Vec::with_capacity(4 + regions.len() * MEMORY_REGION_SIZE);
     payload.extend_from_slice(&(regions.len() as u32).to_be_bytes());
+
     for region in regions {
         payload.extend_from_slice(&region.start.to_be_bytes());
         payload.extend_from_slice(&region.end_exclusive.to_be_bytes());
@@ -561,6 +571,7 @@ fn encode_memory_regions(regions: &[MemoryRegion]) -> Vec<u8> {
             .to_be_bytes(),
         );
     }
+
     payload
 }
 
@@ -568,29 +579,35 @@ fn decode_memory_regions(payload: &[u8]) -> Option<Vec<MemoryRegion>> {
     if payload.len() < 4 {
         return None;
     }
+
     let count = word(payload) as usize;
     let expected = 4usize.checked_add(count.checked_mul(MEMORY_REGION_SIZE)?)?;
     if payload.len() != expected {
         return None;
     }
+
     let mut regions = Vec::with_capacity(count);
+
     for entry in payload[4..].chunks_exact(MEMORY_REGION_SIZE) {
         let start = word(entry);
         let end_exclusive = word(&entry[4..]);
         if end_exclusive <= start {
             return None;
         }
+
         let method = match word(&entry[8..]) {
             0 => ReadMethod::KernelRead32,
             1 => ReadMethod::McpLoads,
             _ => return None,
         };
+
         regions.push(MemoryRegion {
             start,
             end_exclusive,
             method,
         });
     }
+
     Some(regions)
 }
 
@@ -808,6 +825,7 @@ impl Message {
                     LogRead::Refused => (LOG_STATUS_REFUSED, &[]),
                     LogRead::Failed(status) => (*status, &[]),
                 };
+
                 let mut payload = status.to_be_bytes().to_vec();
                 payload.extend_from_slice(bytes);
                 Frame::new(kind::READ_SYSTEM_LOG_REPLY, payload)
@@ -837,6 +855,7 @@ impl Message {
                 payload.extend_from_slice(&LOG_STATUS_OK.to_be_bytes());
                 payload.extend_from_slice(&next_offset.unwrap_or(u32::MAX).to_be_bytes());
                 payload.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+
                 for entry in entries {
                     let name = entry.name.as_bytes();
                     payload.extend_from_slice(&entry.size.to_be_bytes());
@@ -844,6 +863,7 @@ impl Message {
                     payload.push(name.len().min(MAX_SD_PATH) as u8);
                     payload.extend_from_slice(&name[..name.len().min(MAX_SD_PATH)]);
                 }
+
                 Frame::new(kind::LIST_SD_REPLY, payload)
             }
             Message::SdList(SdList::Failed(status)) => {
@@ -854,6 +874,7 @@ impl Message {
             }
             Message::SdRead(read) => {
                 let mut payload = Vec::new();
+
                 match read {
                     SdRead::Data { size, bytes } => {
                         payload.extend_from_slice(&LOG_STATUS_OK.to_be_bytes());
@@ -863,13 +884,16 @@ impl Message {
                     SdRead::Refused => payload.extend_from_slice(&LOG_STATUS_REFUSED.to_be_bytes()),
                     SdRead::Failed(status) => payload.extend_from_slice(&status.to_be_bytes()),
                 }
+
                 Frame::new(kind::READ_SD_REPLY, payload)
             }
             Message::BspRead { status, bytes } => {
                 let mut payload = status.to_be_bytes().to_vec();
+
                 if *status == 0 {
                     payload.extend_from_slice(bytes);
                 }
+
                 Frame::new(kind::READ_BSP_REPLY, payload)
             }
             Message::LedPulse { status, ticket } => {
@@ -882,11 +906,13 @@ impl Message {
             }
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
+
                 for core in cores {
                     payload.extend_from_slice(&(core.status as u32).to_be_bytes());
                     payload.extend_from_slice(&core.idle_ticks.to_be_bytes());
                     payload.extend_from_slice(&core.idle_started.to_be_bytes());
                 }
+
                 Frame::new(kind::CPU_TIMES_REPLY, payload)
             }
             Message::BspLedStatus(status) => {
@@ -898,6 +924,7 @@ impl Message {
                     BspLedState::Failed => 4,
                     BspLedState::Cancelled => 5,
                 };
+
                 let mut payload = status.ticket.to_be_bytes().to_vec();
                 payload.extend_from_slice(&state.to_be_bytes());
                 payload.extend_from_slice(&status.error.to_be_bytes());
@@ -919,9 +946,11 @@ impl Message {
                 let mut payload = SCAN_STATUS_OK.to_be_bytes().to_vec();
                 payload.extend_from_slice(&next.to_be_bytes());
                 payload.extend_from_slice(&(threads.len() as u32).to_be_bytes());
+
                 for thread in threads {
                     payload.extend_from_slice(&thread.to_be_bytes());
                 }
+
                 Frame::new(kind::FIND_THREADS_REPLY, payload)
             }
             Message::FindThreads(ThreadScan::Refused) => Frame::new(
@@ -936,6 +965,7 @@ impl Message {
     /// The crash text is the syslog's, so bytes that are not UTF-8 are replaced
     pub fn from_frame(frame: &Frame) -> Result<Self, Error> {
         let payload = &frame.payload;
+
         match frame.kind {
             kind::HELLO_REPLY if payload.len() >= 4 => Ok(Message::Hello {
                 version: u16::from_be_bytes([payload[0], payload[1]]),
@@ -977,6 +1007,7 @@ impl Message {
                     idle_ticks: 0,
                     idle_started: 0,
                 }; CPU_CORES];
+
                 for (core, entry) in cores
                     .iter_mut()
                     .zip(payload[4..].chunks_exact(CPU_CORE_SIZE))
@@ -988,12 +1019,14 @@ impl Message {
                     if status != CpuStatus::Ok && (idle_ticks != 0 || idle_started != 0) {
                         return Err(bad_payload(frame));
                     }
+
                     *core = CpuCoreTime {
                         status,
                         idle_ticks,
                         idle_started,
                     };
                 }
+
                 Ok(Message::CpuTimes(cores))
             }
             kind::LED_STATUS_REPLY if payload.len() == LED_STATUS_SIZE => {
@@ -1004,10 +1037,12 @@ impl Message {
                     3 => LedState::Failed,
                     _ => return Err(bad_payload(frame)),
                 };
+
                 let value = word(&payload[12..]);
                 if value > u32::from(u8::MAX) {
                     return Err(bad_payload(frame));
                 }
+
                 Ok(Message::LedStatus(LedStatus {
                     state,
                     last_error: i32::from_be_bytes(payload[4..8].try_into().unwrap()),
@@ -1022,21 +1057,26 @@ impl Message {
                 if count > usize::from(SD_LIST_LIMIT) {
                     return Err(bad_payload(frame));
                 }
+
                 if status != LOG_STATUS_OK {
                     return (next == u32::MAX && count == 0 && payload.len() == 12)
                         .then_some(Message::SdList(SdList::Failed(status)))
                         .ok_or_else(|| bad_payload(frame));
                 }
+
                 let mut entries = Vec::new();
                 let mut rest = &payload[12..];
+
                 for _ in 0..count {
                     if rest.len() < 9 {
                         return Err(bad_payload(frame));
                     }
+
                     let size = word(rest);
                     let flags = word(&rest[4..]);
                     let name_len = usize::from(rest[8]);
                     let name_bytes = &rest[9..9 + name_len.min(rest.len().saturating_sub(9))];
+
                     if flags > 1
                         || name_len == 0
                         || rest.len() < 9 + name_len
@@ -1048,6 +1088,7 @@ impl Message {
                     {
                         return Err(bad_payload(frame));
                     }
+
                     let name = std::str::from_utf8(name_bytes)
                         .map_err(|_| bad_payload(frame))?
                         .to_owned();
@@ -1056,11 +1097,14 @@ impl Message {
                         size,
                         directory: flags == 1,
                     });
+
                     rest = &rest[9 + name_len..];
                 }
+
                 if !rest.is_empty() {
                     return Err(bad_payload(frame));
                 }
+
                 Ok(Message::SdList(SdList::Entries {
                     next_offset: (next != u32::MAX).then_some(next),
                     entries,
@@ -1097,6 +1141,7 @@ impl Message {
                 if status != 0 && ticket != 0 {
                     return Err(bad_payload(frame));
                 }
+
                 Ok(Message::LedPulse { status, ticket })
             }
             kind::RESTORE_LED_REPLY if payload.len() == 4 => Ok(Message::LedRestore {
@@ -1112,6 +1157,7 @@ impl Message {
                     5 => BspLedState::Cancelled,
                     _ => return Err(bad_payload(frame)),
                 };
+
                 Ok(Message::BspLedStatus(BspLedStatus {
                     ticket: word(payload),
                     state,
@@ -1137,6 +1183,7 @@ impl Message {
                     {
                         return Err(bad_payload(frame));
                     }
+
                     Ok(Message::FindThreads(ThreadScan::Found {
                         next: word(&payload[4..]),
                         threads: payload[SCAN_HEADER..].chunks_exact(4).map(word).collect(),
@@ -1228,6 +1275,7 @@ mod tests {
             address: 0x5050_7d00,
             length: 0x10000,
         });
+
         request_round_trip(Request::CrashReport);
         request_round_trip(Request::Restart);
         request_round_trip(Request::ListSystemLogs);
@@ -1236,6 +1284,7 @@ mod tests {
             length: 0x10000,
             name: "87.log".into(),
         });
+
         request_round_trip(Request::MemoryRegions);
         request_round_trip(Request::LedStatus);
         request_round_trip(Request::PowerOff);
@@ -1243,20 +1292,24 @@ mod tests {
             path: "/vol/external01".into(),
             offset: 0,
         });
+
         request_round_trip(Request::ReadSd {
             path: "/vol/external01/apps/test.rpx".into(),
             offset: 0x1000,
             length: 0x10000,
         });
+
         request_round_trip(Request::ReadBsp { id: 16 });
         request_round_trip(Request::PulseLed {
             color: BSP_LED_BLUE,
             duration_ms: 1000,
         });
+
         request_round_trip(Request::PulseLed {
             color: BSP_LED_MASK,
             duration_ms: 0,
         });
+
         request_round_trip(Request::RestoreLed { ticket: 0x1234 });
         request_round_trip(Request::BspLedStatus);
     }
@@ -1300,6 +1353,7 @@ mod tests {
             },
         ];
         message_round_trip(Message::MemoryRegions(regions.clone()));
+
         assert_eq!(
             Request::MemoryRegions.to_frame(),
             Frame::new(0x07, Vec::new())
@@ -1358,6 +1412,7 @@ mod tests {
             },
         ];
         let frame = Message::CpuTimes(cores).to_frame();
+
         assert_eq!(frame.kind, 0x8f);
         assert_eq!(frame.payload.len(), 64);
         assert_eq!(
@@ -1378,6 +1433,7 @@ mod tests {
         failed_with_times[27 + 8] = 1;
         let mut wrong_count = frame.payload.clone();
         wrong_count[3] = 2;
+
         for payload in [
             vec![],
             frame.payload[..63].to_vec(),
@@ -1399,7 +1455,9 @@ mod tests {
             transitions: 0x1234_5678,
             value: 0xa5,
         };
+
         let frame = Message::LedStatus(status).to_frame();
+
         assert_eq!(frame.kind, 0x88);
         assert_eq!(
             frame.payload,
@@ -1441,6 +1499,7 @@ mod tests {
                 vec![0, 0, 0, 2, 0, 0, 0, 0x10, 5, b'1', b'.', b'd', b's', b'c']
             )
         );
+
         assert_eq!(
             Message::SystemLogs(LogList::Files(vec![log_file("a", 7)])).to_frame(),
             Frame::new(
@@ -1478,6 +1537,7 @@ mod tests {
                 "{frame:?}"
             );
         }
+
         let entry = [
             0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 1, b'a',
         ];
@@ -1486,12 +1546,14 @@ mod tests {
             payload.extend_from_slice(&count.to_be_bytes());
             payload
         };
+
         let with_entry = |count: u32, extra: &[u8]| {
             let mut payload = header(0, count);
             payload.extend_from_slice(&entry);
             payload.extend_from_slice(extra);
             payload
         };
+
         for payload in [
             vec![0; 7],
             with_entry(2, &[]),
@@ -1503,17 +1565,20 @@ mod tests {
             [header(0xfffc_ffe9, 0), vec![0]].concat(),
         ] {
             let frame = Frame::new(kind::LIST_SYSTEM_LOGS_REPLY, payload);
+
             assert!(
                 matches!(Message::from_frame(&frame), Err(Error::BadPayload { .. })),
                 "{frame:?}"
             );
         }
+
         for payload in [
             vec![0, 0, 0],
             vec![0, 0, 0, 1, 7],
             vec![0xff, 0xfc, 0xff, 0xe9, 7],
         ] {
             let frame = Frame::new(kind::READ_SYSTEM_LOG_REPLY, payload);
+
             assert!(
                 matches!(Message::from_frame(&frame), Err(Error::BadPayload { .. })),
                 "{frame:?}"
@@ -1527,6 +1592,7 @@ mod tests {
             version: 1,
             name: "agent".into(),
         });
+
         message_round_trip(Message::ReadMemory(MemoryRead::Data(vec![0, 1, 2, 255])));
         message_round_trip(Message::ReadMemory(MemoryRead::Data(Vec::new())));
         message_round_trip(Message::ReadMemory(MemoryRead::Refused));
@@ -1534,10 +1600,12 @@ mod tests {
             number: 2,
             text: "text\nmore".into(),
         });
+
         message_round_trip(Message::CrashReport {
             number: 0,
             text: String::new(),
         });
+
         message_round_trip(Message::Restarting);
         message_round_trip(Message::PoweringOff);
         message_round_trip(Message::SdList(SdList::Entries {
@@ -1548,29 +1616,35 @@ mod tests {
                 directory: true,
             }],
         }));
+
         message_round_trip(Message::SdList(SdList::Failed(0xffff_fff0)));
         message_round_trip(Message::SdRead(SdRead::Data {
             size: 3,
             bytes: vec![1, 2, 3],
         }));
+
         message_round_trip(Message::SdRead(SdRead::Refused));
         message_round_trip(Message::SdRead(SdRead::Failed(0xffff_fff0)));
         message_round_trip(Message::BspRead {
             status: 0,
             bytes: vec![1; 148],
         });
+
         message_round_trip(Message::BspRead {
             status: -5,
             bytes: Vec::new(),
         });
+
         message_round_trip(Message::LedPulse {
             status: 0,
             ticket: 0x1234,
         });
+
         message_round_trip(Message::LedPulse {
             status: -5,
             ticket: 0,
         });
+
         message_round_trip(Message::LedRestore { status: 0 });
         message_round_trip(Message::LedRestore { status: -1004 });
         message_round_trip(Message::BspLedStatus(BspLedStatus {
@@ -1581,7 +1655,9 @@ mod tests {
             original: 8,
             duration_ms: 1000,
         }));
+
         message_round_trip(Message::Crash { number: 7 });
+
         for code in [
             ErrorCode::UnknownType,
             ErrorCode::BadLength,
@@ -1606,6 +1682,7 @@ mod tests {
             .to_frame(),
             Frame::new(0x0c, vec![0, 0, 0, 0x20, 0, 0, 3, 0xe8])
         );
+
         assert_eq!(Request::BspLedStatus.to_frame(), Frame::new(0x0d, vec![]));
         assert_eq!(
             Message::BspRead {
@@ -1615,6 +1692,7 @@ mod tests {
             .to_frame(),
             Frame::new(0x8b, vec![0, 0, 0, 0, 0xaa, 0x55])
         );
+
         assert_eq!(
             Message::BspRead {
                 status: -5,
@@ -1623,6 +1701,7 @@ mod tests {
             .to_frame(),
             Frame::new(0x8b, vec![0xff, 0xff, 0xff, 0xfb])
         );
+
         assert_eq!(
             Message::LedPulse {
                 status: 0,
@@ -1631,6 +1710,7 @@ mod tests {
             .to_frame(),
             Frame::new(0x8c, vec![0, 0, 0, 0, 0, 0, 0, 7])
         );
+
         assert_eq!(
             Request::RestoreLed { ticket: 7 }.to_frame(),
             Frame::new(0x10, vec![0, 0, 0, 7])
@@ -1639,6 +1719,7 @@ mod tests {
             Message::LedRestore { status: -1004 }.to_frame(),
             Frame::new(0x90, vec![0xff, 0xff, 0xfc, 0x14])
         );
+
         let status = BspLedStatus {
             ticket: 7,
             state: BspLedState::Active,
@@ -1647,6 +1728,7 @@ mod tests {
             original: 8,
             duration_ms: 1000,
         };
+
         assert_eq!(
             Message::BspLedStatus(status).to_frame().payload,
             vec![
@@ -1654,6 +1736,7 @@ mod tests {
                 0xe8
             ]
         );
+
         for frame in [
             Frame::new(0x8b, vec![0, 0, 0]),
             Frame::new(0x8b, vec![0xff, 0xff, 0xff, 0xfb, 1]),
@@ -1674,6 +1757,7 @@ mod tests {
                 "{frame:?}"
             );
         }
+
         assert!(matches!(
             Request::from_frame(&Frame::new(0x0b, vec![0, 0, 0])),
             Err(Error::BadPayload { .. })
@@ -1686,6 +1770,7 @@ mod tests {
             Request::from_frame(&Frame::new(0x0d, vec![0])),
             Err(Error::BadPayload { .. })
         ));
+
         for length in [0, 3, 8] {
             assert!(matches!(
                 Request::from_frame(&Frame::new(0x10, vec![0; length])),
@@ -1701,9 +1786,12 @@ mod tests {
             (18, "fan_mode", "GPIO/FanSpeed", 4),
             (19, "fan_power", "GPIO/FanPower", 4),
         ];
+
         assert_eq!(BspAttribute::ALL.len(), 19);
+
         for (id, name, entity, size) in expected {
             let attribute = BspAttribute::from_name(name).unwrap();
+
             assert_eq!(
                 (
                     attribute.id(),
@@ -1728,6 +1816,7 @@ mod tests {
             .payload,
             [0, 0, 0, 0x80, 0, 0, 0, 4]
         );
+
         assert_eq!(Request::Hello.to_frame().kind, 0x01);
         assert_eq!(Request::CrashReport.to_frame().kind, 0x03);
         assert_eq!(Request::Restart.to_frame().kind, 0x04);
@@ -1743,6 +1832,7 @@ mod tests {
                 [vec![0, 0, 0, 0, 0, 16, 15], b"/vol/external01".to_vec()].concat()
             )
         );
+
         assert_eq!(
             Request::ReadSd {
                 path: "/vol/external01/a".into(),
@@ -1771,6 +1861,7 @@ mod tests {
             .to_frame(),
             Frame::new(0x81, vec![0, 1, 0, 0, b'a', b'b'])
         );
+
         assert_eq!(
             Message::ReadMemory(MemoryRead::Data(vec![9])).to_frame(),
             Frame::new(0x82, vec![0, 0, 0, 0, 9])
@@ -1809,6 +1900,7 @@ mod tests {
                 .concat()
             )
         );
+
         assert_eq!(
             Message::SdRead(SdRead::Data {
                 size: 3,
@@ -1839,6 +1931,7 @@ mod tests {
     #[test]
     fn unknown_types_are_rejected() {
         let frame = Frame::new(0x55, Vec::new());
+
         assert!(matches!(
             Request::from_frame(&frame),
             Err(Error::UnknownType(0x55))
@@ -1848,6 +1941,7 @@ mod tests {
             Err(Error::UnknownType(0x55))
         ));
         let reply_as_request = Frame::new(kind::HELLO_REPLY, Vec::new());
+
         assert!(matches!(
             Request::from_frame(&reply_as_request),
             Err(Error::UnknownType(0x81))
@@ -1896,6 +1990,7 @@ mod tests {
     #[test]
     fn crash_text_that_is_not_utf8_is_replaced() {
         let frame = Frame::new(kind::CRASH_REPORT_REPLY, vec![0, 0, 0, 1, b'a', 0xff, b'b']);
+
         assert_eq!(
             Message::from_frame(&frame).unwrap(),
             Message::CrashReport {
@@ -1918,7 +2013,9 @@ mod tests {
             address: 0x5009_8d28,
             bytes: vec![0xd1, 0xe0, 0xd1, 0xe0, 1, 2, 3, 4],
         };
+
         request_round_trip(write.clone());
+
         assert_eq!(
             write.to_frame(),
             Frame::new(
@@ -1933,7 +2030,9 @@ mod tests {
             end: 0x5400_0000,
             max: 256,
         };
+
         request_round_trip(scan.clone());
+
         assert_eq!(
             scan.to_frame(),
             Frame::new(0x12, vec![0x50, 0, 0, 0, 0x54, 0, 0, 0, 0, 0, 1, 0])
@@ -1963,11 +2062,13 @@ mod tests {
     fn write_and_thread_replies_round_trip_and_have_a_wire_format() {
         let written = Message::WriteMemory(WriteResult::Written(vec![0xd1, 0xe0, 0xd1, 0xe0]));
         message_round_trip(written.clone());
+
         assert_eq!(
             written.to_frame(),
             Frame::new(0x91, vec![0, 0, 0, 0, 0xd1, 0xe0, 0xd1, 0xe0])
         );
         message_round_trip(Message::WriteMemory(WriteResult::Refused));
+
         assert_eq!(
             Message::WriteMemory(WriteResult::Refused).to_frame(),
             Frame::new(0x91, vec![0, 0, 0, 1])
@@ -1976,7 +2077,9 @@ mod tests {
             next: 0x5400_0000,
             threads: vec![0x5000_1000, 0x5300_0000],
         });
+
         message_round_trip(found.clone());
+
         assert_eq!(
             found.to_frame(),
             Frame::new(
@@ -1990,7 +2093,9 @@ mod tests {
             next: 0x9000_0000,
             threads: Vec::new(),
         }));
+
         message_round_trip(Message::FindThreads(ThreadScan::Refused));
+
         assert_eq!(
             Message::FindThreads(ThreadScan::Refused).to_frame(),
             Frame::new(0x92, vec![0, 0, 0, 1])
@@ -2003,6 +2108,7 @@ mod tests {
             kind::FIND_THREADS_REPLY,
             vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
         );
+
         assert_eq!(
             Message::from_frame(&frame).unwrap(),
             Message::FindThreads(ThreadScan::Refused)
@@ -2013,6 +2119,7 @@ mod tests {
     fn write_and_thread_replies_with_a_wrong_payload_are_rejected() {
         let mut too_many = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1];
         too_many.extend(vec![0; 4 * 257]);
+
         for frame in [
             Frame::new(kind::WRITE_MEMORY_REPLY, vec![0, 0, 0]),
             Frame::new(kind::WRITE_MEMORY_REPLY, vec![0, 0, 0, 1, 7]),

@@ -85,6 +85,7 @@ pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
+
     let (sender, receiver) = sync_channel::<AudioMessage>(16);
     let thread_sender = sender.clone();
     match thread::Builder::new()
@@ -106,6 +107,7 @@ pub fn play(cue: Cue) {
     if !enabled() {
         return;
     }
+
     if let Some(sender) = SENDER.get() {
         match sender.try_send(AudioMessage::Play {
             cue,
@@ -140,22 +142,28 @@ pub fn shutdown() {
     CUE_EPOCH.fetch_add(1, Ordering::AcqRel);
     WAITING_EPOCH.fetch_add(1, Ordering::AcqRel);
     PLAYBACK_AVAILABLE.store(false, Ordering::Release);
+
     let Some(sender) = SENDER.get() else {
         return;
     };
+
     let deadline = std::time::Instant::now() + Duration::from_millis(300);
     let mut message = AudioMessage::Shutdown;
+
     loop {
         match sender.try_send(message) {
             Ok(()) => break,
             Err(TrySendError::Disconnected(_)) => break,
             Err(TrySendError::Full(returned)) => message = returned,
         }
+
         if std::time::Instant::now() >= deadline {
             break;
         }
+
         thread::sleep(Duration::from_millis(2));
     }
+
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
     while !SHUTDOWN_COMPLETE.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
@@ -206,6 +214,7 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
             None
         }
     };
+
     let Some(output) = stream.as_ref() else {
         while !SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
             match receiver.recv_timeout(Duration::from_millis(50)) {
@@ -214,10 +223,12 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
+
         PLAYBACK_AVAILABLE.store(false, Ordering::Release);
         SHUTDOWN_COMPLETE.store(true, Ordering::Release);
         return;
     };
+
     let mixer = output.mixer().clone();
     let mut cues = Vec::new();
     let mut waiting = Player::connect_new(&mixer);
@@ -237,11 +248,13 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
             SHUTDOWN_COMPLETE.store(true, Ordering::Release);
             return;
         }
+
         let cue_epoch = CUE_EPOCH.load(Ordering::Acquire);
         if cue_epoch != observed_cue_epoch {
             cues.clear();
             observed_cue_epoch = cue_epoch;
         }
+
         let waiting_epoch = WAITING_EPOCH.load(Ordering::Acquire);
         if waiting_epoch != observed_waiting_epoch {
             drop(waiting);
@@ -250,6 +263,7 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
             waiting_attempted = false;
             observed_waiting_epoch = waiting_epoch;
         }
+
         let is_enabled = enabled();
         if !is_enabled && observed_enabled {
             cues.clear();
@@ -258,7 +272,9 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
             waiting_playing = false;
             waiting_attempted = false;
         }
+
         observed_enabled = is_enabled;
+
         if is_enabled && WAITING.load(Ordering::Acquire) && !waiting_playing && !waiting_attempted {
             waiting_attempted = true;
             match wav_for_path(named_path("SE_CMN_WAITING.wav")) {
@@ -279,11 +295,13 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         };
+
         match message {
             AudioMessage::Play { cue, epoch } => {
                 if !enabled() || epoch != CUE_EPOCH.load(Ordering::Acquire) {
                     continue;
                 }
+
                 if cue == Cue::Navigate
                     && last_navigate.is_some_and(|at: std::time::Instant| {
                         at.elapsed() < Duration::from_millis(80)
@@ -291,6 +309,7 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
                 {
                     continue;
                 }
+
                 match wav_for(cue) {
                     Ok(path) => match decode(path) {
                         Ok(source) => {
@@ -300,6 +319,7 @@ fn audio_worker(receiver: std::sync::mpsc::Receiver<AudioMessage>) {
                     },
                     Err(error) => eprintln!("Could not prepare Wii U UI sound: {error}"),
                 }
+
                 if cue == Cue::Navigate {
                     last_navigate = Some(std::time::Instant::now());
                 }
@@ -326,6 +346,7 @@ fn append_cue(
     if cues.len() >= 16 {
         return;
     }
+
     let player = Player::connect_new(mixer);
     player.append(source);
     cues.push(player);
@@ -346,6 +367,7 @@ fn cue_path(cue: Cue) -> PathBuf {
         Cue::Connected => "SE_CMN_FINISH_2.wav",
         Cue::Dialog => "SE_MEN_DIALOG_PRESENT.wav",
     };
+
     for root in asset_roots() {
         for filename in [named, cue.filename()] {
             let path = root.join(filename);
@@ -354,6 +376,7 @@ fn cue_path(cue: Cue) -> PathBuf {
             }
         }
     }
+
     named_path(named)
 }
 
@@ -362,6 +385,7 @@ fn asset_roots() -> Vec<PathBuf> {
     if let Some(path) = std::env::var_os("WIIU_UI_ASSETS").filter(|p| !p.is_empty()) {
         roots.push(PathBuf::from(path));
     }
+
     roots.push(crate::settings::data_directory().join("system-ui"));
     roots.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/system-sounds/wiiu-menu/named"),
@@ -412,6 +436,7 @@ fn wav_for_path(path: PathBuf) -> io::Result<PathBuf> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+
     fs::write(&path, synthesize(cue))?;
     Ok(path)
 }
@@ -438,9 +463,11 @@ fn synthesize(cue: Cue) -> Vec<u8> {
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data_len.to_le_bytes());
     let mut phase = 0.0_f64;
+
     for &(frequency, duration_ms) in notes {
         let frames = duration_ms as u32 * RATE / 1000;
         let fade_frames = (RATE / 100).min(frames / 3);
+
         for frame in 0..frames {
             phase += std::f64::consts::TAU * frequency as f64 / RATE as f64;
             let fade = (frame.min(frames - frame - 1).min(fade_frames) as f64
@@ -450,6 +477,7 @@ fn synthesize(cue: Cue) -> Vec<u8> {
             wav.extend_from_slice(&sample.to_le_bytes());
         }
     }
+
     wav
 }
 
@@ -488,10 +516,13 @@ mod tests {
                 vec![value; count],
             )
         };
+
         append_cue(&mixer, &mut cues, samples(0.2, 8_820));
+
         for _ in 0..1_000 {
             let _ = output.next().unwrap();
         }
+
         append_cue(&mixer, &mut cues, samples(0.3, 2_205));
         let mixed: Vec<_> = (0..10_000).filter_map(|_| output.next()).collect();
         assert!(mixed.iter().any(|sample| (*sample - 0.5).abs() < 0.001));
@@ -504,9 +535,11 @@ mod tests {
             "the first effect lost its tail"
         );
         cues.clear();
+
         for _ in 0..2_000 {
             let _ = output.next();
         }
+
         assert!(output.next().is_none());
     }
 
@@ -516,6 +549,7 @@ mod tests {
             create_mixer(NonZero::new(2).unwrap(), NonZero::new(44_100).unwrap());
         let cue = Player::connect_new(&mixer);
         let waiting = Player::connect_new(&mixer);
+
         let cue_buf = rodio::buffer::SamplesBuffer::new(
             NonZero::new(1).unwrap(),
             NonZero::new(44_100).unwrap(),
@@ -526,6 +560,7 @@ mod tests {
             NonZero::new(44_100).unwrap(),
             vec![0.3_f32; 32],
         );
+
         cue.append(cue_buf);
         waiting.append(waiting_buf.repeat_infinite());
 
@@ -533,11 +568,13 @@ mod tests {
         assert!(mixed.iter().any(|sample| *sample > 0.3), "{mixed:?}");
         drop(waiting);
         drop(cue);
+
         for _ in 0..2_000 {
             if source.next().is_none() {
                 return;
             }
         }
+
         panic!("stopped player sources remained in the mixer");
     }
 }

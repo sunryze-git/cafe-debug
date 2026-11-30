@@ -9,12 +9,14 @@ const META_FILE: &str = "meta.bin";
 /// One line per file: name, size, and the time words of the directory entry in hexadecimal
 pub fn format_list(files: &[LogFile]) -> String {
     let mut text = String::new();
+
     for file in files {
         text.push_str(&format!(
             "{:<10} {:>8}  created {:#018x}  modified {:#018x}\n",
             file.name, file.size, file.created, file.modified
         ));
     }
+
     text
 }
 
@@ -43,6 +45,7 @@ pub fn fetch(client: &mut Client, directory: &Path) -> Result<(), String> {
         .map_err(|error| format!("list: {error}"))?;
     fs::create_dir_all(directory).map_err(|error| format!("{}: {error}", directory.display()))?;
     let mut lifetime = None;
+
     for file in &files {
         if !is_plain_name(&file.name) {
             return Err(format!("the console listed the file name `{}`", file.name));
@@ -56,11 +59,14 @@ pub fn fetch(client: &mut Client, directory: &Path) -> Result<(), String> {
             lifetime = lifetime_count(&bytes);
         }
     }
+
     eprintln!("wrote {} files to {}", files.len(), directory.display());
+
     match lifetime {
         Some(count) => println!("fatal errors in the console's lifetime: {count}"),
         None => println!("no usable {META_FILE} in the archive"),
     }
+
     Ok(())
 }
 
@@ -84,6 +90,7 @@ mod tests {
                 modified: u64::MAX,
             },
         ];
+
         assert_eq!(
             format_list(&files),
             "meta.bin          4  created 0x0000000000000001  modified 0x0000000000000abc\n\

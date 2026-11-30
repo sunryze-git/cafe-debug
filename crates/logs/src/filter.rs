@@ -83,11 +83,14 @@ fn contains_ignore_case(text: &str, lowercase_needle: &str) -> bool {
 pub fn find_matches(text: &str, lowercase_needle: &str) -> Vec<Range<usize>> {
     let needle = lowercase_needle.as_bytes();
     let mut found = Vec::new();
+
     if needle.is_empty() {
         return found;
     }
+
     let bytes = text.as_bytes();
     let mut start = 0;
+
     while start + needle.len() <= bytes.len() {
         if bytes[start..start + needle.len()].eq_ignore_ascii_case(needle) {
             found.push(start..start + needle.len());
@@ -96,6 +99,7 @@ pub fn find_matches(text: &str, lowercase_needle: &str) -> Vec<Range<usize>> {
             start += 1;
         }
     }
+
     found
 }
 
@@ -130,10 +134,12 @@ mod tests {
         let info = entry("00;00;01;000: ProcUI: hello");
         let warning = entry("00;00;01;000: !!WARNING - thing");
         let error = entry("00;00;01;000: Error: thing");
+
         let filter_at = |level| Filter {
             level,
             ..Filter::default()
         };
+
         let warnings = filter_at(LevelFilter::WarningsAndErrors);
         assert!(!warnings.matches(&info) && warnings.matches(&warning) && warnings.matches(&error));
         let errors = filter_at(LevelFilter::Errors);
@@ -146,6 +152,7 @@ mod tests {
             subsystem: Some("MCP".into()),
             ..Filter::default()
         };
+
         assert!(filter.matches(&entry("00:00:01:000: MCP: hello")));
         assert!(!filter.matches(&entry("00:00:01:000: MCPX: hello")));
         assert!(!filter.matches(&entry("00:00:01:000: no tag")));

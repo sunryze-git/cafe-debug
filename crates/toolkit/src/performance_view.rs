@@ -95,13 +95,16 @@ impl LoadedCapture {
             .map(|(index, thread)| (thread.id, index))
             .collect();
         let mut thread_zones = vec![Vec::new(); capture.threads.len()];
+
         for (zone_index, zone) in capture.zones.iter().enumerate() {
             if let Some(&index) = thread_indices.get(&zone.thread_id) {
                 thread_zone_ms[index] += capture.milliseconds(zone.end.saturating_sub(zone.start));
                 thread_zones[index].push(zone_index);
             }
         }
+
         let resources = ResourceGraphs::new(&capture);
+
         Self {
             capture,
             zone_stats,
@@ -204,6 +207,7 @@ impl PerformanceView {
             self.cpu.stop(None);
             cx.notify();
         }
+
         if wanted && self.loaded.is_none() && !self.loading && self.live_cancel.is_none() {
             self.start_live_with(true, cx);
         } else if !wanted && self.listening {
@@ -217,9 +221,11 @@ impl PerformanceView {
         self.cpu_generation = self.cpu_generation.wrapping_add(1);
         let generation = self.cpu_generation;
         self.poll_cpu();
+
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CPU_INTERVAL).await;
+
                 let alive = this.update(cx, |view, cx| {
                     if view.cpu_generation != generation || !view.cpu.running() {
                         return false;
@@ -228,6 +234,7 @@ impl PerformanceView {
                     cx.notify();
                     true
                 });
+
                 if !matches!(alive, Ok(true)) {
                     break;
                 }
@@ -258,6 +265,7 @@ impl PerformanceView {
         let now = Instant::now();
         let latest = self.cpu.latest();
         let mut graphs = div().flex().flex_wrap().gap_2();
+
         for core in 0..3 {
             graphs = graphs.child(resource_graph(
                 &format!("Core {core}"),
@@ -268,9 +276,11 @@ impl PerformanceView {
                 compact,
             ));
         }
+
         let note = self.cpu.message().map(str::to_owned).unwrap_or_else(|| {
             "How much of each core's time is spent outside its idle loop, sampled once a second. It covers the whole system, including the system menu and other processes, not only one application. Time is measured by this computer's clock.".into()
         });
+
         panel("System CPU")
             .when(self.console.is_none(), |panel| {
                 panel.child(
@@ -308,6 +318,8 @@ impl PerformanceView {
                 view.start_live(cx);
             }
         }));
+
+        let live_note = "Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU use or GPU timing.";
         let captures = panel("Frame captures")
             .child(div().text_color(theme::muted()).child(
                 "Frames from an instrumented application are recorded while this page is open. You can also open a saved trace or view the demo.",
@@ -351,7 +363,7 @@ impl PerformanceView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU use or GPU timing."),
+                    .child(live_note),
             );
         div()
             .relative()
@@ -393,6 +405,7 @@ impl PerformanceView {
         let Some(console) = self.console.clone() else {
             return;
         };
+
         self.stop_live();
         self.listening = listening;
         self.generation = self.generation.wrapping_add(1);
@@ -404,6 +417,7 @@ impl PerformanceView {
         } else {
             "Waiting for the instrumented application on UDP 7971…".into()
         });
+
         let cancel = Arc::new(AtomicBool::new(false));
         self.live_cancel = Some(cancel.clone());
         let latest = Arc::new(Mutex::new(None));
@@ -414,6 +428,7 @@ impl PerformanceView {
             let result = loop {
                 let attempt = (|| {
                     let mut receiver = crate::performance_live::LiveReceiver::connect(&console)?;
+
                     while !worker_cancel.load(Ordering::Relaxed) {
                         if let Some(capture) = receiver.poll()? {
                             received = true;
@@ -423,6 +438,7 @@ impl PerformanceView {
                             )));
                         }
                     }
+
                     Ok::<(), String>(())
                 })();
                 if attempt.is_ok() || !listening || received {
@@ -434,10 +450,12 @@ impl PerformanceView {
                     break Ok(());
                 }
             };
+
             if let Err(error) = result {
                 *output.lock().unwrap() = Some(Err(error));
             }
         });
+
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -446,6 +464,7 @@ impl PerformanceView {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
+
                 let result = latest.lock().unwrap().take();
                 let keep_running = this.update(cx, |view, cx| {
                     if let Some(result) = result {
@@ -453,6 +472,7 @@ impl PerformanceView {
                             Ok(loaded) => {
                                 view.listening = false;
                                 view.loaded = Some(loaded);
+
                                 let count = view.loaded.as_ref().unwrap().capture.frames.len();
                                 view.selected_frame = count.checked_sub(1);
                                 view.chart_start = count.saturating_sub(CHART_FRAMES);
@@ -466,10 +486,13 @@ impl PerformanceView {
                                 view.error = Some(error);
                             }
                         }
+
                         cx.notify();
                     }
+
                     view.live_cancel.is_some()
                 });
+
                 if !matches!(keep_running, Ok(true)) {
                     cancel.store(true, Ordering::Relaxed);
                     break;
@@ -484,8 +507,10 @@ impl PerformanceView {
         let Some(loaded) = self.loaded.as_ref() else {
             return;
         };
+
         let capture = loaded.capture.clone();
         let prompt = cx.prompt_for_new_path(std::path::Path::new("."), Some("performance.json"));
+
         cx.spawn(async move |this, cx| {
             let choice = match prompt.await {
                 Ok(result) => {
@@ -493,6 +518,7 @@ impl PerformanceView {
                 }
                 Err(_) => Err("The save dialog closed unexpectedly.".into()),
             };
+
             if let Ok(Some(path)) = choice {
                 let result = cx
                     .background_executor()
@@ -504,6 +530,7 @@ impl PerformanceView {
                             })
                     })
                     .await;
+
                 let _ = this.update(cx, |view, cx| {
                     match result {
                         Ok(()) => {
@@ -531,6 +558,7 @@ impl PerformanceView {
             multiple: false,
             prompt: Some("Open performance capture".into()),
         });
+
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(paths))) => {
                 if let Some(path) = paths.into_iter().next() {
@@ -557,11 +585,13 @@ impl PerformanceView {
     fn load_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.stop_live();
         self.live_status = None;
+
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.loading = true;
         self.error = None;
         cx.notify();
+
         cx.spawn(async move |this, cx| {
             let read_path = path.clone();
             let result = cx
@@ -578,15 +608,19 @@ impl PerformanceView {
                     ))
                 })
                 .await;
+
             let _ = this.update(cx, |view, cx| {
                 if view.generation != generation {
                     return;
                 }
+
                 view.loading = false;
+
                 match replace_loaded_capture(&mut view.loaded, result) {
                     Ok(()) => view.reset_loaded_view(),
                     Err(error) => view.error = Some(error),
                 }
+
                 cx.notify();
             });
         })
@@ -601,10 +635,12 @@ impl PerformanceView {
 
     fn reset_loaded_view(&mut self) {
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+
         if let Some(loaded) = self.loaded.as_ref() {
             self.selected_frame = loaded.capture.frames.len().checked_sub(1);
             self.chart_start = loaded.capture.frames.len().saturating_sub(CHART_FRAMES);
         }
+
         self.page = Page::Overview;
         self.error = None;
     }
@@ -638,15 +674,18 @@ impl PerformanceView {
         let Some(loaded) = self.loaded.as_ref() else {
             return;
         };
+
         let max_start = loaded.capture.frames.len().saturating_sub(CHART_FRAMES);
         let next_start = if older {
             self.chart_start.saturating_sub(CHART_FRAMES)
         } else {
             self.chart_start.saturating_add(CHART_FRAMES).min(max_start)
         };
+
         if next_start == self.chart_start {
             return;
         }
+
         self.chart_start = next_start;
         let end = next_start
             .saturating_add(CHART_FRAMES)
@@ -657,6 +696,7 @@ impl PerformanceView {
         {
             self.selected_frame = end.checked_sub(1).or(Some(next_start));
         }
+
         cx.notify();
     }
 }
@@ -680,9 +720,11 @@ fn read_capture(path: &std::path::Path) -> Result<Capture, String> {
     if !metadata.is_file() {
         return Err("Choose a regular JSON capture file".into());
     }
+
     if metadata.len() > MAX_CAPTURE_BYTES {
         return Err("The capture is larger than 8 MiB".into());
     }
+
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|error| format!("Could not read capture: {error}"))?
@@ -692,6 +734,7 @@ fn read_capture(path: &std::path::Path) -> Result<Capture, String> {
     if bytes.len() as u64 > MAX_CAPTURE_BYTES {
         return Err("The capture is larger than 8 MiB".into());
     }
+
     let text =
         std::str::from_utf8(&bytes).map_err(|_| "The capture is not UTF-8 JSON".to_string())?;
     Capture::parse(text).map_err(|error| format!("Could not open capture: {error}"))
@@ -715,20 +758,25 @@ impl ResourceGraphs {
         let span = capture.tick_hz as f64 * RESOURCE_HISTORY_SECONDS;
         let mut result = Self::default();
         let mut previous = None;
+
         for sample in capture.resources.iter().rev().take(240).rev() {
             let age = end.saturating_sub(sample.at) as f64;
             if age > span {
                 continue;
             }
+
             if previous.is_some_and(|at| sample.at.saturating_sub(at) > capture.tick_hz) {
                 for series in &mut result.series {
                     series.push(None);
                 }
             }
+
             let x = (1. - age / span) as f32;
+
             for core in 0..3 {
                 result.series[core].push(sample.cpu_percent.map(|cpu| (x, cpu[core] / 100.)));
             }
+
             for (index, used, total) in [
                 (3, sample.mem1_used, sample.mem1_total),
                 (4, sample.mem2_used, sample.mem2_total),
@@ -736,9 +784,11 @@ impl ResourceGraphs {
                 result.series[index]
                     .push((total > 0).then_some((x, used as f32 / total.max(1) as f32)));
             }
+
             previous = Some(sample.at);
             result.latest = Some(sample.clone());
         }
+
         result.stale = result
             .latest
             .as_ref()
@@ -787,6 +837,7 @@ fn resource_graph(
                         move |bounds, _, window, _| {
                             let width = f32::from(bounds.size.width).max(1.);
                             let height = f32::from(bounds.size.height).max(1.);
+
                             for step in 0..=4 {
                                 window.paint_quad(fill(
                                     Bounds::new(
@@ -799,6 +850,7 @@ fn resource_graph(
                                     theme::panel_hover(),
                                 ));
                             }
+
                             for step in 0..=6 {
                                 window.paint_quad(fill(
                                     Bounds::new(
@@ -811,9 +863,11 @@ fn resource_graph(
                                     theme::panel_hover(),
                                 ));
                             }
+
                             let mut path = PathBuilder::stroke(px(2.));
                             let mut drawing = false;
                             let mut last = None;
+
                             for sample in &points {
                                 if let Some((x, y)) = sample {
                                     let position = point(
@@ -821,20 +875,24 @@ fn resource_graph(
                                         bounds.top()
                                             + px((height - 4.) * (1. - y.clamp(0., 1.)) + 2.),
                                     );
+
                                     if drawing {
                                         path.line_to(position);
                                     } else {
                                         path.move_to(position);
                                     }
+
                                     drawing = true;
                                     last = Some(position);
                                 } else {
                                     drawing = false;
                                 }
                             }
+
                             if let Ok(path) = path.build() {
                                 window.paint_path(path, color);
                             }
+
                             if let Some(position) = last {
                                 window.paint_quad(fill(
                                     Bounds::new(
@@ -881,6 +939,7 @@ fn resource_graph(
 
 fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
     let mut cpu = div().flex().flex_wrap().gap_2();
+
     for core in 0..3 {
         let percent = graphs
             .latest
@@ -896,7 +955,9 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
             compact,
         ));
     }
+
     let mut memory = div().flex().flex_wrap().gap_2();
+
     for (index, title) in [(3, "MEM1 · graphics"), (4, "MEM2 · application heap")] {
         let values = graphs.latest.as_ref().map(|sample| {
             if index == 3 {
@@ -905,6 +966,7 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
                 (sample.mem2_used, sample.mem2_total)
             }
         });
+
         memory = memory.child(resource_graph(
             title,
             values.map_or_else(
@@ -931,14 +993,34 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
             compact,
         ));
     }
-    div().flex().flex_col().gap_2()
+
+    let note = if graphs.latest.is_none() {
+        "This capture has no memory or CPU measurements. An updated instrumented application records memory and, where supported, CPU counters."
+    } else if graphs.stale {
+        "No new resource measurements are arriving. The graphs show the last recorded values."
+    } else if graphs
+        .latest
+        .as_ref()
+        .is_some_and(|sample| sample.cpu_percent.is_none())
+    {
+        "Per-core CPU counters are unavailable from this source. Memory shows graphics allocations and the application's heap, not total console memory."
+    } else {
+        "CPU shows per-core utilization. Memory shows graphics allocations and the application's heap, not total console memory."
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
         .child(div().text_color(theme::heading()).child("CPU & memory"))
-        .child(cpu).child(memory)
-        .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child(
-            if graphs.latest.is_none() { "This capture has no memory or CPU measurements. An updated instrumented application records memory and, where supported, CPU counters." }
-            else if graphs.stale { "No new resource measurements are arriving. The graphs show the last recorded values." }
-            else if graphs.latest.as_ref().is_some_and(|sample| sample.cpu_percent.is_none()) { "Per-core CPU counters are unavailable from this source. Memory shows graphics allocations and the application's heap, not total console memory." }
-            else { "CPU shows per-core utilization. Memory shows graphics allocations and the application's heap, not total console memory." }))
+        .child(cpu)
+        .child(memory)
+        .child(
+            div()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(theme::muted())
+                .child(note),
+        )
 }
 
 fn metric(title: &str, value: String, detail: impl Into<String>, compact: bool) -> gpui::Div {
@@ -981,6 +1063,7 @@ fn zone_color(name: &str) -> gpui::Rgba {
     let hash = name.bytes().fold(2_166_136_261u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
     });
+
     match hash % 5 {
         0 => theme::cat(),
         1 => rgb(0x43a77b),
@@ -1006,6 +1089,7 @@ fn chart(
         .map(|frame| (frame.end.saturating_sub(frame.start)) as f64 * 1000. / tick_hz.max(1) as f64)
         .fold(target_ms * 1.2, f64::max)
         .max(1.);
+
     let mut bars = div().flex().items_end().gap(px(2.)).h(px(96.)).min_w_0();
     for (offset, frame) in slice.iter().enumerate() {
         let index = start + offset;
@@ -1013,6 +1097,7 @@ fn chart(
         let duration = ticks as f64 * 1000. / tick_hz.max(1) as f64;
         let height = (duration / max_ms * 88.).clamp(3., 88.) as f32;
         let is_selected = selected == Some(index);
+
         let bar = div()
             .id(("perf-frame", index))
             .flex_1()
@@ -1038,6 +1123,7 @@ fn chart(
             }));
         bars = bars.child(bar);
     }
+
     div()
         .relative()
         .flex()
@@ -1077,6 +1163,7 @@ fn chart(
 
 fn zone_table(stats: &[ZoneStat]) -> impl IntoElement {
     let mut rows = div().flex().flex_col();
+
     for stat in stats.iter().take(MAX_ZONE_ROWS) {
         rows = rows.child(
             div()
@@ -1125,6 +1212,7 @@ fn zone_table(stats: &[ZoneStat]) -> impl IntoElement {
                 ),
         );
     }
+
     div()
         .flex()
         .flex_col()
@@ -1193,12 +1281,14 @@ fn frame_window_controls(
 impl Render for PerformanceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = f32::from(window.viewport_size().height) < 750.;
+
         let open = button("perf-open", "Open capture")
             .on_click(cx.listener(|view, _, _, cx| view.open_capture(cx)));
         let demo = button("perf-demo", "View demo")
             .on_click(cx.listener(|view, _, _, cx| view.show_demo(cx)));
         let clear = button("perf-clear", "Close capture")
             .on_click(cx.listener(|view, _, _, cx| view.clear(cx)));
+
         let recording = self.live_cancel.is_some();
         let live = button(
             "perf-live",
@@ -1216,7 +1306,9 @@ impl Render for PerformanceView {
                 view.start_live(cx);
             }
         }));
+
         let mut tabs = segments();
+
         for (i, page) in Page::ALL.into_iter().enumerate() {
             tabs = tabs.child(
                 segment(("perf-page", i), page.label(), self.page == page).on_click(cx.listener(
@@ -1228,6 +1320,7 @@ impl Render for PerformanceView {
                 )),
             );
         }
+
         let mut root = div()
             .flex()
             .flex_col()
@@ -1300,24 +1393,28 @@ impl Render for PerformanceView {
         let Some(loaded) = self.loaded.as_ref() else {
             return self.monitor(cpu_panel, cx).into_any_element();
         };
+
         let capture = &loaded.capture;
         if capture.frames.is_empty() {
-            return root.child(
-                panel("No frame data")
-                    .child(
-                        div()
-                            .p_3()
-                            .text_color(theme::muted())
-                            .child("This capture contains no completed frames. Choose another capture or view the demo."),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .text_color(theme::muted())
-                            .child(format!("{} dropped events; missing spans may make timings incomplete.", capture.dropped_events)),
-                    ),
-            ).into_any_element();
+            let message = "This capture contains no completed frames. Choose another capture or view the demo.";
+            let dropped = format!(
+                "{} dropped events; missing spans may make timings incomplete.",
+                capture.dropped_events
+            );
+            return root
+                .child(
+                    panel("No frame data")
+                        .child(div().p_3().text_color(theme::muted()).child(message))
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child(dropped),
+                        ),
+                )
+                .into_any_element();
         }
+
         root = root.child(
             div()
                 .text_size(px(theme::SMALL_SIZE))
@@ -1332,6 +1429,7 @@ impl Render for PerformanceView {
         } else {
             loaded.over_60_fps
         };
+
         let selected_index = self
             .selected_frame
             .unwrap_or(capture.frames.len() - 1)
@@ -1339,6 +1437,7 @@ impl Render for PerformanceView {
         let selected = &capture.frames[selected_index];
         let selected_ms = capture.frame_ms(selected);
         let mut budget = segments();
+
         for (i, (label, ms)) in [("30 fps", 1000. / 30.), ("60 fps", 1000. / 60.)]
             .into_iter()
             .enumerate()
@@ -1410,6 +1509,11 @@ impl Render for PerformanceView {
                     )),
             );
 
+        let frame_hint = "Select a frame to inspect its timing";
+        let bar_hint = "Select a bar to see its measured thread spans";
+        let zones_note = "Elapsed time in instrumented zones. Nested zones overlap, so totals are not exclusive CPU time.";
+        let threads_note = "Total elapsed time of the named zones on each thread. Zones overlap, so a total can exceed the frame time, and it is not CPU use.";
+
         let mut content = match self.page {
             Page::Overview => div()
                 .flex()
@@ -1426,7 +1530,7 @@ impl Render for PerformanceView {
                                 .items_center()
                                 .flex_wrap()
                                 .gap_2()
-                                .child(div().text_color(theme::muted()).child("Select a frame to inspect its timing"))
+                                .child(div().text_color(theme::muted()).child(frame_hint))
                                 .child(frame_window_controls(
                                     self.chart_start,
                                     capture.frames.len(),
@@ -1458,63 +1562,59 @@ impl Render for PerformanceView {
                 .gap_2()
                 .child(cpu_panel)
                 .child(resource_overview(&loaded.resources, compact)),
-            Page::Frames => div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(summary)
-                .child(
-                    panel("Frame timeline")
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(div().text_color(theme::muted()).child("Select a bar to see its measured thread spans"))
-                                .child(frame_window_controls(
-                                    self.chart_start,
-                                    capture.frames.len(),
-                                    cx,
-                                ))
-                                .child(budget),
-                        )
-                        .child(chart(
-                            &capture.frames,
-                            self.target_ms,
-                            Some(selected_index),
-                            capture.tick_hz,
-                            self.chart_start,
-                            cx,
-                        ))
-                        .child(selected_detail)
-                        .child(
-                            div()
-                                .text_size(px(theme::SMALL_SIZE))
-                                .text_color(theme::muted())
-                                .child("Timeline shows up to 16 overlapping spans per thread."),
-                        )
-                        .child(frame_lanes(capture, selected, &loaded.thread_zones)),
-                ),
-            Page::Zones => div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    panel("Named zones")
-                        .child(
-                            div()
-                                .text_size(px(theme::SMALL_SIZE))
-                                .text_color(theme::muted())
-                                .child("Elapsed time in instrumented zones. Nested zones overlap, so totals are not exclusive CPU time."),
-                        )
-                        .child(zone_table(&loaded.zone_stats)),
-                ),
+            Page::Frames => div().flex().flex_col().gap_2().child(summary).child(
+                panel("Frame timeline")
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(div().text_color(theme::muted()).child(bar_hint))
+                            .child(frame_window_controls(
+                                self.chart_start,
+                                capture.frames.len(),
+                                cx,
+                            ))
+                            .child(budget),
+                    )
+                    .child(chart(
+                        &capture.frames,
+                        self.target_ms,
+                        Some(selected_index),
+                        capture.tick_hz,
+                        self.chart_start,
+                        cx,
+                    ))
+                    .child(selected_detail)
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child("Timeline shows up to 16 overlapping spans per thread."),
+                    )
+                    .child(frame_lanes(capture, selected, &loaded.thread_zones)),
+            ),
+            Page::Zones => div().flex().flex_col().gap_2().child(
+                panel("Named zones")
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child(zones_note),
+                    )
+                    .child(zone_table(&loaded.zone_stats)),
+            ),
             Page::Threads => {
                 let mut rows = div().flex().flex_col();
+
                 for (index, thread) in capture.threads.iter().take(MAX_THREAD_ROWS).enumerate() {
-                    let duration = loaded.thread_zone_ms.get(index).copied().unwrap_or_default();
+                    let duration = loaded
+                        .thread_zone_ms
+                        .get(index)
+                        .copied()
+                        .unwrap_or_default();
                     rows = rows.child(
                         div()
                             .flex()
@@ -1538,6 +1638,7 @@ impl Render for PerformanceView {
                             ),
                     );
                 }
+
                 let rows = rows.when(capture.threads.len() > MAX_THREAD_ROWS, |rows| {
                     rows.child(
                         div()
@@ -1549,22 +1650,20 @@ impl Render for PerformanceView {
                             )),
                     )
                 });
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        panel("Recorded threads")
-                            .child(
-                                div()
-                                    .text_size(px(theme::SMALL_SIZE))
-                                    .text_color(theme::muted())
-                                    .child("Total elapsed time of the named zones on each thread. Zones overlap, so a total can exceed the frame time, and it is not CPU use."),
-                            )
-                            .child(rows),
-                    )
+
+                div().flex().flex_col().gap_2().child(
+                    panel("Recorded threads")
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child(threads_note),
+                        )
+                        .child(rows),
+                )
             }
         };
+
         if capture.dropped_events > 0 {
             content = div()
                 .flex()
@@ -1583,6 +1682,7 @@ impl Render for PerformanceView {
                 )
                 .child(content);
         }
+
         root = root.child(
             div()
                 .relative()
@@ -1609,6 +1709,7 @@ impl Render for PerformanceView {
 fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) -> impl IntoElement {
     let duration = frame.end.saturating_sub(frame.start).max(1);
     let mut lanes = div().flex().flex_col().gap_1().mt_2();
+
     for (thread_index, thread) in capture.threads.iter().take(12).enumerate() {
         let mut spans = div()
             .relative()
@@ -1618,6 +1719,7 @@ fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) ->
             .rounded(px(3.))
             .bg(theme::panel_sunken());
         let mut visible = 0usize;
+
         for &zone_index in thread_zones.get(thread_index).into_iter().flatten() {
             let zone = &capture.zones[zone_index];
             let left = zone.start.max(frame.start);
@@ -1625,6 +1727,7 @@ fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) ->
             if right <= left || visible >= 16 {
                 continue;
             }
+
             visible += 1;
             let offset = left.saturating_sub(frame.start) as f64 / duration as f64;
             let width = right.saturating_sub(left) as f64 / duration as f64;
@@ -1641,6 +1744,7 @@ fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) ->
                     .tooltip(crate::widgets::tooltip(zone.name.clone())),
             );
         }
+
         lanes = lanes.child(
             div()
                 .flex()
@@ -1659,6 +1763,7 @@ fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) ->
                 .child(spans),
         );
     }
+
     lanes.when(capture.threads.len() > 12, |lanes| {
         lanes.child(
             div()
@@ -1696,10 +1801,12 @@ mod tests {
                 mem2_total: 100,
             })
             .collect();
+
         let graphs = ResourceGraphs::new(&capture);
         assert!(graphs.stale);
         assert_eq!(graphs.series[0][1], None);
         assert_eq!(graphs.series[3][2], None);
+
         let first = graphs.series[0][0].unwrap();
         let last = graphs.series[0][3].unwrap();
         assert!((first.0 - (1. - 5. / 60.)).abs() < 0.0001);
@@ -1725,6 +1832,7 @@ mod tests {
             start: 0,
             end,
         };
+
         assert!(!frame_exceeds_target(&frame(16_667), 1_000_000, 60.));
         assert!(frame_exceeds_target(&frame(16_668), 1_000_000, 60.));
         assert!(!frame_exceeds_target(&frame(33_334), 1_000_000, 30.));

@@ -81,10 +81,12 @@ impl Parser {
         if text.trim().is_empty() {
             return None;
         }
+
         spans.retain_mut(|span| {
             span.range.end = span.range.end.min(text.len());
             span.range.start < span.range.end
         });
+
         if let Some(uptime) = uptime {
             self.console = if uptime.powerpc {
                 Origin::PowerPc
@@ -92,6 +94,7 @@ impl Parser {
                 Origin::Iosu
             };
         }
+
         let mut line = Line {
             receive,
             wall: receive,
@@ -105,18 +108,22 @@ impl Parser {
             spans: Vec::new(),
         };
         let mut marker_level = None;
+
         if source == Source::Syslog {
             line.origin = self.console.clone();
         }
+
         if let Some(module) = parse_module(&text) {
             line.origin = Origin::Aroma(module.name.into());
             line.subsystem = Some(module.file.into());
             line.function = Some(module.function.into());
             let message_start = module.message_start;
+
             if let Some(marker) = find_marker(&text, message_start) {
                 remove_range(&mut text, &mut spans, marker.range.clone());
                 marker_level = Some(marker.level);
             }
+
             let spaces = text[message_start..].len() - text[message_start..].trim_start().len();
             remove_range(&mut text, &mut spans, 0..message_start + spaces);
         } else if source == Source::Syslog
@@ -126,9 +133,11 @@ impl Parser {
             line.body = tag.body;
             marker_level = tag.level;
         }
+
         line.level = marker_level.unwrap_or_else(|| level_of(&text, line.body, &spans));
         line.text = text;
         line.spans = spans;
+
         Some(line)
     }
 }
@@ -148,6 +157,7 @@ fn read_uptime(bytes: &[u8]) -> Uptime {
             .iter()
             .fold(0u32, |total, digit| total * 10 + u32::from(digit - b'0'))
     };
+
     Uptime {
         millis: ((number(0, 2) * 60 + number(3, 2)) * 60 + number(6, 2)) * 1000 + number(9, 3),
         powerpc: bytes[2] == b';',
@@ -170,14 +180,17 @@ fn split_at_prefixes(segment: &str) -> Vec<(Option<Uptime>, &str)> {
 
 fn strip_prefix(piece: &str) -> (Option<Uptime>, &str) {
     let bytes = piece.as_bytes();
+
     if !is_uptime(bytes) {
         return (None, piece);
     }
+
     let skip = if bytes.get(UPTIME_LENGTH) == Some(&b' ') {
         UPTIME_LENGTH + 1
     } else {
         UPTIME_LENGTH
     };
+
     (Some(read_uptime(bytes)), &piece[skip..])
 }
 
@@ -222,6 +235,7 @@ fn strip_ansi(raw: &str) -> (String, Vec<Span>) {
     let mut color: Option<AnsiColor> = None;
     let mut span_start = 0;
     let mut characters = raw.chars().peekable();
+
     let mut close_span = |text: &String, start: usize, color: Option<AnsiColor>| {
         if let Some(color) = color
             && text.len() > start
@@ -232,6 +246,7 @@ fn strip_ansi(raw: &str) -> (String, Vec<Span>) {
             });
         }
     };
+
     while let Some(character) = characters.next() {
         match character {
             '\u{1b}' => {
@@ -239,6 +254,7 @@ fn strip_ansi(raw: &str) -> (String, Vec<Span>) {
                     continue;
                 }
                 characters.next();
+
                 let mut parameters = String::new();
                 let mut last = None;
                 for next in characters.by_ref() {
@@ -248,6 +264,7 @@ fn strip_ansi(raw: &str) -> (String, Vec<Span>) {
                     }
                     parameters.push(next);
                 }
+
                 if last == Some('m') {
                     let next_color = apply_sgr(&parameters, color);
                     if next_color != color {
@@ -262,6 +279,7 @@ fn strip_ansi(raw: &str) -> (String, Vec<Span>) {
             character => text.push(character),
         }
     }
+
     close_span(&text, span_start, color);
     (text, spans)
 }
@@ -274,6 +292,7 @@ fn apply_sgr(parameters: &str, mut color: Option<AnsiColor>) -> Option<AnsiColor
     if parameters.is_empty() {
         return None;
     }
+
     while let Some(number) = numbers.next() {
         match number {
             0 | 39 => color = None,
@@ -285,6 +304,7 @@ fn apply_sgr(parameters: &str, mut color: Option<AnsiColor>) -> Option<AnsiColor
                     Some(2) => 3,
                     _ => 0,
                 };
+
                 for _ in 0..skipped {
                     numbers.next();
                 }
@@ -292,6 +312,7 @@ fn apply_sgr(parameters: &str, mut color: Option<AnsiColor>) -> Option<AnsiColor
             _ => {}
         }
     }
+
     color
 }
 
@@ -313,6 +334,7 @@ fn ansi_color(index: u32) -> Option<AnsiColor> {
 fn remove_range(text: &mut String, spans: &mut Vec<Span>, range: std::ops::Range<usize>) {
     let removed = range.len();
     text.replace_range(range.clone(), "");
+
     let moved = |position: usize| {
         if position <= range.start {
             position
@@ -322,6 +344,7 @@ fn remove_range(text: &mut String, spans: &mut Vec<Span>, range: std::ops::Range
             range.start
         }
     };
+
     spans.retain_mut(|span| {
         span.range = moved(span.range.start)..moved(span.range.end);
         !span.range.is_empty()
@@ -341,6 +364,7 @@ struct Module<'a> {
 fn parse_module(text: &str) -> Option<Module<'_>> {
     let rest = text.strip_prefix('[')?;
     let (first, after_first) = rest.split_once(']')?;
+
     let (name, file, after) = match first.strip_prefix("(M)") {
         Some(name) => {
             let (file, after) = after_first.strip_prefix('[')?.split_once(']')?;
@@ -348,12 +372,15 @@ fn parse_module(text: &str) -> Option<Module<'_>> {
         }
         None => (AROMA_LOADER, first.trim(), after_first),
     };
+
     let token = after.split_whitespace().next()?;
     let (_, line) = token.rsplit_once("@L")?;
     let digits = line.strip_suffix(':')?;
+
     if file.is_empty() || digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+
     let token_start = text.len() - after.trim_start().len();
     Some(Module {
         name,
@@ -373,18 +400,22 @@ fn find_marker(text: &str, from: usize) -> Option<Marker> {
     let start = from + text[from..].find("##")?;
     let end = start + 2 + text[start + 2..].find("##")?;
     let word = text[start + 2..end].trim();
+
     let level = match word {
         "INFO" | "DEBUG" => Level::Info,
         "WARN" => Level::Warning,
         "ERROR" => Level::Error,
         _ => return None,
     };
+
     let after = end + 2;
+
     let range_end = if text[after..].starts_with(' ') {
         after + 1
     } else {
         after
     };
+
     Some(Marker {
         range: start..range_end,
         level,
@@ -415,10 +446,13 @@ fn parse_tag(text: &str) -> Option<Tag<'_>> {
         .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
         .unwrap_or(rest.len());
     let word = &rest[..word_end];
+
     if !is_tag_word(word) {
         return None;
     }
+
     let after_word = &rest[word_end..];
+
     if after_word.starts_with("()") {
         return Some(Tag {
             name: word,
@@ -426,6 +460,7 @@ fn parse_tag(text: &str) -> Option<Tag<'_>> {
             level: None,
         });
     }
+
     let (qualifier, after_qualifier) = match after_word.strip_prefix(' ') {
         Some(after_space) => {
             let qualifier_end = after_space
@@ -439,6 +474,7 @@ fn parse_tag(text: &str) -> Option<Tag<'_>> {
         }
         None => (None, after_word),
     };
+
     let after_colon = after_qualifier.strip_prefix(':')?;
     let consumed = text.len() - after_colon.len();
     let body = consumed + usize::from(after_colon.starts_with(' '));
@@ -468,12 +504,14 @@ fn level_of(text: &str, body: usize, spans: &[Span]) -> Level {
     {
         return Level::Error;
     }
+
     if message.contains("WARNING")
         || starts_with_ignore_case(trimmed, "warning:")
         || starts_with_ignore_case(trimmed, "warn:")
     {
         return Level::Warning;
     }
+
     match spans.first().map(|span| span.color) {
         Some(AnsiColor::Red) => Level::Error,
         Some(AnsiColor::Yellow) => Level::Warning,
@@ -519,6 +557,7 @@ mod tests {
                 powerpc: true
             })
         );
+
         assert_eq!(line.subsystem.as_deref(), Some("ProcUI"));
         assert_eq!(line.message(), "Releasing foreground");
         assert_eq!(line.level, Level::Info);
@@ -584,6 +623,7 @@ mod tests {
             "FSA: It should be 64-byte aligned.00:00:23:682: FSA: *WARNING!* buffer\
              00;00;23;700: ProcUI: next",
         );
+
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].uptime, None);
         assert_eq!(lines[0].subsystem.as_deref(), Some("FSA"));
@@ -621,6 +661,7 @@ mod tests {
             "00;00;13;429: \u{1b}[33m[(M)  content_redirect][    FSAReplacements.cpp]        \
              processFSAShimInThread@L0053: ##WARN ## Threads are not running yet\u{1b}[0m",
         );
+
         assert_eq!(line.origin, Origin::Aroma("content_redirect".into()));
         assert_eq!(line.subsystem.as_deref(), Some("FSAReplacements.cpp"));
         assert_eq!(line.level, Level::Warning);
@@ -638,6 +679,7 @@ mod tests {
             Source::Program,
             "[(M)             Inkay][  game_peertopeer.cpp]   generic_patch@L0062: ##WARN ## Patched it",
         );
+
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].origin, Origin::Aroma("Inkay".into()));
         assert_eq!(lines[0].subsystem.as_deref(), Some("game_peertopeer.cpp"));
@@ -755,6 +797,7 @@ mod tests {
             Source::Program,
             "Error: no texture\n[Info] 00:00:01:000: MCP: x",
         );
+
         assert_eq!(lines.len(), 2);
         assert!(lines.iter().all(|line| line.origin == Origin::Program));
         assert_eq!(lines[0].level, Level::Error);
@@ -777,6 +820,7 @@ mod tests {
             Source::Syslog,
             "16:21:13 ==== connected from 192.168.1.20 ====",
         );
+
         assert_eq!(lines[0].origin, Origin::Toolkit);
         assert_eq!(lines[0].text, "Connected from 192.168.1.20");
         let console =

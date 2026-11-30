@@ -115,6 +115,7 @@ mod tests {
     #[test]
     fn the_archive_is_kept_beside_the_sessions_by_console_address() {
         let root = Path::new("/data/cafe-debug/sessions");
+
         assert_eq!(
             archive_directory(root, "192.168.1.20"),
             Path::new("/data/cafe-debug/archive/192.168.1.20")

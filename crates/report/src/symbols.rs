@@ -34,6 +34,7 @@ impl Symbols {
         let data = fs::read(path).map_err(|error| describe(&error))?;
         let file = object::File::parse(data.as_slice()).map_err(|error| describe(&error))?;
         let mut functions = HashMap::new();
+
         for symbol in file.symbols().chain(file.dynamic_symbols()) {
             if symbol.kind() == SymbolKind::Text
                 && let Ok(name) = symbol.name()
@@ -43,6 +44,7 @@ impl Symbols {
                     .or_insert(symbol.address());
             }
         }
+
         let lines = Loader::new(path).map_err(|error| describe(&error))?;
         Ok(Symbols { lines, functions })
     }
@@ -54,6 +56,7 @@ impl Symbols {
         if frame.system {
             return None;
         }
+
         let address = self.functions.get(&frame.symbol)? + u64::from(frame.offset?);
         let probe = if crash_site { address } else { address - 1 };
         let location = self.lines.find_location(probe).ok()??;
@@ -127,6 +130,7 @@ mod tests {
     #[test]
     fn frames_without_a_symbol_in_the_file_are_not_located() {
         let symbols = own_symbols();
+
         assert_eq!(
             symbols.locate(&frame("symbolization_probe", Some(0), true), true),
             None

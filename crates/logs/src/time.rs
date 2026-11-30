@@ -20,9 +20,11 @@ impl Time {
     /// `HH:MM:SS`
     pub fn parse(text: &str) -> Option<Time> {
         let bytes = text.as_bytes();
+
         if bytes.len() != 8 || bytes[2] != b':' || bytes[5] != b':' {
             return None;
         }
+
         let field = |start: usize| -> Option<u32> {
             let digits = text.get(start..start + 2)?;
             digits
@@ -30,6 +32,7 @@ impl Time {
                 .all(|byte| byte.is_ascii_digit())
                 .then(|| digits.parse().ok())?
         };
+
         let (hours, minutes, seconds) = (field(0)?, field(3)?, field(6)?);
         (hours < 24 && minutes < 60 && seconds < 60)
             .then(|| Time(hours * 3600 + minutes * 60 + seconds))
@@ -44,6 +47,7 @@ impl Time {
             libc::localtime_r(&now, &mut local);
             i64::from(local.tm_hour) * 3600 + i64::from(local.tm_min) * 60 + i64::from(local.tm_sec)
         };
+
         Time::from_seconds(seconds)
     }
 }
@@ -129,10 +133,12 @@ mod tests {
             millis: 57_992,
             powerpc: true,
         };
+
         let iosu = Uptime {
             millis: 3_723_350,
             powerpc: false,
         };
+
         assert_eq!(powerpc.prefix(), "00;00;57;992");
         assert_eq!(iosu.prefix(), "01:02:03:350");
         assert_eq!(iosu.to_string(), "01:02:03.350");

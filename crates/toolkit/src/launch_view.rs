@@ -130,6 +130,7 @@ fn parse_seconds(field: &str, name: &str, minimum: f64, maximum: f64) -> Result<
             "{name} must be between {minimum} and {maximum} seconds"
         ));
     }
+
     Ok(Duration::from_secs_f64(seconds))
 }
 
@@ -137,6 +138,7 @@ fn unique_output(root: &Path) -> Result<PathBuf, String> {
     if root.as_os_str().is_empty() {
         return Err("Choose the folder for new run results".to_string());
     }
+
     let root = if root.is_absolute() {
         root.to_path_buf()
     } else {
@@ -146,15 +148,18 @@ fn unique_output(root: &Path) -> Result<PathBuf, String> {
             })?
             .join(root)
     };
+
     if root.exists() && !root.is_dir() {
         return Err("The run results location is not a folder".to_string());
     }
+
     let mut ancestor = root.as_path();
     while !ancestor.exists() {
         ancestor = ancestor
             .parent()
             .ok_or_else(|| "No part of the run results folder path exists".to_string())?;
     }
+
     if !ancestor.is_dir() {
         return Err("Part of the run results folder path is a file, not a folder".to_string());
     }
@@ -167,6 +172,7 @@ fn unique_output(root: &Path) -> Result<PathBuf, String> {
     if output.exists() {
         return Err("A run folder with this timestamp already exists. Try again.".to_string());
     }
+
     Ok(output)
 }
 
@@ -198,6 +204,7 @@ fn validate_launch(
     if until.is_empty() && !upload_only {
         return Err("Enter the program log text to wait for".to_string());
     }
+
     let timeout = parse_seconds(
         &preferences.timeout,
         "Timeout",
@@ -221,6 +228,7 @@ fn validate_launch(
     if settle >= timeout {
         return Err("Capture after match must be shorter than the timeout".to_string());
     }
+
     let output = if upload_only {
         PathBuf::new()
     } else {
@@ -288,6 +296,7 @@ impl LaunchView {
         if preferences.wiiload == "wiiload" {
             preferences.wiiload = "builtin".into();
         }
+
         let program = cx.new(|cx| {
             TextField::new(
                 &preferences.program,
@@ -299,11 +308,13 @@ impl LaunchView {
             .stretched()
             .sunken()
         });
+
         let until = cx.new(|cx| {
             TextField::new(&preferences.until, "Log text", 260., false, cx)
                 .stretched()
                 .sunken()
         });
+
         let timeout =
             cx.new(|cx| TextField::new(&preferences.timeout, "60", 100., true, cx).sunken());
         let settle = cx.new(|cx| TextField::new(&preferences.settle, "3", 100., true, cx).sunken());
@@ -312,6 +323,7 @@ impl LaunchView {
                 .stretched()
                 .sunken()
         });
+
         let output_root = cx.new(|cx| {
             TextField::new(
                 &preferences.output_root.to_string_lossy(),
@@ -323,6 +335,7 @@ impl LaunchView {
             .stretched()
             .sunken()
         });
+
         for field in [&program, &until, &timeout, &settle, &wiiload, &output_root] {
             cx.subscribe(field, |view, _, event: &TextFieldEvent, cx| {
                 if matches!(event, TextFieldEvent::Changed) && view.phase.is_none() {
@@ -334,6 +347,7 @@ impl LaunchView {
 
         let form_scroll = ScrollHandle::new();
         let status_scroll = ScrollHandle::new();
+
         Self {
             agent_update: None,
             preferences,
@@ -412,6 +426,7 @@ impl LaunchView {
         if self.phase.is_some() {
             return;
         }
+
         self.agent_update = None;
         self.sync_preferences(cx);
         self.summary = None;
@@ -421,6 +436,7 @@ impl LaunchView {
         } else {
             validate_preferences(&self.preferences)
         };
+
         match prepared {
             Ok(prepared) => {
                 self.pending = Some(prepared);
@@ -437,6 +453,7 @@ impl LaunchView {
                 self.status = None;
             }
         }
+
         cx.notify();
     }
 
@@ -448,6 +465,7 @@ impl LaunchView {
         if self.is_busy() {
             return;
         }
+
         let installer = match package.snapshot() {
             Ok(installer) => installer,
             Err(error) => {
@@ -456,6 +474,7 @@ impl LaunchView {
                 return;
             }
         };
+
         let preferences = LaunchPreferences {
             program: installer.to_string_lossy().into_owned(),
             until: package.marker(),
@@ -464,6 +483,7 @@ impl LaunchView {
             wiiload: "builtin".into(),
             output_root: settings::data_directory().join("agent-updates"),
         };
+
         self.prepare_bundled(
             preferences,
             "Preparing agent installer",
@@ -476,6 +496,7 @@ impl LaunchView {
         if self.is_busy() {
             return;
         }
+
         let preferences = LaunchPreferences {
             program: launcher.to_string_lossy().into_owned(),
             until: crate::wii_mode::MARKER.into(),
@@ -484,6 +505,7 @@ impl LaunchView {
             wiiload: "builtin".into(),
             output_root: settings::data_directory().join("wii-mode"),
         };
+
         self.prepare_bundled(preferences, "Preparing the Wii Mode launcher", None, cx);
     }
 
@@ -506,6 +528,7 @@ impl LaunchView {
             }
             Err(error) => self.validation_error = Some(error),
         }
+
         cx.notify();
     }
 
@@ -515,6 +538,7 @@ impl LaunchView {
             self.phase = None;
             self.pending = None;
         }
+
         self.summary = None;
         self.status = Some(message);
         cx.notify();
@@ -525,6 +549,7 @@ impl LaunchView {
         if self.phase != Some(Phase::Preparing) {
             return;
         }
+
         let Some(prepared) = self.pending.take() else {
             self.preparation_failed("The run could not start. Try again.".to_string(), cx);
             return;
@@ -534,15 +559,18 @@ impl LaunchView {
         let control = runner::RunControl::new(Arc::new(move |progress| {
             let _ = progress_sender.unbounded_send(progress);
         }));
+
         let run_control = control.clone();
         let (result_sender, result_receiver) = oneshot::channel();
         let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+
         self.shutdown_waiter = Some(shutdown_receiver);
         self.control = Some(control);
         self.phase = Some(Phase::Running(runner::Stage::Resolving));
         self.started_at = Some(Instant::now());
         self.run_generation = self.run_generation.wrapping_add(1);
         let generation = self.run_generation;
+
         self.status = Some(
             if prepared.upload_only {
                 "Starting upload"
@@ -566,6 +594,7 @@ impl LaunchView {
             elf,
             ports: logs::Ports::default(),
         };
+
         let spawn_result = std::thread::Builder::new()
             .name("wiiu-launch-runner".to_string())
             .spawn(move || {
@@ -575,9 +604,11 @@ impl LaunchView {
                 } else {
                     runner::execute(&console, options, run_control).map(LaunchResult::Run)
                 };
+
                 let _ = shutdown_sender.send(());
                 let _ = result_sender.send(result);
             });
+
         if let Err(error) = spawn_result {
             self.finish(Err(format!("Could not start the run: {error}")), cx);
             return;
@@ -598,6 +629,7 @@ impl LaunchView {
             }
         })
         .detach();
+
         cx.spawn(async move |this, cx| {
             let result = result_receiver
                 .await
@@ -609,9 +641,11 @@ impl LaunchView {
             });
         })
         .detach();
+
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
+
                 let keep_running = this
                     .update(cx, |view, cx| {
                         if view.run_generation == generation && view.started_at.is_some() {
@@ -628,6 +662,7 @@ impl LaunchView {
             }
         })
         .detach();
+
         cx.notify();
     }
 
@@ -635,10 +670,13 @@ impl LaunchView {
         if !matches!(self.phase, Some(Phase::Running(_))) {
             return;
         }
+
         self.phase = Some(Phase::Running(progress.stage));
+
         if let Some(line) = progress.matched_line {
             self.latest_match = Some(bounded_text(&line, PROGRESS_TEXT_LIMIT));
         }
+
         cx.notify();
     }
 
@@ -648,17 +686,20 @@ impl LaunchView {
             if run.exit_code == 0 && run.error.is_none()
                 && agent_update.as_ref().is_some_and(|id| run.matched_line.as_ref()
                     .is_some_and(|line| line.contains(&format!("RESULT: install success build:{id}")))));
+
         self.run_generation = self.run_generation.wrapping_add(1);
         self.phase = None;
         self.pending = None;
         self.started_at = None;
         self.control = None;
         self.shutdown_waiter = None;
+
         match result {
             Ok(LaunchResult::Upload(receipt)) => {
                 self.status = Some(
                     "Upload complete. The toolkit cannot tell whether the program started".into(),
                 );
+
                 self.summary = Some(RunSummary {
                     directory: None,
                     outcome: format!(
@@ -669,15 +710,18 @@ impl LaunchView {
                     matched_line: None,
                     error: None,
                 });
+
                 cx.emit(LaunchEvent::Finished { directory: None });
             }
             Ok(LaunchResult::Run(result)) => {
                 let directory = result.out.clone();
                 let outcome = outcome_text(result.outcome).to_string();
+
                 self.status = Some(format!(
                     "{outcome} after {}",
                     elapsed_text(Duration::from_millis(result.elapsed_ms))
                 ));
+
                 self.summary = Some(RunSummary {
                     directory: Some(result.out),
                     outcome,
@@ -685,6 +729,7 @@ impl LaunchView {
                     matched_line: result.matched_line,
                     error: result.error,
                 });
+
                 cx.emit(LaunchEvent::Finished {
                     directory: Some(directory),
                 });
@@ -695,12 +740,14 @@ impl LaunchView {
                 cx.emit(LaunchEvent::Finished { directory: None });
             }
         }
+
         if let Some(build_id) = agent_update {
             cx.emit(LaunchEvent::AgentUpdateFinished {
                 build_id,
                 success: install_success,
             });
         }
+
         cx.notify();
     }
 
@@ -720,12 +767,14 @@ impl LaunchView {
             }
             None => return,
         }
+
         cx.notify();
     }
 
     /// Cancels the host run and waits for its worker to drop capture and uploader resources.
     pub fn shutdown(&mut self, cx: &mut Context<Self>) -> Task<()> {
         self.cancel(cx);
+
         match self.shutdown_waiter.take() {
             Some(receiver) => cx.background_executor().spawn(async move {
                 let _ = receiver.await;
@@ -739,17 +788,20 @@ impl LaunchView {
             PickerTarget::Program => (true, false, "Choose a .rpx or .wuhb program"),
             PickerTarget::OutputRoot => (false, true, "Choose the run results folder"),
         };
+
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files,
             directories,
             multiple: false,
             prompt: Some(prompt.into()),
         });
+
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(paths))) => {
                 if let Some(path) = paths.into_iter().next() {
                     let _ = this.update(cx, |view, cx| {
                         let display = path.to_string_lossy().into_owned();
+
                         match target {
                             PickerTarget::Program => view
                                 .program
@@ -758,6 +810,7 @@ impl LaunchView {
                                 .output_root
                                 .update(cx, |field, cx| field.set_text(&display, cx)),
                         };
+
                         view.sync_preferences(cx);
                         cx.notify();
                     });
@@ -784,62 +837,145 @@ impl LaunchView {
 
     fn form(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.phase.is_some() {
+            let installing_note = "Installing the agent. Keep the Wii U powered on. Closing this window stops the toolkit from watching, but the installer keeps running.";
             return div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
-                    div()
-                        .text_color(theme::muted())
-                        .child("You can edit these fields again when the run finishes or is cancelled."),
-                )
+                .child(div().text_color(theme::muted()).child(
+                    "You can edit these fields again when the run finishes or is cancelled.",
+                ))
                 .when(self.phase == Some(Phase::Preparing), |panel| {
                     panel.child(
                         button("launch-cancel-prepare", "Cancel")
                             .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
                     )
                 })
-                .when(matches!(self.phase, Some(Phase::Running(_))) && self.agent_update.is_none(), |panel| {
-                    panel.child(
-                        button("launch-cancel-run", "Cancel")
-                            .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
-                    )
+                .when(
+                    matches!(self.phase, Some(Phase::Running(_))) && self.agent_update.is_none(),
+                    |panel| {
+                        panel.child(
+                            button("launch-cancel-run", "Cancel")
+                                .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                        )
+                    },
+                )
+                .when(self.agent_update.is_some(), |panel| {
+                    panel.child(div().text_color(theme::muted()).child(installing_note))
                 })
-                .when(self.agent_update.is_some(), |panel| panel.child(
-                    div().text_color(theme::muted()).child("Installing the agent. Keep the Wii U powered on. Closing this window stops the toolkit from watching, but the installer keeps running.")
-                ))
                 .into_any_element();
         }
 
-        div().flex().flex_col().gap_3()
-            .child(div().text_size(px(22.)).text_color(theme::heading()).child("Launch a program"))
-            .child(div().text_color(theme::muted()).child("Choose a Wii U program, then choose Launch only, or Run and wait to record its log."))
-            .child(div().flex().items_end().gap_2()
-                .child(labelled("Program (.wuhb or .rpx)", self.program.clone()).flex_1().min_w_0())
-                .child(button("launch-program-browse", "Choose program")
-                    .on_click(cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)))))
-            .child(labelled("Success marker for Run and wait", self.until.clone()))
-            .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
-                .child("Run and wait records the console log until this text appears, and for the capture time after it. Launch only sends the program."))
-            .child(div().flex().items_center().flex_wrap().gap_3()
-                .child(button("launch-options", if self.options_open { "Hide run options" } else { "Run options" })
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.options_open = !view.options_open;
-                        cx.notify();
-                    })))
-                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
-                    .child(format!("Timeout {}s, capture {}s after match", self.preferences.timeout, self.preferences.settle))))
-            .when(self.options_open, |form| form.child(
-                div().flex().flex_col().gap_3().pt_3().border_t_1().border_color(theme::border())
-                    .child(div().flex().flex_wrap().gap_3()
-                        .child(labelled("Timeout (seconds)", self.timeout.clone()))
-                        .child(labelled("Capture after match (seconds)", self.settle.clone())))
-                    .child(div().flex().items_end().gap_2()
-                        .child(labelled("Save new run results in", self.output_root.clone()).flex_1().min_w_0())
-                        .child(button("launch-output-browse", "Choose folder")
-                            .on_click(cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::OutputRoot, cx)))))
-                    .child(labelled("Uploader (\"builtin\", or the path to an uploader program)", self.wiiload.clone()))
+        let intro =
+            "Choose a Wii U program, then choose Launch only, or Run and wait to record its log.";
+        let marker_note = "Run and wait records the console log until this text appears, and for the capture time after it. Launch only sends the program.";
+        let options_label = if self.options_open {
+            "Hide run options"
+        } else {
+            "Run options"
+        };
+
+        let limits = format!(
+            "Timeout {}s, capture {}s after match",
+            self.preferences.timeout, self.preferences.settle
+        );
+        let uploader_label = "Uploader (\"builtin\", or the path to an uploader program)";
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(px(22.))
+                    .text_color(theme::heading())
+                    .child("Launch a program"),
+            )
+            .child(div().text_color(theme::muted()).child(intro))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                        labelled("Program (.wuhb or .rpx)", self.program.clone())
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(button("launch-program-browse", "Choose program").on_click(
+                        cx.listener(|view, _, _, cx| view.choose_path(PickerTarget::Program, cx)),
+                    )),
+            )
+            .child(labelled(
+                "Success marker for Run and wait",
+                self.until.clone(),
             ))
+            .child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child(marker_note),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_3()
+                    .child(
+                        button("launch-options", options_label).on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.options_open = !view.options_open;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child(limits),
+                    ),
+            )
+            .when(self.options_open, |form| {
+                form.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(theme::border())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_3()
+                                .child(labelled("Timeout (seconds)", self.timeout.clone()))
+                                .child(labelled(
+                                    "Capture after match (seconds)",
+                                    self.settle.clone(),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .gap_2()
+                                .child(
+                                    labelled("Save new run results in", self.output_root.clone())
+                                        .flex_1()
+                                        .min_w_0(),
+                                )
+                                .child(button("launch-output-browse", "Choose folder").on_click(
+                                    cx.listener(|view, _, _, cx| {
+                                        view.choose_path(PickerTarget::OutputRoot, cx)
+                                    }),
+                                )),
+                        )
+                        .child(labelled(uploader_label, self.wiiload.clone())),
+                )
+            })
             .into_any_element()
     }
 
@@ -851,6 +987,7 @@ impl LaunchView {
             Some(Phase::Running(stage)) => stage_text(stage),
             None => "Ready",
         };
+
         let elapsed = self
             .started_at
             .map(|started| elapsed_text(started.elapsed()))
@@ -1089,26 +1226,32 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&temporary).unwrap();
+
         let program = temporary.join("sample.rpx");
         fs::write(&program, b"rpx").unwrap();
+
         let mut preferences = LaunchPreferences {
             program: program.to_string_lossy().into_owned(),
             output_root: temporary.join("runs"),
             ..LaunchPreferences::default()
         };
+
         assert!(validate_preferences(&preferences).is_ok());
         preferences.until.clear();
         assert!(validate_preferences(&preferences).is_err());
+
         let mut upload = preferences.clone();
         upload.output_root = std::path::PathBuf::new();
         upload.settle = "invalid".into();
         assert!(validate_launch(&upload, true).is_ok());
         upload.timeout = "601".into();
         assert!(validate_launch(&upload, true).is_err());
+
         preferences.until = "READY".to_string();
         preferences.timeout = "2".to_string();
         preferences.settle = "3".to_string();
         assert!(validate_preferences(&preferences).is_err());
+
         fs::remove_dir_all(temporary).unwrap();
     }
 
@@ -1123,6 +1266,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&temporary).unwrap();
+
         let first = unique_output(&temporary).unwrap();
         let second = unique_output(&temporary).unwrap();
         assert_ne!(first, second);
@@ -1131,9 +1275,11 @@ mod tests {
                 .unwrap()
                 .is_absolute()
         );
+
         let file = temporary.join("file");
         fs::write(&file, b"x").unwrap();
         assert!(unique_output(&file).is_err());
+
         fs::remove_dir_all(temporary).unwrap();
     }
 }

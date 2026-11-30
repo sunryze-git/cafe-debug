@@ -21,6 +21,7 @@ impl gpui::Render for Backdrop {
             (f32::from(viewport.width) * scale).ceil().max(1.) as u32,
             (f32::from(viewport.height) * scale).ceil().max(1.) as u32,
         );
+
         if dimensions.0 > self.dimensions.0
             || dimensions.1 > self.dimensions.1
             || self.scale != scale
@@ -31,9 +32,11 @@ impl gpui::Render for Backdrop {
                 dimensions.1.div_ceil(BACKDROP_BUCKET) * BACKDROP_BUCKET,
             );
             self.scale = scale;
+
             let mut pixels = image::RgbaImage::new(self.dimensions.0, self.dimensions.1);
             let step = 24. * scale;
             let radius = scale;
+
             for row in 0..(self.dimensions.1 as f32 / step).ceil() as u32 {
                 for column in 0..(self.dimensions.0 as f32 / step).ceil() as u32 {
                     let left = column as f32 * step + if row % 2 == 0 { 0. } else { 12. * scale };
@@ -57,10 +60,12 @@ impl gpui::Render for Backdrop {
                     }
                 }
             }
+
             self.image = Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
                 image::Frame::new(pixels),
             ])));
         }
+
         gpui::div().absolute().size_full().overflow_hidden().child(
             gpui::img(self.image.as_ref().unwrap().clone())
                 .absolute()
@@ -98,6 +103,7 @@ pub fn icon_tinted(index: usize, extent: f32, color: Rgba) -> impl IntoElement {
             let position =
                 |x: f32, y: f32| point(bounds.left() + px(x * scale), bounds.top() + px(y * scale));
             let lines = icon_lines(index);
+
             for line in lines {
                 let mut path = PathBuilder::stroke(px(3. * scale));
                 for (i, &(x, y)) in line.iter().enumerate() {
@@ -107,6 +113,7 @@ pub fn icon_tinted(index: usize, extent: f32, color: Rgba) -> impl IntoElement {
                         path.line_to(position(x, y));
                     }
                 }
+
                 if let Ok(path) = path.build() {
                     window.paint_path(path, color);
                 }
@@ -157,6 +164,7 @@ fn build_icon_lines(index: usize) -> Vec<Vec<(f32, f32)>> {
                     vec![(48., offset), (56., offset)],
                 ]);
             }
+
             paths.push(vec![
                 (25., 25.),
                 (39., 25.),

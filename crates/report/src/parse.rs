@@ -17,6 +17,7 @@ impl Report {
             .iter()
             .rposition(|line| line.uptime.is_some() && line.text.contains(MARKER));
         let end = marker.unwrap_or(lines.len());
+
         let mut report = Report {
             kind: Kind::Fatal,
             address: 0,
@@ -31,10 +32,12 @@ impl Report {
             frames: Vec::new(),
             log: Vec::new(),
         };
+
         if let Some(marker) = marker {
             report.uptime = lines[marker].uptime.clone().unwrap_or_default();
             report.crash_count = crash_count(&lines[marker..]);
         }
+
         match lines[..end]
             .iter()
             .rposition(|line| line.text.starts_with("--Proc"))
@@ -45,6 +48,7 @@ impl Report {
             }
             None => report.log = log_lines(&lines[..end]),
         }
+
         report
     }
 }
@@ -56,19 +60,23 @@ fn clean(text: &str) -> String {
     while let Some(character) = characters.next() {
         if character == '\u{1b}' && characters.peek() == Some(&'[') {
             characters.next();
+
             for next in characters.by_ref() {
                 if ('@'..='~').contains(&next) {
                     break;
                 }
             }
+
             continue;
         }
+
         cleaned.push(if (' '..='~').contains(&character) {
             character
         } else {
             '?'
         });
     }
+
     cleaned
 }
 
@@ -80,6 +88,7 @@ fn hex_prefix(text: &str) -> (u32, &str) {
     let value = text[..digits].chars().fold(0u32, |value, digit| {
         (value << 4) | digit.to_digit(16).unwrap_or(0)
     });
+
     (value, &text[digits..])
 }
 
@@ -117,23 +126,29 @@ fn previous_text(lines: &[Line], before: usize) -> Option<usize> {
 fn cause_before_context(lines: &[Line], before: usize) -> Option<usize> {
     let mut nearest = None;
     let mut examined = 0;
+
     for index in (0..before).rev() {
         let text = lines[index].text.trim_end_matches(' ');
         if text.starts_with("--Proc") || text.contains(MARKER) {
             break;
         }
+
         if text.trim().is_empty() {
             continue;
         }
+
         examined += 1;
         nearest.get_or_insert(index);
+
         if text.starts_with("OSPanic") || is_core_cause(text) {
             return Some(index);
         }
+
         if examined == 16 {
             break;
         }
     }
+
     nearest
 }
 
@@ -141,6 +156,7 @@ fn is_core_cause(text: &str) -> bool {
     let Some(rest) = text.strip_prefix("Core") else {
         return false;
     };
+
     let digits = rest
         .find(|character: char| !character.is_ascii_digit())
         .unwrap_or(rest.len());
@@ -166,6 +182,7 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
     let line = lines[index].text.trim_end_matches(' ');
     report.kind = Kind::Exception;
     report.message = clean(line);
+
     if let Some(rest) = after(line, "invalid access of 0x") {
         report.kind = Kind::Memory;
         report.address = hex_prefix(rest).0;
@@ -202,6 +219,7 @@ fn parse_frame(location: &str, address: u32) -> Frame {
             plus.map(|plus| hex_prefix(&location[plus + 3..]).0),
         )
     };
+
     let system = module.is_empty() || module == "<unknown>" || module.ends_with(".rpl");
     Frame {
         address,
@@ -220,6 +238,7 @@ fn parse_crash_site(text: &str, next: Option<&str>, report: &mut Report) {
     let Some(hex) = rest.strip_prefix("0x") else {
         return;
     };
+
     let (address, rest) = hex_prefix(hex);
     let mut location = rest.trim_start_matches(' ');
     if !is_location(location)
@@ -227,6 +246,7 @@ fn parse_crash_site(text: &str, next: Option<&str>, report: &mut Report) {
     {
         location = next;
     }
+
     let frame = parse_frame(location, address);
     report.frames.push(frame.clone());
     report.crash = Some(frame);
@@ -252,6 +272,7 @@ fn parse_registers(text: &str, report: &mut Report) {
         if bytes[i] != b'r' || !bytes[i + 1].is_ascii_digit() || (i > 0 && bytes[i - 1] != b' ') {
             continue;
         }
+
         let (number, rest) = decimal_prefix(&text[i + 1..]);
         let rest = rest.trim_start_matches([' ', '=']);
         if let Some(hex) = rest.strip_prefix("0x")
@@ -265,18 +286,23 @@ fn parse_registers(text: &str, report: &mut Report) {
 /// `0x1052ccb0:   0x1052ccd8    0x0c000284 safe|main+0x198`: the third field on
 fn parse_stack_line(text: &str, first: bool, report: &mut Report) {
     let mut rest = text;
+
     for _ in 0..2 {
         rest = rest
             .trim_start_matches(|c: char| c != ' ')
             .trim_start_matches(' ');
     }
+
     let Some(hex) = rest.strip_prefix("0x") else {
         return;
     };
+
     let (address, rest) = hex_prefix(hex);
+
     if address == 0 {
         return;
     }
+
     let frame = parse_frame(rest.trim_start_matches(' '), address);
     let repeats_crash_site = report
         .crash
@@ -285,6 +311,7 @@ fn parse_stack_line(text: &str, first: bool, report: &mut Report) {
     if first && repeats_crash_site {
         return;
     }
+
     report.frames.push(frame);
 }
 
@@ -293,12 +320,15 @@ fn parse_context(lines: &[Line], context: usize, end: usize, report: &mut Report
         Some(cause) => parse_cause(lines, cause, report),
         None => report.kind = Kind::Exception,
     }
+
     let mut in_stack = false;
     let mut stack_lines = 0;
+
     for (index, line) in lines.iter().enumerate().take(end).skip(context) {
         let text = line.text;
         let is_register_line =
             text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit());
+
         if text.starts_with("--Proc") {
             parse_thread(text, report);
         } else if text.starts_with("SRR0") {
@@ -330,6 +360,7 @@ fn program_name(report: &Report) -> String {
             .find(|frame| !frame.system)
             .map_or("", |frame| frame.module.as_str()),
     };
+
     match module {
         "safe" => "safe.rpx".to_string(),
         "hbm" => "Home Menu".to_string(),
@@ -369,15 +400,20 @@ mod tests {
             format!("00;00;47;100: SRR0  = {srr0}"),
             "00;00;47;100: SRR1  = 0x0000D072".to_string(),
         ];
+
         lines.extend(registers_block(0x1052_ccb0));
+
         lines.push("00;00;47;101: ".to_string());
         lines.push("--Stack Trace--------------------------".to_string());
         lines.push("00;00;47;101: ".to_string());
         lines.push("Address:      Back Chain    LR Save".to_string());
+
         lines.extend(stack.iter().map(|line| format!("00;00;47;102: {line}")));
+
         lines.push("00;00;47;102: ".to_string());
         lines.push("00;00;47;110: KiCblRegisterBlocks() completed with status 0:-4.".to_string());
         lines.push("00:00:47:314: COS encountered unrecoverable error...".to_string());
+
         lines.join("\n")
     }
 
@@ -393,6 +429,7 @@ mod tests {
     fn invalid_memory_access() {
         let text = crash_text(MEMORY_CAUSE, "0x0C000284 safe|main+0x198", &STACK);
         let report = Report::parse(&text);
+
         assert_eq!(report.kind, Kind::Memory);
         assert_eq!(report.title(), "Invalid memory access");
         assert_eq!(report.detail(), "Address 0x000003a4 (null + 0x3a4)");
@@ -417,6 +454,7 @@ mod tests {
             "00:00:47:314: COS encountered unrecoverable error...",
         ]);
         let report = Report::parse(&text);
+
         assert_eq!(report.kind, Kind::Memory);
         assert_eq!(report.address, 0xe280_0000);
         assert!(report.message.starts_with("Core1: Instruction"));
@@ -436,6 +474,7 @@ mod tests {
             "00:00:47:314: COS encountered unrecoverable error...",
         ]);
         let report = Report::parse(&text);
+
         assert_eq!(report.kind, Kind::Exception);
         assert_eq!(report.message, "Current thread diagnostics");
     }
@@ -456,6 +495,7 @@ mod tests {
             &STACK,
         ));
         let labels: Vec<String> = report.frames.iter().map(Frame::label).collect();
+
         assert_eq!(
             labels,
             [
@@ -469,6 +509,7 @@ mod tests {
         assert_eq!(report.frames[0].module, "safe");
         assert_eq!(report.crash.as_ref(), report.frames.first());
         let system: Vec<bool> = report.frames.iter().map(|f| f.system).collect();
+
         assert_eq!(system, [false, false, true, true]);
         assert_eq!(report.frames[2].module, "<unknown>");
         assert_eq!(report.frames[2].offset, None);
@@ -489,6 +530,7 @@ mod tests {
             &stack,
         ));
         let functions: Vec<&str> = report.frames.iter().map(|f| f.function.as_str()).collect();
+
         assert_eq!(functions, ["main", "other"]);
     }
 
@@ -500,6 +542,7 @@ mod tests {
             &STACK,
         ));
         let registers = report.registers.unwrap();
+
         assert_eq!(registers[0], 0x1052_ccb0);
         assert_eq!(registers[15], 0x1052_ccb0);
         assert_eq!(registers[16], 16);
@@ -542,7 +585,9 @@ mod tests {
             "OSPanic in \"OSFatal.c\" at line 103 on thread = 0x12414420.",
             "00:02:36:131: COS encountered unrecoverable error...",
         ]);
+
         let report = Report::parse(&text);
+
         assert_eq!(report.kind, Kind::Abort);
         assert_eq!(report.title(), "Abort");
         assert_eq!(report.detail(), "Abort called.");
@@ -574,6 +619,7 @@ mod tests {
             "0x0E000100 hbm|my_Draw+0x4",
             &stack,
         ));
+
         assert_eq!(report.program, "Home Menu");
     }
 
@@ -588,6 +634,7 @@ mod tests {
             "0x01031790 coreinit.rpl|OSFatal+0x178",
             &stack,
         ));
+
         assert_eq!(report.program, "safe.rpx");
     }
 
@@ -599,6 +646,7 @@ mod tests {
             "0x0C000100 safe|tick__11SceneObjectFv+0x4",
             &stack,
         ));
+
         assert_eq!(report.frames[0].function, "SceneObject::tick");
         assert_eq!(report.frames[0].symbol, "tick__11SceneObjectFv");
         assert_eq!(report.frames[0].label(), "SceneObject::tick +0x4");
@@ -643,8 +691,10 @@ mod tests {
             "00;00;47;102: 0x1052ccb0:   0x1052ccd8    0x0c000048 safe|init_core+0x10",
             "00:00:47:314: COS encountered unrecoverable error...",
         ]);
+
         let joined = text.replace('\n', "");
         let report = Report::parse(&joined);
+
         assert_eq!(report.kind, Kind::Memory);
         assert_eq!(report.detail(), "Address 0x00000000 (null)");
         assert_eq!((report.core, report.process), (1, 15));
@@ -666,6 +716,7 @@ mod tests {
         lines.push("00;00;10;501: ".to_string());
         lines.push("00:00:11:000: COS encountered unrecoverable error...".to_string());
         let report = Report::parse(&lines.join("\n"));
+
         assert_eq!(report.kind, Kind::Fatal);
         assert_eq!(report.title(), "Fatal error");
         assert_eq!(report.log.len(), 12);

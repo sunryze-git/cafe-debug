@@ -99,6 +99,7 @@ impl Stream {
     fn write(&mut self, text: &str) -> Vec<Line> {
         let now = Time::now();
         let mut parsed = Vec::new();
+
         for line in self.splitter.push(text) {
             self.file.write_line(now, &line);
             if let Some(raw) = &self.raw {
@@ -109,6 +110,7 @@ impl Stream {
             }
             parsed.extend(self.parser.parse(self.source, now, &line));
         }
+
         parsed
     }
 
@@ -148,6 +150,7 @@ fn resolve(console: &str) -> Option<IpAddr> {
         Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
         _ => console,
     };
+
     host.parse::<IpAddr>().ok().or_else(|| {
         (host, 0)
             .to_socket_addrs()
@@ -218,9 +221,11 @@ impl Shared {
                 Err(_) => connection.take(),
             }
         };
+
         if let Some(failed) = failed {
             let _ = failed.stream.shutdown(Shutdown::Both);
         }
+
         false
     }
 
@@ -229,11 +234,13 @@ impl Shared {
         let mut data = bytes[..bytes.len().min(MAX_COMMAND)].to_vec();
         data.extend_from_slice(b"\r\n");
         let sent = self.send(&data);
+
         let outcome = if sent {
             "sent"
         } else {
             "dropped, not connected"
         };
+
         self.syslog_note(&format!("command {outcome}: {line}"));
         sent
     }
@@ -246,6 +253,7 @@ impl Shared {
         let Ok(socket) = UdpSocket::bind(("0.0.0.0", 0)) else {
             return;
         };
+
         loop {
             if lock(&self.connection).is_none()
                 && let Some(console) = self.console()
@@ -311,14 +319,18 @@ impl Shared {
 
     fn read_connection(&self, stream: TcpStream, peer: Option<IpAddr>) {
         set_user_timeout(&stream);
+
         let Ok(writer) = stream.try_clone() else {
             return;
         };
+
         let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
         *lock(&self.connection) = Some(Connection { id, stream: writer });
+
         if let Some(peer) = peer {
             self.syslog_note(&format!("connected from {peer}"));
         }
+
         self.status(true);
         self.read_syslog(stream);
         {
@@ -327,6 +339,7 @@ impl Shared {
                 *connection = None;
             }
         }
+
         self.syslog_note("disconnected");
         self.status(false);
     }
@@ -383,9 +396,11 @@ pub fn start(config: Config, sink: Sink) -> Receiver {
     let (program_tail, program_history) =
         Tail::start(Source::Program, config.paths.program.clone(), HISTORY_LINES);
     let history = merge_by_time(vec![syslog_history, program_history]);
+
     if !history.is_empty() {
         sink(Event::Lines(history));
     }
+
     match receive(&config, &sink) {
         Ok(receiver) => receiver,
         Err(error) => {
@@ -419,6 +434,7 @@ fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
         config.raw.clone(),
     )?;
     make_fifo(&config.paths.commands);
+
     let ports = Ports {
         syslog: bound
             .syslog
@@ -430,6 +446,7 @@ fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
             .map_or(config.ports.program, |a| a.port()),
         beacon: config.ports.beacon,
     };
+
     let shared = Arc::new(Shared {
         console: Mutex::new(resolve(&config.console)),
         connection: Mutex::new(None),
@@ -438,11 +455,14 @@ fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
         program: Mutex::new(program),
         sink: sink.clone(),
     });
+
     shared.status(false);
+
     let spawn = |work: Box<dyn FnOnce(Arc<Shared>) + Send>| {
         let shared = shared.clone();
         thread::spawn(move || work(shared));
     };
+
     spawn(Box::new(move |shared| shared.beacon(ports.beacon)));
     spawn(Box::new(|shared| shared.heartbeat()));
     spawn(Box::new(move |shared| shared.program_log(bound.program)));

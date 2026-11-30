@@ -46,11 +46,13 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_index = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+
     let month = if month_index < 10 {
         month_index + 3
     } else {
         month_index - 9
     };
+
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month, day)
 }
@@ -106,6 +108,7 @@ impl Stamp {
         let local_seconds = local_millis.div_euclid(MILLIS_PER_SECOND);
         let (year, month, day) = civil_from_days(local_seconds.div_euclid(SECONDS_PER_DAY));
         let second_of_day = local_seconds.rem_euclid(SECONDS_PER_DAY);
+
         Fields {
             year,
             month,
@@ -170,6 +173,7 @@ impl Stamp {
             (16, b':'),
             (19, b'.'),
         ];
+
         if bytes.len() != TEXT_LENGTH
             || separators.iter().any(|&(at, byte)| bytes[at] != byte)
             || !matches!(bytes[23], b'+' | b'-')
@@ -177,6 +181,7 @@ impl Stamp {
         {
             return None;
         }
+
         let number = |range: std::ops::Range<usize>| -> Option<i64> {
             let digits = text.get(range)?;
             digits
@@ -184,13 +189,16 @@ impl Stamp {
                 .all(|byte| byte.is_ascii_digit())
                 .then(|| digits.parse().ok())?
         };
+
         let offset = number(24..26)? * 3600 + number(27..29)? * 60;
         let offset = if bytes[23] == b'-' { -offset } else { offset };
         let (month, day) = (number(5..7)?, number(8..10)?);
         let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+
         if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
             return None;
         }
+
         Some(Stamp::from_local(
             (number(0..4)?, month, day),
             (hour, minute, second.min(60), number(20..23)?),
@@ -203,6 +211,7 @@ impl fmt::Display for Stamp {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let fields = self.fields();
         let minutes = self.offset_seconds.abs() / 60;
+
         write!(
             formatter,
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}{}{:02}:{:02}",

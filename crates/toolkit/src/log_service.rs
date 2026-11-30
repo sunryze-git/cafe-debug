@@ -41,6 +41,7 @@ impl LogService {
             let Some(service) = service.upgrade() else {
                 return;
             };
+
             let ip = match resolve_console(&console) {
                 Ok(ip) => ip,
                 Err(error) => {
@@ -48,6 +49,7 @@ impl LogService {
                     return;
                 }
             };
+
             if service.generation.load(Ordering::Acquire) != generation {
                 return;
             }
@@ -68,6 +70,7 @@ impl LogService {
                     sink(generation, event);
                 }
             });
+
             let raw_recorder = recorder.clone();
             let config = Config {
                 console: ip.to_string(),
@@ -77,9 +80,11 @@ impl LogService {
             };
 
             let mut capture = service.capture.lock().unwrap_or_else(|p| p.into_inner());
+
             if service.generation.load(Ordering::Acquire) != generation {
                 return;
             }
+
             match logs::capture(config, gated_sink) {
                 Ok(new_capture) => {
                     if service.generation.load(Ordering::Acquire) == generation {
@@ -150,9 +155,11 @@ fn resolve_console(console: &str) -> io::Result<Ipv4Addr> {
         Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
         _ => console,
     };
+
     if let Ok(ip) = host.parse::<Ipv4Addr>() {
         return Ok(ip);
     }
+
     (host, 0)
         .to_socket_addrs()?
         .find_map(|address| match address.ip() {
@@ -196,6 +203,7 @@ mod tests {
                 .as_nanos()
         ));
         let service = Arc::new(LogService::new(root.clone(), Arc::new(|_, _| {})));
+
         service.start_on_ports(
             "host-that-does-not-exist.invalid",
             Arc::new(Recorder::new(root.join("recordings"), "old")),
@@ -219,6 +227,7 @@ mod tests {
         while Instant::now() < until && !service.is_receiving() && service.failure().is_none() {
             std::thread::sleep(Duration::from_millis(10));
         }
+
         assert!(
             service.is_receiving(),
             "latest capture did not start: {:?}",

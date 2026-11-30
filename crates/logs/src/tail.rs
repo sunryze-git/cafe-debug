@@ -30,6 +30,7 @@ impl Tail {
             partial: Vec::new(),
             parser: Parser::new(),
         };
+
         let history = tail.read_history(history_lines);
         (tail, history)
     }
@@ -38,9 +39,11 @@ impl Tail {
         let Ok(mut file) = File::open(&self.path) else {
             return Vec::new();
         };
+
         let Ok(length) = file.metadata().map(|metadata| metadata.len()) else {
             return Vec::new();
         };
+
         let start = length.saturating_sub(HISTORY_BYTES);
         let mut bytes = Vec::new();
         if file.seek(SeekFrom::Start(start)).is_err()
@@ -48,7 +51,9 @@ impl Tail {
         {
             return Vec::new();
         }
+
         self.position = Some(start + bytes.len() as u64);
+
         if start > 0 {
             // The first line is cut
             let first_line = bytes
@@ -57,6 +62,7 @@ impl Tail {
                 .map_or(0, |i| i + 1);
             bytes.drain(..first_line);
         }
+
         let mut lines = self.complete_lines(&bytes);
         lines.drain(..lines.len().saturating_sub(history_lines));
         lines
@@ -71,6 +77,7 @@ impl Tail {
             self.position = None;
             return Vec::new();
         };
+
         let Ok(length) = file.metadata().map(|metadata| metadata.len()) else {
             return Vec::new();
         };
@@ -82,10 +89,13 @@ impl Tail {
                 0
             }
         };
+
         let mut bytes = Vec::new();
+
         if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
             return Vec::new();
         }
+
         self.position = Some(start + bytes.len() as u64);
         self.complete_lines(&bytes)
             .iter()
@@ -96,9 +106,11 @@ impl Tail {
     /// Adds `bytes` to the unfinished line and returns the lines that are now whole
     fn complete_lines(&mut self, bytes: &[u8]) -> Vec<String> {
         self.partial.extend_from_slice(bytes);
+
         let Some(end) = self.partial.iter().rposition(|&byte| byte == b'\n') else {
             return Vec::new();
         };
+
         let complete: Vec<u8> = self.partial.drain(..=end).collect();
         complete[..end]
             .split(|&byte| byte == b'\n')
@@ -113,6 +125,7 @@ pub fn merge_by_time(files: Vec<Vec<Line>>) -> Vec<Line> {
     const HALF_DAY: i64 = 12 * 60 * 60;
     const DAY: i64 = 24 * 60 * 60;
     let mut keyed: Vec<(i64, Line)> = Vec::new();
+
     for lines in files {
         let (mut day, mut previous) = (0, 0);
         for line in lines {
@@ -124,6 +137,7 @@ pub fn merge_by_time(files: Vec<Vec<Line>>) -> Vec<Line> {
             keyed.push((day * DAY + seconds, line));
         }
     }
+
     keyed.sort_by_key(|(key, _)| *key);
     keyed.into_iter().map(|(_, line)| line).collect()
 }
@@ -178,6 +192,7 @@ mod tests {
             &dir.file(),
             "10:00:00 one\n10:00:01 two\n10:00:02 three\n10:00:03 par",
         );
+
         let (mut tail, history) = Tail::start(Source::Program, dir.file(), 2);
         assert_eq!(texts(&history), ["two", "three"]);
         assert!(tail.poll().is_empty());

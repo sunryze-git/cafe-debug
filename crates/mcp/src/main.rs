@@ -22,6 +22,7 @@ fn main() {
     let stdout = io::stdout();
     let mut output = stdout.lock();
     let mut input = BufReader::new(stdin.lock());
+
     loop {
         let line = match read_line_bounded(&mut input) {
             Ok(Some(line)) => line,
@@ -31,6 +32,7 @@ fn main() {
                 if writeln!(output, "{response}").is_err() {
                     break;
                 }
+
                 let _ = output.flush();
                 continue;
             }
@@ -39,6 +41,7 @@ fn main() {
                 break;
             }
         };
+
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => handle(request),
             Err(error) => Some(rpc_error(
@@ -47,11 +50,13 @@ fn main() {
                 &format!("invalid JSON: {error}"),
             )),
         };
+
         if let Some(response) = response
             && writeln!(output, "{response}").is_err()
         {
             break;
         }
+
         if output.flush().is_err() {
             break;
         }
@@ -67,6 +72,7 @@ enum LineReadError {
 fn read_line_bounded(input: &mut impl BufRead) -> Result<Option<Vec<u8>>, LineReadError> {
     let mut line = Vec::new();
     let mut oversized = false;
+
     loop {
         let available = input.fill_buf().map_err(LineReadError::Io)?;
         if available.is_empty() {
@@ -78,6 +84,7 @@ fn read_line_bounded(input: &mut impl BufRead) -> Result<Option<Vec<u8>>, LineRe
                 Ok(Some(line))
             };
         }
+
         let length = available
             .iter()
             .position(|byte| *byte == b'\n')
@@ -90,8 +97,10 @@ fn read_line_bounded(input: &mut impl BufRead) -> Result<Option<Vec<u8>>, LineRe
                 line.extend_from_slice(&available[..length]);
             }
         }
+
         let finished = available[length - 1] == b'\n';
         input.consume(length);
+
         if finished {
             return if oversized {
                 Err(LineReadError::TooLong)
@@ -107,9 +116,11 @@ fn handle(request: Value) -> Option<Value> {
         if batch.is_empty() {
             return Some(rpc_error(Value::Null, -32600, "empty batch is invalid"));
         }
+
         let replies: Vec<_> = batch.into_iter().filter_map(handle_one).collect();
         return (!replies.is_empty()).then_some(Value::Array(replies));
     }
+
     handle_one(request)
 }
 
@@ -117,6 +128,7 @@ fn handle_one(request: Value) -> Option<Value> {
     if !request.is_object() {
         return Some(rpc_error(Value::Null, -32600, "request must be an object"));
     }
+
     let id = request.get("id").cloned();
     if let Some(id) = &id
         && !(id.is_string() || id.is_number() || id.is_null())
@@ -127,6 +139,7 @@ fn handle_one(request: Value) -> Option<Value> {
             "id must be a string, number, or null",
         ));
     }
+
     if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Some(rpc_error(
             id.unwrap_or(Value::Null),
@@ -134,6 +147,7 @@ fn handle_one(request: Value) -> Option<Value> {
             "jsonrpc must be 2.0",
         ));
     }
+
     let Some(method) = request.get("method").and_then(Value::as_str) else {
         return Some(rpc_error(
             id.unwrap_or(Value::Null),
@@ -141,10 +155,12 @@ fn handle_one(request: Value) -> Option<Value> {
             "request must contain a method",
         ));
     };
+
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
     if !params.is_object() {
         return id.map(|id| rpc_error(id, -32602, "params must be an object"));
     }
+
     match method {
         "notifications/initialized" | "notifications/cancelled" => {
             if id.is_some() {
@@ -169,11 +185,13 @@ fn handle_one(request: Value) -> Option<Value> {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return rpc_error(id, -32602, "tools/call requires a string name");
             };
+
             let arguments = match params.get("arguments") {
                 Some(Value::Object(arguments)) => Value::Object(arguments.clone()),
                 Some(_) => return rpc_error(id, -32602, "arguments must be an object"),
                 None => json!({}),
             };
+
             match call_tool(name, &arguments) {
                 Ok(result) => rpc_result(
                     id,
@@ -304,6 +322,7 @@ fn tools() -> Value {
 
 fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
     let object = arguments.as_object().ok_or("arguments must be an object")?;
+
     let (allowed, required): (&[&str], &[&str]) = match name {
         "console_info" | "crash_report" | "memory_regions" => (&[], &[]),
         "read_memory" => (&["address", "length"], &["address", "length"]),
@@ -329,31 +348,38 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
         ),
         _ => return Err(format!("unknown tool: {name}")),
     };
+
     if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
         return Err(format!("unknown argument `{key}` for {name}"));
     }
+
     if let Some(key) = required.iter().find(|key| !object.contains_key(**key)) {
         return Err(format!("{name} requires `{key}`"));
     }
+
     let string = |key: &str| -> Result<&str, String> {
         object
             .get(key)
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{key} must be a string"))
     };
+
     let integer = |key: &str| -> Result<u64, String> {
         object
             .get(key)
             .and_then(Value::as_u64)
             .ok_or_else(|| format!("{key} must be a nonnegative integer"))
     };
+
     match name {
         "read_memory" => {
             let address = string("address")?;
             if address.is_empty() || address.len() > 10 {
                 return Err("address must contain 1 to 10 characters".into());
             }
+
             parse_address(&Value::String(address.to_owned()))?;
+
             if integer("length")? > u64::from(MAX_MEMORY_READ) {
                 return Err(format!("length must not exceed {MAX_MEMORY_READ}"));
             }
@@ -362,24 +388,30 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
             if string("program")?.is_empty() || string("out")?.is_empty() {
                 return Err("program and out must be nonempty paths".into());
             }
+
             if string("until")?.is_empty() {
                 return Err("until must be nonempty literal marker text".into());
             }
+
             let timeout = numeric_argument(object, "timeout_seconds", 60.0)?;
             let settle = numeric_argument(object, "settle_seconds", 2.0)?;
+
             if timeout <= 0.0
                 || timeout > 600.0
                 || settle < 0.0
                 || settle > 599.0
                 || settle >= timeout
             {
-                return Err("timeout_seconds must be greater than 0 and at most 600, and settle_seconds must be nonnegative and less than timeout_seconds".into());
+                let message = "timeout_seconds must be greater than 0 and at most 600, \
+                    and settle_seconds must be nonnegative and less than timeout_seconds";
+                return Err(message.into());
             }
         }
         "launch_program" => {
             if string("program")?.is_empty() {
                 return Err("program must be a nonempty local path".into());
             }
+
             let timeout = numeric_argument(object, "timeout_seconds", 60.0)?;
             if timeout <= 0.0 || timeout > 600.0 {
                 return Err("timeout_seconds must be greater than 0 and at most 600".into());
@@ -410,6 +442,7 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
                 }
                 _ => return Err("give exactly one of color or value".into()),
             }
+
             if let Some(duration) = object.get("duration_ms") {
                 if duration
                     .as_u64()
@@ -431,6 +464,7 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
         }
         "list_sd" => {
             validate_sd_path(string("path")?)?;
+
             if let Some(offset) = object.get("offset") {
                 if offset
                     .as_u64()
@@ -443,18 +477,22 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
         "download_sd_file" => {
             let path = string("path")?;
             validate_sd_path(path)?;
+
             if path == "/vol/external01" {
                 return Err("download_sd_file needs a file path below /vol/external01".into());
             }
+
             if string("local_path")?.is_empty() || string("local_path")?.len() > 4096 {
                 return Err("local_path must contain 1 to 4096 bytes".into());
             }
+
             if integer("max_bytes")? > u64::from(MAX_SD_DOWNLOAD) {
                 return Err(format!("max_bytes must not exceed {MAX_SD_DOWNLOAD}"));
             }
         }
         _ => {}
     }
+
     Ok(())
 }
 
@@ -475,6 +513,7 @@ fn numeric_argument(
 fn validate_sd_path(path: &str) -> Result<(), String> {
     let prefix = "/vol/external01";
     let bytes = path.as_bytes();
+
     if path.len() > 255
         || !path.is_ascii()
         || !path.starts_with(prefix)
@@ -485,9 +524,11 @@ fn validate_sd_path(path: &str) -> Result<(), String> {
     {
         return Err("path must be a canonical ASCII path under /vol/external01".into());
     }
+
     if path.len() == prefix.len() {
         return Ok(());
     }
+
     let suffix = &path[prefix.len() + 1..];
     if suffix.is_empty()
         || suffix
@@ -496,6 +537,7 @@ fn validate_sd_path(path: &str) -> Result<(), String> {
     {
         return Err("path must not contain empty, . or .. components".into());
     }
+
     Ok(())
 }
 
@@ -553,13 +595,16 @@ fn download_sd_with(
         .create_new(true)
         .open(local)
         .map_err(|error| format!("{}: {error}", local.display()))?;
+
     let mut output = PartialOutput {
         path: local.to_owned(),
         file,
         complete: false,
     };
+
     let mut offset = 0u32;
     let mut expected_size = None;
+
     loop {
         match read_part(offset)? {
             SdRead::Data { size, bytes } => {
@@ -569,12 +614,14 @@ fn download_sd_with(
                         expected_size.unwrap()
                     ));
                 }
+
                 expected_size = Some(size);
                 if size > max_bytes {
                     return Err(format!(
                         "remote file is {size} bytes, above max_bytes {max_bytes}"
                     ));
                 }
+
                 let expected = size.saturating_sub(offset).min(MAX_READ) as usize;
                 if bytes.len() != expected {
                     return Err(format!(
@@ -582,13 +629,16 @@ fn download_sd_with(
                         bytes.len()
                     ));
                 }
+
                 output
                     .file
                     .write_all(&bytes)
                     .map_err(|error| format!("{}: {error}", local.display()))?;
+
                 offset = offset
                     .checked_add(bytes.len() as u32)
                     .ok_or("download size exceeds 4 GiB")?;
+
                 if offset == size {
                     output
                         .file
@@ -597,6 +647,7 @@ fn download_sd_with(
                     output.complete = true;
                     return Ok(offset);
                 }
+
                 if bytes.is_empty() {
                     return Err(format!("remote read stopped at {offset:#x} of {size:#x}"));
                 }
@@ -611,9 +662,11 @@ fn download_sd_with(
 
 fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
     validate_arguments(name, arguments)?;
+
     if name == "bsp_catalog" {
         return Ok(bsp_catalog());
     }
+
     let console = std::env::var("WIIU_CONSOLE")
         .ok()
         .filter(|console| !console.trim().is_empty())
@@ -623,21 +676,26 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
     if name == "run_program" {
         return run_program(&console, arguments);
     }
+
     if name == "launch_program" {
         return launch_program(&console, arguments);
     }
+
     let target = format_target(&console);
     let mut client = Client::connect(target.as_str(), CONNECT_TIMEOUT)
         .map_err(|error| format!("cannot connect to {target}: {error}"))?;
+
     match name {
         "console_info" => {
             let info = client.hello().map_err(|e| format!("hello: {e}"))?;
             let crash = client
                 .crash_report()
                 .map_err(|e| format!("crash report: {e}"))?;
-            Ok(
-                json!({"agent": info.name, "protocol_version": info.version, "crashes_since_agent_start": crash.number}),
-            )
+            Ok(json!({
+                "agent": info.name,
+                "protocol_version": info.version,
+                "crashes_since_agent_start": crash.number
+            }))
         }
         "crash_report" => {
             let report = client
@@ -649,11 +707,21 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
             let regions = client
                 .memory_regions()
                 .map_err(|e| format!("memory regions: {e}"))?;
-            let regions: Vec<_> = regions.into_iter().map(|region| json!({
-                "start": format!("0x{:08x}", region.start),
-                "end_exclusive": format!("0x{:08x}", region.end_exclusive),
-                "method": match region.method { ReadMethod::KernelRead32 => "kernel_read32", ReadMethod::McpLoads => "mcp_loads" }
-            })).collect();
+            let regions: Vec<_> = regions
+                .into_iter()
+                .map(|region| {
+                    let method = match region.method {
+                        ReadMethod::KernelRead32 => "kernel_read32",
+                        ReadMethod::McpLoads => "mcp_loads",
+                    };
+                    json!({
+                        "start": format!("0x{:08x}", region.start),
+                        "end_exclusive": format!("0x{:08x}", region.end_exclusive),
+                        "method": method
+                    })
+                })
+                .collect();
+
             Ok(json!({"address_space": "IOSU", "regions": regions}))
         }
         "bsp_read" => {
@@ -662,6 +730,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 .expect("validated attribute");
             let attribute =
                 protocol::BspAttribute::from_name(name).expect("validated BSP attribute");
+
             let bytes = client
                 .read_bsp(attribute)
                 .map_err(|error| format!("read BSP {name}: {error}"))?;
@@ -672,6 +741,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                     bytes.len()
                 ));
             }
+
             Ok(json!({
                 "attribute": attribute.name(),
                 "id": format!("0x{:08x}", attribute.id()),
@@ -690,6 +760,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 Some(_) => unreachable!("color is validated"),
                 None => arguments["value"].as_u64().expect("validated value") as u32,
             };
+
             let duration_ms = arguments
                 .get("duration_ms")
                 .and_then(Value::as_u64)
@@ -697,6 +768,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
             let ticket = client
                 .pulse_led(color, duration_ms)
                 .map_err(|error| format!("queue LED preview: {error}"))?;
+
             Ok(json!({
                 "ticket": ticket,
                 "color": color_name,
@@ -723,6 +795,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "list_sd" => {
             let path = arguments["path"].as_str().expect("validated path");
             let offset = arguments.get("offset").and_then(Value::as_u64).unwrap_or(0) as u32;
+
             match client
                 .list_sd(path, offset)
                 .map_err(|error| format!("list {path}: {error}"))?
@@ -730,11 +803,23 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 SdList::Entries {
                     next_offset,
                     entries,
-                } => Ok(json!({
-                    "path": path,
-                    "next_offset": next_offset,
-                    "entries": entries.into_iter().map(|entry| json!({"name": entry.name, "directory": entry.directory, "size": entry.size})).collect::<Vec<_>>()
-                })),
+                } => {
+                    let entries = entries
+                        .into_iter()
+                        .map(|entry| {
+                            json!({
+                                "name": entry.name,
+                                "directory": entry.directory,
+                                "size": entry.size
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    Ok(json!({
+                        "path": path,
+                        "next_offset": next_offset,
+                        "entries": entries
+                    }))
+                }
                 SdList::Failed(status) => Err(format!(
                     "list {path}: the console file system returned {status:#010x}"
                 )),
@@ -750,6 +835,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
             let limit = arguments["max_bytes"]
                 .as_u64()
                 .expect("validated max_bytes") as u32;
+
             client.set_deadline(Some(Instant::now() + SD_DOWNLOAD_TIMEOUT));
             let bytes = download_sd(&mut client, remote, &local, limit)?;
             Ok(json!({"remote_path": remote, "local_path": local, "bytes_written": bytes}))
@@ -761,6 +847,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or("length must be an integer from 0 to 16384")?;
+
             let bytes = client
                 .read_memory(address, length)
                 .map_err(|e| format!("read memory: {e}"))?;
@@ -769,6 +856,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<Vec<_>>()
                 .join(" ");
+
             Ok(json!({"address": format!("0x{address:08x}"), "length": bytes.len(), "hex": hex}))
         }
         _ => unreachable!(),
@@ -792,12 +880,15 @@ fn run_program(console: &str, arguments: &Value) -> Result<Value, String> {
         .ok_or("out must be a new local directory path")?;
     let timeout = seconds_arg(arguments, "timeout_seconds", 60.0)?;
     let settle = seconds_arg(arguments, "settle_seconds", 2.0)?;
+
     if timeout > 600.0 || timeout <= 0.0 {
         return Err("timeout_seconds must be greater than 0 and at most 600".into());
     }
+
     if settle < 0.0 || settle >= timeout {
         return Err("settle_seconds must be nonnegative and less than timeout_seconds".into());
     }
+
     let run_options = RunOptions {
         program: PathBuf::from(program),
         until: until.to_string(),
@@ -808,11 +899,17 @@ fn run_program(console: &str, arguments: &Value) -> Result<Value, String> {
         elf: None,
         ports: Ports::default(),
     };
+
     let control = RunControl::new(Arc::new(|_| {}));
     let result = runner::execute(console, run_options, control)?;
-    Ok(
-        json!({"outcome": result.outcome, "exit_code": result.exit_code, "elapsed_ms": result.elapsed_ms, "output_directory": result.out, "matched_line": result.matched_line, "error": result.error}),
-    )
+    Ok(json!({
+        "outcome": result.outcome,
+        "exit_code": result.exit_code,
+        "elapsed_ms": result.elapsed_ms,
+        "output_directory": result.out,
+        "matched_line": result.matched_line,
+        "error": result.error
+    }))
 }
 
 fn launch_program(console: &str, arguments: &Value) -> Result<Value, String> {
@@ -856,6 +953,7 @@ fn bsp_led_status_value(status: protocol::BspLedStatus) -> Value {
         protocol::BspLedState::Failed => "failed",
         protocol::BspLedState::Cancelled => "cancelled",
     };
+
     json!({
         "ticket": status.ticket,
         "state": state,
@@ -870,6 +968,7 @@ fn seconds_arg(arguments: &Value, key: &str, default: f64) -> Result<f64, String
     let Some(value) = arguments.get(key) else {
         return Ok(default);
     };
+
     value
         .as_f64()
         .filter(|seconds| seconds.is_finite())
@@ -880,6 +979,7 @@ fn format_target(console: &str) -> String {
     if console.parse::<std::net::SocketAddr>().is_ok() {
         return console.to_string();
     }
+
     match console.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V6(address)) => format!("[{address}]:{}", protocol::DEFAULT_PORT),
         Ok(std::net::IpAddr::V4(address)) => format!("{address}:{}", protocol::DEFAULT_PORT),
@@ -910,6 +1010,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
+
         assert_eq!(
             names,
             [
@@ -928,12 +1029,16 @@ mod tests {
                 "bsp_led_status"
             ]
         );
+
         let read = &listed[3]["inputSchema"];
+
         assert_eq!(read["required"], json!(["address", "length"]));
         assert_eq!(read["properties"]["length"]["maximum"], 16384);
+
         for tool in &listed {
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         }
+
         assert_eq!(listed[5]["name"], "list_sd");
         assert_eq!(listed[6]["name"], "download_sd_file");
         assert_eq!(listed[7]["name"], "launch_program");
@@ -958,21 +1063,18 @@ mod tests {
             handle(json!({"jsonrpc":"1.0","id":1,"method":"ping"})).unwrap()["error"]["code"],
             -32600
         );
-        assert_eq!(
-            handle(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":[]})).unwrap()["error"]
-                ["code"],
-            -32602
-        );
-        assert_eq!(
-            handle(json!({"jsonrpc":"2.0","id":1,"method":"notifications/initialized"})).unwrap()["error"]
-                ["code"],
-            -32600
-        );
+
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":[]});
+        assert_eq!(handle(request).unwrap()["error"]["code"], -32602);
+
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"notifications/initialized"});
+        assert_eq!(handle(request).unwrap()["error"]["code"], -32600);
         let batch = handle(json!([
             {"jsonrpc":"2.0","id":1,"method":"ping"},
             {"jsonrpc":"2.0","method":"notifications/initialized"}
         ]))
         .unwrap();
+
         assert_eq!(batch.as_array().unwrap().len(), 1);
         assert_eq!(handle(json!([])).unwrap()["error"]["code"], -32600);
     }
@@ -982,6 +1084,7 @@ mod tests {
         let mut data = vec![b'x'; MAX_LINE + 1];
         data.extend_from_slice(b"\n{}\n");
         let mut reader = BufReader::new(data.as_slice());
+
         assert!(matches!(
             read_line_bounded(&mut reader),
             Err(LineReadError::TooLong)
@@ -1004,6 +1107,7 @@ mod tests {
     fn tool_arguments_match_strict_schemas() {
         assert!(validate_arguments("console_info", &json!({})).is_ok());
         assert!(validate_arguments("console_info", &json!({"extra": 1})).is_err());
+
         assert!(validate_arguments("launch_program", &json!({"program":"build/test.rpx"})).is_ok());
         assert!(
             validate_arguments(
@@ -1019,11 +1123,14 @@ mod tests {
             )
             .is_err()
         );
+
         assert!(validate_arguments("bsp_catalog", &json!({})).is_ok());
         assert!(validate_arguments("bsp_catalog", &json!({"attribute":"os_version"})).is_err());
+
         assert!(validate_arguments("bsp_read", &json!({"attribute":"notification_led"})).is_ok());
         assert!(validate_arguments("bsp_read", &json!({"attribute":"unknown"})).is_err());
         assert!(validate_arguments("bsp_read", &json!({"attribute":"Sys/OsVersion"})).is_err());
+
         assert!(validate_arguments("bsp_pulse_led", &json!({"color":"blue"})).is_ok());
         assert!(
             validate_arguments(
@@ -1043,13 +1150,16 @@ mod tests {
         assert!(
             validate_arguments("bsp_pulse_led", &json!({"color":"red","duration_ms":50})).is_err()
         );
+
         assert!(validate_arguments("bsp_restore_led", &json!({"ticket":3})).is_ok());
         assert!(validate_arguments("bsp_restore_led", &json!({"ticket":0})).is_err());
         assert!(validate_arguments("bsp_restore_led", &json!({})).is_err());
+
         assert!(
             validate_arguments("bsp_pulse_led", &json!({"color":"red","duration_ms":99})).is_err()
         );
         assert!(validate_arguments("bsp_pulse_led", &json!({"color":"blue","write":1})).is_err());
+
         assert!(
             validate_arguments(
                 "launch_program",
@@ -1057,6 +1167,7 @@ mod tests {
             )
             .is_err()
         );
+
         assert!(
             validate_arguments(
                 "read_memory",
@@ -1075,6 +1186,7 @@ mod tests {
             )
             .is_err()
         );
+
         assert!(
             validate_arguments(
                 "list_sd",
@@ -1090,8 +1202,22 @@ mod tests {
             )
             .is_err()
         );
-        assert!(validate_arguments("download_sd_file", &json!({"path":"/vol/external01/app/file.rpx","local_path":"/tmp/file.rpx","max_bytes":1024})).is_ok());
-        assert!(validate_arguments("download_sd_file", &json!({"path":"/vol/external01/app/file.rpx","local_path":"/tmp/file.rpx","max_bytes":1024,"overwrite":true})).is_err());
+
+        let download = json!({
+            "path": "/vol/external01/app/file.rpx",
+            "local_path": "/tmp/file.rpx",
+            "max_bytes": 1024
+        });
+        assert!(validate_arguments("download_sd_file", &download).is_ok());
+
+        let download_overwrite = json!({
+            "path": "/vol/external01/app/file.rpx",
+            "local_path": "/tmp/file.rpx",
+            "max_bytes": 1024,
+            "overwrite": true
+        });
+        assert!(validate_arguments("download_sd_file", &download_overwrite).is_err());
+
         assert!(
             validate_arguments(
                 "download_sd_file",
@@ -1133,6 +1259,7 @@ mod tests {
                 )
             })
             .collect();
+
         assert_eq!(
             actual,
             [
@@ -1169,6 +1296,7 @@ mod tests {
             original: 0xa5,
             duration_ms: 1200,
         });
+
         assert_eq!(
             value,
             json!({
@@ -1201,6 +1329,7 @@ mod tests {
         let mut calls = Vec::new();
         let bytes = download_sd_with(&local, size, |offset| {
             calls.push(offset);
+
             let chunk = if offset == 0 { MAX_READ as usize } else { 3 };
             Ok(SdRead::Data {
                 size,
@@ -1208,12 +1337,14 @@ mod tests {
             })
         })
         .unwrap();
+
         assert_eq!(bytes, size);
         assert_eq!(calls, [0, MAX_READ]);
         assert_eq!(std::fs::metadata(&local).unwrap().len(), u64::from(size));
 
         let protected = directory.join("existing.bin");
         std::fs::write(&protected, b"keep").unwrap();
+
         assert!(
             download_sd_with(&protected, 100, |_| panic!(
                 "must not read when create_new fails"
@@ -1231,6 +1362,7 @@ mod tests {
         let mut calls = 0;
         let failure = download_sd_with(&local, MAX_READ + 10, |_| {
             calls += 1;
+
             if calls == 1 {
                 Ok(SdRead::Data {
                     size: MAX_READ + 1,
@@ -1243,10 +1375,12 @@ mod tests {
                 })
             }
         });
+
         assert!(failure.unwrap_err().contains("changed size"));
         assert!(!local.exists());
 
         let refused = directory.join("refused.bin");
+
         assert!(download_sd_with(&refused, 100, |_| Ok(SdRead::Refused)).is_err());
         assert!(!refused.exists());
         std::fs::remove_dir_all(directory).unwrap();

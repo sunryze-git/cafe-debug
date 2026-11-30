@@ -17,6 +17,7 @@ mod tests {
                 )
             })
             .collect();
+
         let text = [
             "Core1: Instruction at 0x0C000284 (from SRR0) invalid access of 0x000003A4 (value from DAR)",
             "--Proc15-Core1--------- OSContext 0x100457E0 ---",
@@ -31,6 +32,7 @@ mod tests {
             "00:00:52:315: MCP: life time number of fatal errors - 12",
         ]
         .join("\n");
+
         Report::parse(&text)
     }
 
@@ -66,6 +68,7 @@ r0  00000000   r16 00000010
             None,
             None,
         ];
+
         let text = format_report(&memory_crash(), &sources);
         assert!(
             text.contains("> main +0x198      safe          src/main.c:42\n"),
@@ -86,6 +89,7 @@ r0  00000000   r16 00000010
             ),
             &[],
         );
+
         assert_eq!(text, "Fatal error\nuptime 00:00:11\n\nLog\n  before\n");
     }
 }

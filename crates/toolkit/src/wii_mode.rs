@@ -16,6 +16,7 @@ pub fn launcher() -> Result<PathBuf, String> {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/vwii-launch")
         })
     };
+
     from_directory(&folder)
 }
 

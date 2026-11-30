@@ -156,11 +156,13 @@ impl HistoryView {
             }
         })
         .detach();
+
         let (sessions_scroll, crashes_scroll) = (
             UniformListScrollHandle::new(),
             UniformListScrollHandle::new(),
         );
         let detail_scroll = ScrollHandle::new();
+
         HistoryView {
             store,
             sessions: Vec::new(),
@@ -216,9 +218,11 @@ impl HistoryView {
             ArchiveUpdate::Done { changed, total } => Fetch::Done { changed, total },
             ArchiveUpdate::Failed(reason) => Fetch::Failed(reason),
         };
+
         if matches!(self.fetch, Fetch::Done { .. }) {
             self.reload(cx);
         }
+
         cx.notify();
     }
 
@@ -244,12 +248,15 @@ impl HistoryView {
         if sessions == self.sessions && archive == self.archive {
             return;
         }
+
         self.crashes = StoredCrash::of_sessions(&sessions);
         self.sessions = sessions;
         self.archive = archive;
+
         if self.selected_session().is_none() {
             self.selected = None;
         }
+
         if self
             .program
             .as_ref()
@@ -257,6 +264,7 @@ impl HistoryView {
         {
             self.program = None;
         }
+
         cx.notify();
     }
 
@@ -287,6 +295,7 @@ impl HistoryView {
     /// The programs that crashed on the page, with how many times, the most first
     fn programs(&self) -> Vec<(String, usize)> {
         let mut counts: Vec<(String, usize)> = Vec::new();
+
         for crash in self.all_listed() {
             let name = program_label(&crash.program);
             match counts.iter_mut().find(|(known, _)| known == name) {
@@ -294,6 +303,7 @@ impl HistoryView {
                 None => counts.push((name.to_string(), 1)),
             }
         }
+
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         counts
     }
@@ -315,6 +325,7 @@ impl HistoryView {
         if self.page == Page::Sessions || self.all_listed().is_empty() {
             return None;
         }
+
         let mut bar = div()
             .flex()
             .flex_wrap()
@@ -329,6 +340,7 @@ impl HistoryView {
                 cx,
             ));
         }
+
         Some(bar)
     }
 
@@ -355,6 +367,7 @@ impl HistoryView {
             .is_some_and(|picked| picked.id == session.id);
         let programs = session.program_names().join(", ");
         let crashes = session.crashes.len();
+
         div()
             .id(("session", index))
             .flex()
@@ -458,6 +471,7 @@ impl HistoryView {
     ) -> Stateful<Div> {
         let crash = &session.crashes[index];
         let (id, n, time) = (session.id.clone(), crash.n, crash.time);
+
         div()
             .id(("session-crash", index))
             .flex()
@@ -511,9 +525,11 @@ impl HistoryView {
                 .rounded(px(theme::PANEL_RADIUS))
                 .bg(theme::panel())
         };
+
         let Some(session) = self.selected_session() else {
             return frame();
         };
+
         let (id, start) = (session.id.clone(), session.start);
         let mut detail = div()
             .id("session-detail")
@@ -564,6 +580,7 @@ impl HistoryView {
                     ))
                     .child(Self::fact("Console", session.console.clone())),
             );
+
         if !session.programs.is_empty() {
             detail = detail.child(
                 div()
@@ -583,6 +600,7 @@ impl HistoryView {
                     })),
             );
         }
+
         if !session.crashes.is_empty() {
             detail = detail.child(
                 div()
@@ -595,6 +613,7 @@ impl HistoryView {
                     ),
             );
         }
+
         frame().child(detail).child(self.detail_scrollbar.element())
     }
 
@@ -699,6 +718,7 @@ impl HistoryView {
             ),
             Fetch::Failed(reason) => (format!("The fetch failed: {reason}"), theme::nose()),
         };
+
         Some(div().text_color(tint).child(text))
     }
 
@@ -710,6 +730,7 @@ impl HistoryView {
         } else {
             "Fetch again"
         };
+
         div()
             .flex()
             .flex_none()
@@ -746,6 +767,7 @@ impl Render for HistoryView {
                 .is_empty()
                 .then_some("The console archive has not been fetched"),
         };
+
         let body = match (self.page, empty) {
             (_, Some(_)) => div().flex_1(),
             (Page::Sessions, None) if compact && self.compact_detail => {
@@ -767,6 +789,7 @@ impl Render for HistoryView {
             (Page::Crashes, None) => self.crash_list("crash-rows", cx),
             (Page::Archive, None) => self.crash_list("archive-rows", cx),
         };
+
         div()
             .relative()
             .flex()

@@ -247,6 +247,7 @@ pub fn install_fonts(cx: &App) {
                             .any(|existing| existing.eq_ignore_ascii_case(name))
                     })
                     .collect::<Vec<_>>();
+
                 let requested = std::env::var("WIIU_UI_FONT_FAMILY").ok();
                 let family = requested
                     .as_deref()
@@ -256,6 +257,7 @@ pub fn install_fonts(cx: &App) {
                             .find(|name| name.eq_ignore_ascii_case(requested))
                     })
                     .or_else(|| (added.len() == 1).then(|| &added[0]));
+
                 if let Some(family) = family {
                     fonts.interface = Cow::Owned(family.clone());
                     let _ = SYSTEM_FONT_LOADED.set(true);
@@ -278,6 +280,7 @@ pub fn install_fonts(cx: &App) {
     } else {
         let _ = SYSTEM_FONT_LOADED.set(false);
     }
+
     let _ = FONTS.set(fonts);
 }
 

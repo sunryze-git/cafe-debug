@@ -83,11 +83,13 @@ impl Settings {
                 Some(format!("Settings could not be opened. {e}")),
             ),
         };
+
         if let Ok(console) = std::env::var("WIIU_CONSOLE")
             && !console.trim().is_empty()
         {
             settings.console = console.trim().to_string();
         }
+
         (settings, error)
     }
 

@@ -22,6 +22,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     let environment_console = std::env::var("WIIU_CONSOLE").ok();
+
     let options = match args::parse(std::env::args().skip(1), environment_console) {
         Ok(options) => options,
         Err(message) => {
@@ -29,10 +30,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
     if options.command == Command::Help {
         println!("{}", args::usage());
         return ExitCode::SUCCESS;
     }
+
     if let Command::Run(run_options) = options.command {
         return match run::run(&options.console, run_options) {
             Ok(code) => ExitCode::from(code),
@@ -42,6 +45,7 @@ fn main() -> ExitCode {
             }
         };
     }
+
     if let Command::Launch { program, timeout } = options.command {
         return match runner::launch(
             &options.console,
@@ -56,11 +60,13 @@ fn main() -> ExitCode {
                     receipt.program.display(),
                     receipt.elapsed_ms
                 );
+
                 if receipt.execution_confirmed {
                     println!("program execution confirmed");
                 } else {
                     println!("program execution was not confirmed");
                 }
+
                 ExitCode::SUCCESS
             }
             Err(message) => {
@@ -69,6 +75,7 @@ fn main() -> ExitCode {
             }
         };
     }
+
     if options.command == Command::Bsp(BspCommand::List) {
         return match bsp::list() {
             Ok(()) => ExitCode::SUCCESS,
@@ -78,6 +85,7 @@ fn main() -> ExitCode {
             }
         };
     }
+
     match run(&options.console, options.command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -93,6 +101,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
     {
         return crash_from_file(path, options);
     }
+
     if let Command::Write {
         address,
         bytes,
@@ -101,9 +110,11 @@ fn run(console: &str, command: Command) -> Result<(), String> {
     {
         return Err(memory::write_preview(*address, bytes));
     }
+
     let target = args::console_target(console);
     let mut client = Client::connect(target.as_str(), CONNECT_TIMEOUT)
         .map_err(|error| format!("cannot connect to {target}: {error}"))?;
+
     match command {
         Command::Info => info(&mut client),
         Command::Regions => regions(&mut client),
@@ -146,6 +157,7 @@ fn regions(client: &mut Client) -> Result<(), String> {
         error => format!("memory regions: {error}"),
     })?;
     println!("Readable ranges in the IOSU address space (end exclusive):");
+
     for region in regions {
         let method = match region.method {
             protocol::ReadMethod::KernelRead32 => "kernel read32",
@@ -156,6 +168,7 @@ fn regions(client: &mut Client) -> Result<(), String> {
             region.start, region.end_exclusive
         );
     }
+
     println!("These are IOSU addresses, not Cafe OS effective addresses.");
     Ok(())
 }
@@ -167,17 +180,20 @@ fn led(client: &mut Client) -> Result<(), String> {
         }
         error => format!("LED status: {error}"),
     })?;
+
     let state = match status.state {
         protocol::LedState::Waiting => "waiting",
         protocol::LedState::Starting => "starting",
         protocol::LedState::Alternating => "alternating",
         protocol::LedState::Failed => "failed",
     };
+
     println!("state: {state}");
     println!(
         "last service error: {} ({:#010x})",
         status.last_error, status.last_error as u32
     );
+
     println!("transitions: {}", status.transitions);
     println!("last verified LED byte: {:#04x}", status.value);
     Ok(())
@@ -226,18 +242,21 @@ fn crash(client: &mut Client, options: &CrashOptions) -> Result<(), String> {
         println!("no crash since the agent started");
         return Ok(());
     }
+
     if options.raw {
         print_report(report.number, &report.text);
     } else {
         println!("crash {}", report.number);
         print_parsed(&report.text, options.elf.as_deref())?;
     }
+
     Ok(())
 }
 
 fn crash_from_file(path: &Path, options: &CrashOptions) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
+
     if options.raw {
         println!("{text}");
         Ok(())
@@ -248,10 +267,12 @@ fn crash_from_file(path: &Path, options: &CrashOptions) -> Result<(), String> {
 
 fn print_parsed(text: &str, elf: Option<&Path>) -> Result<(), String> {
     let report = Report::parse(text);
+
     let sources = match elf {
         Some(path) => Symbols::load(path)?.locate_all(&report),
         None => Vec::new(),
     };
+
     print!("{}", render::format_report(&report, &sources));
     Ok(())
 }

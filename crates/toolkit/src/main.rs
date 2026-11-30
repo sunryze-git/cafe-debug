@@ -33,6 +33,7 @@ use gpui::{
 fn main() {
     Application::new().run(|cx: &mut App| {
         theme::install_fonts(cx);
+
         let bounds = Bounds::centered(None, size(px(1380.), px(860.)), cx);
         cx.open_window(
             WindowOptions {
@@ -46,11 +47,13 @@ fn main() {
             |window, cx| {
                 let view = cx.new(app::Toolkit::new);
                 view.read(cx).focus_handle(cx).focus(window);
+
                 let weak = view.downgrade();
                 window.on_window_should_close(cx, move |_, cx| {
                     weak.update(cx, |toolkit, cx| toolkit.request_close(cx))
                         .is_err()
                 });
+
                 view
             },
         )

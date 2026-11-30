@@ -142,6 +142,7 @@ impl LogView {
             }
         })
         .detach();
+
         let command = cx.new(|cx| TextField::new("", "Command", 0., true, cx).stretched());
         cx.subscribe(&command, |view, command, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Submitted) {
@@ -155,6 +156,7 @@ impl LogView {
             }
         })
         .detach();
+
         let scroll = UniformListScrollHandle::new();
         let view = cx.weak_entity();
         let scrollbar = Scrollbar::new(Scrolled::List(scroll.clone())).on_drag(move |cx| {
@@ -163,7 +165,9 @@ impl LogView {
                 cx.notify();
             });
         });
+
         let content = Content::default();
+
         LogView {
             status: Status::Receiving { connected: false },
             receiver,
@@ -252,6 +256,7 @@ impl LogView {
     pub fn open_session(&mut self, label: String, lines: Vec<Line>, cx: &mut Context<Self>) {
         let mut replaced = Content::default();
         self.swap_content(&mut replaced, cx);
+
         match &mut self.session {
             Some(opened) => opened.label = label,
             None => {
@@ -262,6 +267,7 @@ impl LogView {
                 });
             }
         }
+
         self.add_lines(lines);
         cx.notify();
     }
@@ -270,6 +276,7 @@ impl LogView {
         let Some(opened) = self.session.take() else {
             return;
         };
+
         let mut live = opened.live;
         self.swap_content(&mut live, cx);
         self.add_lines(opened.held);
@@ -315,10 +322,12 @@ impl LogView {
                 .sum::<usize>();
             self.visible.drain(..evicted);
             self.rows.drain(..rows);
+
             for visible in &mut self.visible {
                 visible.first_row -= rows;
             }
         }
+
         self.expanded.retain(|&id| id >= first_id);
         self.crash_titles.retain(|&id, _| id >= first_id);
     }
@@ -330,25 +339,31 @@ impl LogView {
         if let Some(first) = self.visible.get(kept) {
             self.rows.truncate(first.first_row);
         }
+
         self.visible_lines -= self.visible[kept..]
             .iter()
             .map(|visible| visible.lines)
             .sum::<usize>();
         self.visible.truncate(kept);
+
         for id in from_id..self.log.end_id() {
             let Some(entry) = self.log.entry(id) else {
                 continue;
             };
+
             if !self.filter.matches(entry) {
                 continue;
             }
+
             self.visible.push(Visible {
                 id,
                 first_row: self.rows.len(),
                 lines: entry.count(),
             });
+
             self.visible_lines += entry.count();
             self.rows.push(Row::Entry(id));
+
             if self.expanded.contains(&id) {
                 self.rows
                     .extend((0..entry.count()).map(|line| Row::Member { entry: id, line }));
@@ -391,6 +406,7 @@ impl LogView {
         let Some(id) = self.log.last_crash() else {
             return;
         };
+
         if self
             .visible
             .binary_search_by_key(&id, |visible| visible.id)
@@ -400,12 +416,14 @@ impl LogView {
             self.search.update(cx, |field, cx| field.clear(cx));
             self.refilter(cx);
         }
+
         if let Ok(index) = self.visible.binary_search_by_key(&id, |visible| visible.id) {
             self.following = false;
             self.jumped = true;
             self.scroll
                 .scroll_to_item(self.visible[index].first_row, ScrollStrategy::Top);
         }
+
         cx.notify();
     }
 
@@ -434,6 +452,7 @@ impl LogView {
         let Some(entry) = self.log.entry(id) else {
             return;
         };
+
         let stale = self
             .crash_titles
             .get(&id)
@@ -453,15 +472,18 @@ impl LogView {
     fn render_row(&mut self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let element_id = ("log-row", index);
         let empty = || div().id(element_id).h(px(theme::ROW_HEIGHT));
+
         match self.rows[index] {
             Row::Entry(id) => {
                 if self.log.entry(id).is_some_and(|entry| entry.crash) {
                     self.refresh_crash_title(id);
                     return self.crash_row(element_id, id, cx).unwrap_or_else(empty);
                 }
+
                 let Some(entry) = self.log.entry(id) else {
                     return empty();
                 };
+
                 let badge = (entry.count() > 1).then(|| Badge {
                     id,
                     count: entry.count(),
@@ -469,6 +491,7 @@ impl LogView {
                     last: entry.last().wall.to_string(),
                     expanded: self.expanded.contains(&id),
                 });
+
                 self.line_row(element_id, entry.first(), badge, false, cx)
             }
             Row::Member { entry, line } => {
@@ -516,6 +539,7 @@ impl LogView {
             &message_spans(line),
             &find_matches(full_message, self.filter.search()),
         );
+
         let mut row = self
             .row_base(element_id)
             .child(
@@ -541,6 +565,7 @@ impl LogView {
         if let Some(cell) = self.subsystem_cell(index, line, cx) {
             row = row.child(cell);
         }
+
         let hover = match (&line.subsystem, &line.function) {
             (Some(file), Some(function)) => format!("{file}, {function}\n{full_message}"),
             _ => full_message.to_string(),
@@ -557,10 +582,12 @@ impl LogView {
         if line.origin == Origin::Toolkit {
             text = text.text_color(theme::value());
         }
+
         row = row.child(text);
         if let Some(badge) = badge {
             row = row.child(badge_view(index, badge, cx));
         }
+
         row.font_family(theme::data_font())
             .text_size(theme::data_size())
     }
@@ -572,11 +599,13 @@ impl LogView {
                 + theme::data_small_char_width()
                     * subsystem.chars().count().min(SUBSYSTEM_COLUMNS) as f32
         });
+
         let badge_width = badge.map_or(0., |badge| {
             ROW_GAP
                 + BADGE_PADDING
                 + theme::data_small_char_width() * badge.label().chars().count() as f32
         });
+
         let indent = if indented { INDENT } else { 0. };
         let fixed = WINDOW_MARGINS
             + TIME_WIDTH
@@ -585,6 +614,7 @@ impl LogView {
             + 2. * ROW_GAP
             + badge_width
             + indent;
+
         ((self.viewport_width - fixed) / theme::data_char_width())
             .floor()
             .max(8.) as usize
@@ -629,6 +659,7 @@ impl LogView {
         let (detail, facts) = (crash.detail.clone(), crash.facts.clone());
         let lines = entry.count();
         let title = crash.title.to_string();
+
         let used = WINDOW_MARGINS
             + TIME_WIDTH
             + 5. * ROW_GAP
@@ -642,6 +673,7 @@ impl LogView {
         } else {
             String::new()
         };
+
         let row = self
             .row_base(element_id)
             .cursor_pointer()
@@ -702,6 +734,7 @@ impl LogView {
                     )),
             )
             .on_click(cx.listener(move |view, _, _, cx| view.toggle_expanded(id, cx)));
+
         Some(row)
     }
 
@@ -752,6 +785,7 @@ impl LogView {
             chip(id, label, self.filter.level == filter, tint)
                 .on_click(cx.listener(move |view, _, _, cx| view.set_level(filter, cx)))
         };
+
         div()
             .flex()
             .flex_wrap()
@@ -810,6 +844,7 @@ impl LogView {
 
     fn origin_bar(&self, cx: &mut Context<Self>) -> Div {
         let mut bar = div().flex().flex_wrap().items_center().gap_2();
+
         for (index, (origin, count)) in self.log.origins().iter().enumerate() {
             let on = !self.filter.hidden_origins.contains(origin);
             let origin_for_click = origin.clone();
@@ -825,6 +860,7 @@ impl LogView {
                 })),
             );
         }
+
         if let Some(subsystem) = self.filter.subsystem.clone() {
             bar = bar.child(
                 chip(
@@ -836,6 +872,7 @@ impl LogView {
                 .on_click(cx.listener(|view, _, _, cx| view.set_subsystem(None, cx))),
             );
         }
+
         bar
     }
 
@@ -857,6 +894,7 @@ impl LogView {
                 cx.notify();
             }
         }));
+
         div()
             .flex()
             .items_center()
@@ -885,6 +923,7 @@ fn fit(message: &str, columns: usize) -> (String, usize) {
     if message.chars().count() <= columns {
         return (message.to_string(), message.len());
     }
+
     let kept = message
         .char_indices()
         .nth(columns.saturating_sub(1))
@@ -993,6 +1032,7 @@ fn style_runs(
             if colour.is_none() && !matched {
                 return None;
             }
+
             let style = if matched {
                 HighlightStyle {
                     color: Some(Hsla::from(theme::ink())),
@@ -1005,6 +1045,7 @@ fn style_runs(
                     ..HighlightStyle::default()
                 }
             };
+
             Some((range, style))
         })
         .collect()
@@ -1013,15 +1054,18 @@ fn style_runs(
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_width = (f32::from(window.viewport_size().width) - 236.).max(240.);
+
         if self.jumped {
             self.jumped = false;
         } else if !self.following && self.at_end() {
             self.following = true;
         }
+
         if self.following && !self.rows.is_empty() {
             self.scroll
                 .scroll_to_item(self.rows.len() - 1, ScrollStrategy::Bottom);
         }
+
         let rows = self.rows.len();
         let empty_heading = if self.log.total_lines() > 0 {
             "No lines match these filters"
@@ -1030,6 +1074,7 @@ impl Render for LogView {
         } else {
             "Waiting for system logs"
         };
+
         let empty_detail = if self.log.total_lines() > 0 {
             "Try another search or adjust the filters to see more output."
         } else if matches!(self.status, Status::Receiving { connected: true }) {
@@ -1037,6 +1082,7 @@ impl Render for LogView {
         } else {
             "System logs use a separate connection. Output appears when the console starts sending it."
         };
+
         let mut list = div()
             .relative()
             .flex_1()
@@ -1092,6 +1138,7 @@ impl Render for LogView {
                         ),
                 )
             });
+
         if rows > 0 && !self.following {
             list = list.child(
                 div().absolute().bottom_3().right_6().child(
@@ -1100,6 +1147,7 @@ impl Render for LogView {
                 ),
             );
         }
+
         let body = list;
         div()
             .relative()
