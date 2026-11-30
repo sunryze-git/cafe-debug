@@ -79,7 +79,7 @@ void led_pulse_status (LedPulseStatus *status)
 int led_pulse (uint32_t color, uint32_t duration_ms, uint32_t *ticket)
 {
 	if (!ticket || (color & ~LED_BITS)
-		|| (duration_ms && (duration_ms < 100 || duration_ms > 5000)))
+	    || (duration_ms && (duration_ms < 100 || duration_ms > 5000)))
 		return LED_PULSE_INVALID;
 	if (crash_number || led_state != LED_WAITING)
 		return LED_PULSE_UNAVAILABLE;
@@ -113,7 +113,7 @@ int led_pulse_restore (uint32_t ticket)
 	LedPulseStatus status;
 	led_pulse_status (&status);
 	if (status.ticket != ticket
-		|| (status.state != LED_PULSE_QUEUED && status.state != LED_PULSE_ACTIVE))
+	    || (status.state != LED_PULSE_QUEUED && status.state != LED_PULSE_ACTIVE))
 		return LED_PULSE_INVALID;
 	pulse_restore_ticket = ticket;
 	return 0;
@@ -159,7 +159,7 @@ int led_read (Led *led, uint8_t *value)
 	for (uint32_t i = 0; i < sizeof ATTRIBUTE_NAME - 1; i++)
 		led->buffer[0x24 + i] = ATTRIBUTE_NAME[i];
 	int result = ioctl (led->device, BSP_READ_ATTRIBUTE, led->buffer, BSP_INPUT_SIZE - 1,
-		led->buffer + BSP_OUTPUT_OFFSET, 1);
+			    led->buffer + BSP_OUTPUT_OFFSET, 1);
 	if (result != 0)
 		return result;
 	*value = led->buffer[BSP_OUTPUT_OFFSET];

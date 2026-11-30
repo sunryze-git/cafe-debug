@@ -1,0 +1,19 @@
+# C++ style for the maintenance program
+BasedOnStyle: WebKit
+IndentWidth: 4
+ColumnLimit: 0
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+PointerAlignment: Right
+SpaceBeforeParens: ControlStatements
+NamespaceIndentation: None
+SortIncludes: Never
+IncludeBlocks: Preserve
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: Inline
+AlignAfterOpenBracket: Align
+BreakBeforeBinaryOperators: None
+Cpp11BracedListStyle: true
+ReflowComments: false
+SpacesBeforeTrailingComments: 1

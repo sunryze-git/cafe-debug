@@ -48,7 +48,7 @@ int main (int argc, char **argv)
 	for (uint32_t seconds = 0; seconds < LIFETIME_SECONDS && WHBProcIsRunning (); seconds++) {
 		char line[160];
 		snprintf (line, sizeof line, "memory-target: ready effective=%08x physical=%08x size=%08x",
-			(uint32_t) buffer, physical, (uint32_t) sizeof buffer);
+			  (uint32_t) buffer, physical, (uint32_t) sizeof buffer);
 		WHBLogPrint (line);
 		OSSleepTicks (OSSecondsToTicks (1));
 	}

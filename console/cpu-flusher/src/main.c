@@ -77,8 +77,7 @@ ON_APPLICATION_START ()
 	}
 	stack = memalign (16, STACK_SIZE);
 	stop = false;
-	if (!stack || !OSCreateThread (&thread, flush_loop, 0, NULL, stack + STACK_SIZE, STACK_SIZE, PRIORITY,
-				       OS_THREAD_ATTRIB_AFFINITY_ANY)) {
+	if (!stack || !OSCreateThread (&thread, flush_loop, 0, NULL, stack + STACK_SIZE, STACK_SIZE, PRIORITY, OS_THREAD_ATTRIB_AFFINITY_ANY)) {
 		OSReport ("cpu-flusher: cannot start the flush thread\n");
 		free (stack);
 		stack = NULL;

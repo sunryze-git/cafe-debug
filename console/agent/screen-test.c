@@ -20,7 +20,7 @@
 
 void screen_test_usleep (uint32_t microseconds);
 int screen_test_create_thread (int (*entry) (void *), void *argument, void *stack, uint32_t size,
-	uint32_t priority, uint32_t flags);
+			       uint32_t priority, uint32_t flags);
 int screen_test_start_thread (int thread);
 void screen_test_flush (const volatile void *address, uint32_t length);
 void screen_test_shutdown (uint32_t reboot);
@@ -38,7 +38,7 @@ void screen_test_usleep (uint32_t microseconds)
 }
 
 int screen_test_create_thread (int (*entry) (void *), void *argument, void *stack, uint32_t size,
-	uint32_t priority, uint32_t flags)
+			       uint32_t priority, uint32_t flags)
 {
 	(void) entry, (void) argument, (void) stack, (void) size, (void) priority, (void) flags;
 	return -1;

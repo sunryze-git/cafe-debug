@@ -71,7 +71,7 @@ static int read_attribute (const Attribute *attribute, uint8_t *out)
 		return device;
 	}
 	int result = ioctl (device, attribute->command, buffer, BSP_INPUT_SIZE,
-		buffer + BSP_OUTPUT_OFFSET, attribute->size);
+			    buffer + BSP_OUTPUT_OFFSET, attribute->size);
 	if (!result)
 		for (uint32_t i = 0; i < attribute->size; i++)
 			out[i] = buffer[BSP_OUTPUT_OFFSET + i];

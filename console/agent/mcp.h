@@ -21,14 +21,14 @@
 
 #define mcp_usleep ((void (*) (uint32_t)) 0x050564e4)
 #define create_thread ((int (*) (int (*) (void *), void *, void *, uint32_t, uint32_t, uint32_t)) \
-	SYSCALL_STUB (SYSCALL_CREATE_THREAD))
+			       SYSCALL_STUB (SYSCALL_CREATE_THREAD))
 #define start_thread ((int (*) (int)) SYSCALL_STUB (SYSCALL_START_THREAD))
-#define alloc_align ((void *(*) (uint32_t, uint32_t, uint32_t)) SYSCALL_STUB (SYSCALL_ALLOC_ALIGN))
+#define alloc_align ((void *(*) (uint32_t, uint32_t, uint32_t) ) SYSCALL_STUB (SYSCALL_ALLOC_ALIGN))
 #define free_memory ((void (*) (uint32_t, void *)) SYSCALL_STUB (SYSCALL_FREE))
 #define open_device ((int (*) (const char *, int)) SYSCALL_STUB (SYSCALL_OPEN))
 #define close_device ((int (*) (int)) SYSCALL_STUB (SYSCALL_CLOSE))
 #define ioctl ((int (*) (int, uint32_t, const void *, uint32_t, void *, uint32_t)) \
-	SYSCALL_STUB (SYSCALL_IOCTL))
+		       SYSCALL_STUB (SYSCALL_IOCTL))
 #define ioctlv ((int (*) (int, uint32_t, uint32_t, uint32_t, void *)) SYSCALL_STUB (SYSCALL_IOCTLV))
 #define invalidate_dcache ((void (*) (const volatile void *, uint32_t)) SYSCALL_STUB (SYSCALL_INVALIDATE_DCACHE))
 #define flush_dcache ((void (*) (const volatile void *, uint32_t)) SYSCALL_STUB (SYSCALL_FLUSH_DCACHE))

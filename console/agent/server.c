@@ -614,7 +614,7 @@ static int log_name_allowed (const uint8_t *name, uint32_t length)
 	if (digits == 0 || digits > MAX_LOG_DIGITS)
 		return 0;
 	return name_is (name + digits, length - digits, ".log")
-		|| name_is (name + digits, length - digits, ".dsc");
+	       || name_is (name + digits, length - digits, ".dsc");
 }
 
 static uint32_t entry_name_length (const FsaEntry *entry)
@@ -643,7 +643,10 @@ static uint32_t write_log_entry (uint8_t *out, const FsaEntry *entry, uint32_t n
 /* Read access is confined to canonical paths below known storage mounts. */
 static int sd_path_allowed (const uint8_t *path, uint32_t length)
 {
-	static const struct { const char *path; uint32_t length; } roots[] = {
+	static const struct {
+		const char *path;
+		uint32_t length;
+	} roots[] = {
 		{ sd_root, sizeof sd_root - 1 },
 		{ "/vol/storage_mlc01", sizeof "/vol/storage_mlc01" - 1 },
 		{ "/vol/storage_usb01", sizeof "/vol/storage_usb01" - 1 },
@@ -679,7 +682,7 @@ static int sd_path_allowed (const uint8_t *path, uint32_t length)
 		if (i == length || path[i] == '/') {
 			uint32_t component_length = i - component;
 			if (!component_length || (component_length == 1 && path[component] == '.')
-				|| (component_length == 2 && path[component] == '.' && path[component + 1] == '.'))
+			    || (component_length == 2 && path[component] == '.' && path[component + 1] == '.'))
 				return 0;
 			component = i + 1;
 		}
@@ -692,11 +695,11 @@ static int sd_entry_name_allowed (const FsaEntry *entry, uint32_t length)
 	if (!length || length > MAX_SD_PATH)
 		return 0;
 	if ((length == 1 && entry->name[0] == '.')
-		|| (length == 2 && entry->name[0] == '.' && entry->name[1] == '.'))
+	    || (length == 2 && entry->name[0] == '.' && entry->name[1] == '.'))
 		return 0;
 	for (uint32_t i = 0; i < length; i++)
 		if ((uint8_t) entry->name[i] < 0x20 || (uint8_t) entry->name[i] > 0x7e
-			|| entry->name[i] == '/' || entry->name[i] == '\\')
+		    || entry->name[i] == '/' || entry->name[i] == '\\')
 			return 0;
 	return 1;
 }
@@ -738,7 +741,7 @@ static int handle_list_sd (int client, const uint8_t *payload, uint32_t length)
 	if (length != SD_LIST_HEADER + path_length || get_u16 (payload + 4) != SD_LIST_LIMIT)
 		return send_error (client, ERROR_BAD_LENGTH);
 	if (offset > 0xffffffffu - SD_LIST_LIMIT - 1
-		|| !copy_sd_path (payload + SD_LIST_HEADER, path_length)) {
+	    || !copy_sd_path (payload + SD_LIST_HEADER, path_length)) {
 		put_u32 (sd_list, LOG_REFUSED);
 		put_u32 (sd_list + 4, 0xffffffffu);
 		put_u32 (sd_list + 8, 0);
@@ -880,10 +883,11 @@ static int list_system_logs (Fsa *fsa, uint32_t *count, uint32_t *used)
 		return status;
 	FsaEntry entry;
 	for (uint32_t reads = 0; reads < MAX_DIRECTORY_READS && *count < MAX_LOG_ENTRIES
-		&& fsa_read_directory (fsa, handle, &entry) == 0; reads++) {
+				 && fsa_read_directory (fsa, handle, &entry) == 0;
+	     reads++) {
 		uint32_t name_length = entry_name_length (&entry);
 		if ((fsa_stat_word (entry.stat, FSA_STAT_FLAGS) & FSA_FLAG_DIRECTORY)
-			|| !log_name_allowed ((const uint8_t *) entry.name, name_length))
+		    || !log_name_allowed ((const uint8_t *) entry.name, name_length))
 			continue;
 		*used += write_log_entry (log_list + 4 + *used, &entry, name_length);
 		(*count)++;
@@ -1006,12 +1010,12 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_hello (client);
 	case REQUEST_READ_MEMORY:
 		return length != READ_MEMORY_LENGTH ? send_error (client, ERROR_BAD_LENGTH)
-			: handle_read_memory (client, payload);
+						    : handle_read_memory (client, payload);
 	case REQUEST_WRITE_MEMORY:
 		return handle_write_memory (client, payload, length);
 	case REQUEST_FIND_THREADS:
 		return length != FIND_THREADS_LENGTH ? send_error (client, ERROR_BAD_LENGTH)
-			: handle_find_threads (client, payload);
+						     : handle_find_threads (client, payload);
 	case REQUEST_CRASH_REPORT:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_crash_report (client);
 	case REQUEST_RESTART:
@@ -1079,7 +1083,7 @@ static int open_listener (void)
 	if (socket < 0)
 		return socket;
 	if (net_set_option (socket, SOCKET_LEVEL, SOCKET_REUSE_ADDRESS, 1) < 0
-		|| net_bind (socket, SERVER_PORT) < 0 || net_listen (socket, LISTEN_BACKLOG) < 0) {
+	    || net_bind (socket, SERVER_PORT) < 0 || net_listen (socket, LISTEN_BACKLOG) < 0) {
 		net_close (socket);
 		return NET_FAILED;
 	}

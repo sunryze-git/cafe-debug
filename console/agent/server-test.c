@@ -80,15 +80,36 @@ int net_recv (int socket, void *buffer, uint32_t length)
 	return length;
 }
 
-int net_close (int socket) { (void) socket; return 0; }
+int net_close (int socket)
+{
+	(void) socket;
+	return 0;
+}
 
-int fsa_open (Fsa *fsa) { fsa->buffer = fake_open_error ? 0 : (uint8_t *) 1; return fake_open_error; }
+int fsa_open (Fsa *fsa)
+{
+	fsa->buffer = fake_open_error ? 0 : (uint8_t *) 1;
+	return fake_open_error;
+}
 void fsa_close (Fsa *fsa) { fsa->buffer = 0; }
-int fsa_mount_sd (Fsa *fsa) { (void) fsa; fake_sd_mounts++; return 0; }
-int fsa_open_directory (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, FSA_SD_VOLUME) == 0); *handle = 9; fake_index = 0; return 0; }
+int fsa_mount_sd (Fsa *fsa)
+{
+	(void) fsa;
+	fake_sd_mounts++;
+	return 0;
+}
+int fsa_open_directory (Fsa *fsa, const char *path, int *handle)
+{
+	(void) fsa;
+	assert (strcmp (path, FSA_SD_VOLUME) == 0);
+	*handle = 9;
+	fake_index = 0;
+	return 0;
+}
 int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry)
 {
-	(void) fsa; assert (handle == 9);
+	(void) fsa;
+	assert (handle == 9);
 	if (fake_read_error && fake_index == fake_entries)
 		return fake_read_error;
 	if (fake_index == fake_entries)
@@ -98,14 +119,52 @@ int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry)
 	entry->stat[FSA_STAT_LENGTH + 3] = 7;
 	return 0;
 }
-int fsa_close_directory (Fsa *fsa, int handle) { (void) fsa; assert (handle == 9); fake_close_directory++; return 0; }
+int fsa_close_directory (Fsa *fsa, int handle)
+{
+	(void) fsa;
+	assert (handle == 9);
+	fake_close_directory++;
+	return 0;
+}
 /* Through a volatile pointer, as inlining into the system log path makes GCC compare sizes and warn */
 static const char *volatile expected_file = FSA_SD_VOLUME "/test.bin";
-int fsa_open_file (Fsa *fsa, const char *path, int *handle) { (void) fsa; assert (strcmp (path, expected_file) == 0); *handle = 10; fake_file_offset = 0; return 0; }
-int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE]) { (void) fsa; assert (handle == 10); memset (stat, 0, FSA_STAT_SIZE); stat[FSA_STAT_LENGTH + 3] = sizeof fake_file_data - 1; return 0; }
-int fsa_set_position (Fsa *fsa, int handle, uint32_t position) { (void) fsa; assert (handle == 10); fake_file_offset = position; return 0; }
-int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle) { (void) fsa; assert (handle == 10); memcpy (data, fake_file_data + fake_file_offset, length); fake_file_offset += length; return length; }
-int fsa_close_file (Fsa *fsa, int handle) { (void) fsa; (void) handle; return 0; }
+int fsa_open_file (Fsa *fsa, const char *path, int *handle)
+{
+	(void) fsa;
+	assert (strcmp (path, expected_file) == 0);
+	*handle = 10;
+	fake_file_offset = 0;
+	return 0;
+}
+int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE])
+{
+	(void) fsa;
+	assert (handle == 10);
+	memset (stat, 0, FSA_STAT_SIZE);
+	stat[FSA_STAT_LENGTH + 3] = sizeof fake_file_data - 1;
+	return 0;
+}
+int fsa_set_position (Fsa *fsa, int handle, uint32_t position)
+{
+	(void) fsa;
+	assert (handle == 10);
+	fake_file_offset = position;
+	return 0;
+}
+int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle)
+{
+	(void) fsa;
+	assert (handle == 10);
+	memcpy (data, fake_file_data + fake_file_offset, length);
+	fake_file_offset += length;
+	return length;
+}
+int fsa_close_file (Fsa *fsa, int handle)
+{
+	(void) fsa;
+	(void) handle;
+	return 0;
+}
 void *shared_alloc (uint32_t size) { return fake_allocation_error ? 0 : malloc (size); }
 void shared_free (void *memory) { free (memory); }
 
@@ -243,7 +302,22 @@ static void check_write_memory (void)
 {
 	uint8_t *memory = map_memory (0x50000000, 0x40000000);
 	static const uint8_t data[MAX_WRITE + 8] = {
-		0xd1, 0xe0, 0xd1, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+		0xd1,
+		0xe0,
+		0xd1,
+		0xe0,
+		1,
+		2,
+		3,
+		4,
+		5,
+		6,
+		7,
+		8,
+		9,
+		10,
+		11,
+		12,
 	};
 	memset (memory + 0x100000, 0xaa, 0x80);
 
@@ -268,10 +342,20 @@ static void check_write_memory (void)
 	assert (!memcmp (memory + 0x3fffffc0, data, MAX_WRITE));
 
 	/* Anything else is refused without touching memory or the cache; addresses outside the mapping would fault. */
-	static const struct { uint32_t address, count; } refused[] = {
-		{ 0x50100002, 4 }, { 0x50100000, 6 }, { 0x50100000, 0 }, { 0x50100000, MAX_WRITE + 4 },
-		{ 0x4ffffffc, 4 }, { 0x8ffffff8, 16 }, { 0x90000000, 4 }, { 0x00000100, 4 },
-		{ 0x14000000, 4 }, { 0x1cfffffc, 4 }, { 0xfffffffc, 8 },
+	static const struct {
+		uint32_t address, count;
+	} refused[] = {
+		{ 0x50100002, 4 },
+		{ 0x50100000, 6 },
+		{ 0x50100000, 0 },
+		{ 0x50100000, MAX_WRITE + 4 },
+		{ 0x4ffffffc, 4 },
+		{ 0x8ffffff8, 16 },
+		{ 0x90000000, 4 },
+		{ 0x00000100, 4 },
+		{ 0x14000000, 4 },
+		{ 0x1cfffffc, 4 },
+		{ 0xfffffffc, 8 },
 	};
 	for (uint32_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
 		assert (send_write (refused[i].address, data, refused[i].count, WRITE_MEMORY_HEADER + refused[i].count)
@@ -282,9 +366,15 @@ static void check_write_memory (void)
 	assert (memory[0x100002] == 0xaa && memory[0x100000] == 0xaa);
 
 	/* A payload that is not the header plus the stated length is a framing error. */
-	static const struct { uint32_t count, payload_length; } mismatched[] = {
-		{ 4, 0 }, { 4, 7 }, { 4, WRITE_MEMORY_HEADER }, { 8, WRITE_MEMORY_HEADER + 4 },
-		{ 4, WRITE_MEMORY_HEADER + 8 }, { 0xfffffffc, WRITE_MEMORY_HEADER + 4 },
+	static const struct {
+		uint32_t count, payload_length;
+	} mismatched[] = {
+		{ 4, 0 },
+		{ 4, 7 },
+		{ 4, WRITE_MEMORY_HEADER },
+		{ 8, WRITE_MEMORY_HEADER + 4 },
+		{ 4, WRITE_MEMORY_HEADER + 8 },
+		{ 0xfffffffc, WRITE_MEMORY_HEADER + 4 },
 	};
 	uint8_t payload[WRITE_MEMORY_HEADER + 8] = { 0 };
 	put_u32 (payload, 0x50100000);
@@ -327,16 +417,16 @@ static void check_find_threads (void)
 	uint8_t *process_memory = map_memory (0x14000000, 0x09000000);
 	const uint32_t start = 0x50200000, end = start + 0x3000;
 	static const uint32_t tags[] = {
-		0x100,		/* too close to start for a thread to begin inside the range */
-		0x31c,		/* one word too close */
-		0x320,		/* the first valid tag: the thread starts at start */
-		0x1020,		/* in the second chunk */
-		0x2ffc,		/* the last word */
+		0x100, /* too close to start for a thread to begin inside the range */
+		0x31c, /* one word too close */
+		0x320, /* the first valid tag: the thread starts at start */
+		0x1020, /* in the second chunk */
+		0x2ffc, /* the last word */
 	};
 	for (uint32_t i = 0; i < sizeof tags / sizeof tags[0]; i++)
 		put_u32 (memory + 0x200000 + tags[i], THREAD_TAG);
-	memcpy (memory + 0x200000 + 0x1802, "tHrD", 4);	/* not word aligned */
-	put_u32 (memory + 0x200000 + 0x3000, THREAD_TAG);	/* at end, outside */
+	memcpy (memory + 0x200000 + 0x1802, "tHrD", 4); /* not word aligned */
+	put_u32 (memory + 0x200000 + 0x3000, THREAD_TAG); /* at end, outside */
 
 	assert (send_find (start, end, MAX_FIND_THREADS) == ACCESS_OK);
 	assert (find_next () == end && find_count () == 3);
@@ -370,14 +460,19 @@ static void check_find_threads (void)
 	/* Refused: unaligned or empty or inverted or oversized ranges, bad counts, and ranges that are not
 	 * wholly inside one range read with plain loads. Nothing is scanned, so unmapped addresses are safe. */
 	static const uint32_t refused[][3] = {
-		{ start + 2, end, 1 }, { start, end + 2, 1 }, { start, start, 1 }, { end, start, 1 },
-		{ 0x50000000, 0x50000000 + MAX_THREAD_SCAN + 4, 1 }, { start, end, 0 }, { start, end, MAX_FIND_THREADS + 1 },
-		{ 0x00001000, 0x00002000, 1 },		/* the kernel range */
+		{ start + 2, end, 1 },
+		{ start, end + 2, 1 },
+		{ start, start, 1 },
+		{ end, start, 1 },
+		{ 0x50000000, 0x50000000 + MAX_THREAD_SCAN + 4, 1 },
+		{ start, end, 0 },
+		{ start, end, MAX_FIND_THREADS + 1 },
+		{ 0x00001000, 0x00002000, 1 }, /* the kernel range */
 		{ 0x00000000, 0x02000000, 1 },
-		{ 0x1cfffff0, 0x1d000010, 1 },		/* past the end of a range */
+		{ 0x1cfffff0, 0x1d000010, 1 }, /* past the end of a range */
 		{ 0x8ffffff0, 0x90000010, 1 },
-		{ 0x1d000000, 0x1d001000, 1 },		/* between ranges */
-		{ 0x20000000, 0x50001000, 1 },		/* from a gap into a range */
+		{ 0x1d000000, 0x1d001000, 1 }, /* between ranges */
+		{ 0x20000000, 0x50001000, 1 }, /* from a gap into a range */
 		{ 0x0ffffff0, 0x14000010, 1 },
 		{ 0x4ffffff0, 0x50000010, 1 },
 		{ 0xfffffff0, 0x00000010, 1 },
@@ -458,9 +553,14 @@ int main (void)
 	assert (sd_path_allowed ((const uint8_t *) "/vol/external01", 15));
 	assert (sd_path_allowed ((const uint8_t *) "/vol/external01/apps/test.rpx", strlen ("/vol/external01/apps/test.rpx")));
 	static const char *bad_sd_paths[] = {
-		"/vol/system_other", "/vol/external010/apps", "/vol/external01/../system",
-		"/vol/external01/a//b", "/vol/external01/./a", "/vol/external01/a/",
-		"/vol/external01/a\\b", "/vol/external01/a\001b",
+		"/vol/system_other",
+		"/vol/external010/apps",
+		"/vol/external01/../system",
+		"/vol/external01/a//b",
+		"/vol/external01/./a",
+		"/vol/external01/a/",
+		"/vol/external01/a\\b",
+		"/vol/external01/a\001b",
 	};
 	for (uint32_t i = 0; i < sizeof bad_sd_paths / sizeof bad_sd_paths[0]; i++)
 		assert (!sd_path_allowed ((const uint8_t *) bad_sd_paths[i], strlen (bad_sd_paths[i])));
@@ -536,11 +636,54 @@ int main (void)
 	put_u32 (sd_request, 0);
 	used = 0;
 	static const uint8_t expected[] = {
-		0x57, 0x44, 1, 0x87, 0, 0, 0, 40,
-		0, 0, 0, 3,
-		0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-		0x14, 0, 0, 0, 0x1d, 0, 0, 0, 0, 0, 0, 1,
-		0x50, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 0, 1,
+		0x57,
+		0x44,
+		1,
+		0x87,
+		0,
+		0,
+		0,
+		40,
+		0,
+		0,
+		0,
+		3,
+		0,
+		0,
+		0,
+		0,
+		2,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0x14,
+		0,
+		0,
+		0,
+		0x1d,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		1,
+		0x50,
+		0,
+		0,
+		0,
+		0x90,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		1,
 	};
 	assert (handle_memory_regions (42) == 0);
 	assert (used == sizeof expected);
@@ -554,9 +697,30 @@ int main (void)
 	led_transitions = 3;
 	led_value = 8;
 	static const uint8_t expected_led[] = {
-		0x57, 0x44, 1, 0x88, 0, 0, 0, 16,
-		0, 0, 0, 2, 0xff, 0xff, 0xff, 0xb3,
-		0, 0, 0, 3, 0, 0, 0, 8,
+		0x57,
+		0x44,
+		1,
+		0x88,
+		0,
+		0,
+		0,
+		16,
+		0,
+		0,
+		0,
+		2,
+		0xff,
+		0xff,
+		0xff,
+		0xb3,
+		0,
+		0,
+		0,
+		3,
+		0,
+		0,
+		0,
+		8,
 	};
 	assert (handle_led_status (42) == 0);
 	assert (used == sizeof expected_led);

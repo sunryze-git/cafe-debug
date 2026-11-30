@@ -93,7 +93,7 @@ static uint32_t circle_coverage (int32_t x, int32_t y, int32_t cx, int32_t cy, i
 /* A box with corners of radius r, shaded from top at shade_top to bottom at its lower edge, and laid over
  * what is there at opacity */
 static void fill_box (const Canvas *canvas, Box box, int32_t r, int32_t shade_top, uint32_t top, uint32_t bottom,
-	uint32_t opacity)
+		      uint32_t opacity)
 {
 	if (box.x1 <= box.x0 || box.y1 <= box.y0 || box.y1 <= shade_top)
 		return;
@@ -190,7 +190,7 @@ static void draw_glyph (const Canvas *canvas, const Style *style, int32_t x, int
 		for (uint32_t column = 0; column < style->width; column++)
 			if (bits & (1u << (style->width - 1 - column)))
 				fill_rect (canvas, x + column * style->scale, y + row * style->scale,
-					x + (column + 1) * style->scale, y + (row + 1) * style->scale, color);
+					   x + (column + 1) * style->scale, y + (row + 1) * style->scale, color);
 	}
 }
 
@@ -249,7 +249,7 @@ static void line_add (Line *line, const char *text)
 static void line_add_fitted (Line *line, const char *text, uint32_t max_chars)
 {
 	uint32_t length = string_length (text);
-	uint32_t kept = length <= max_chars ? length : max_chars > 3 ? max_chars - 3 : 0;
+	uint32_t kept = length <= max_chars ? length : (max_chars > 3 ? max_chars - 3 : 0);
 	for (uint32_t i = 0; i < kept; i++)
 		line_add_char (line, text[i]);
 	if (length > max_chars)
@@ -290,7 +290,7 @@ static void line_add_decimal (Line *line, uint32_t value)
 }
 
 static void draw_string (const Canvas *canvas, const Style *style, int32_t x, int32_t y, const char *text,
-	uint32_t color)
+			 uint32_t color)
 {
 	for (uint32_t i = 0; text[i]; i++)
 		draw_glyph (canvas, style, x + i * glyph_width (style), y, text[i], color);
@@ -303,7 +303,7 @@ static uint32_t columns_between (const Style *style, int32_t x, int32_t right)
 
 /* One line, shortened with "..." when it does not fit */
 static void draw_text (const Canvas *canvas, const Style *style, int32_t x, int32_t y, int32_t right,
-	const char *text, uint32_t color)
+		       const char *text, uint32_t color)
 {
 	Line fitted;
 	line_clear (&fitted);
@@ -313,7 +313,7 @@ static void draw_text (const Canvas *canvas, const Style *style, int32_t x, int3
 
 /* Spleen has no bold, so text is drawn twice, a pixel apart */
 static void draw_bold (const Canvas *canvas, const Style *style, int32_t x, int32_t y, int32_t right,
-	const char *text, uint32_t color)
+		       const char *text, uint32_t color)
 {
 	draw_text (canvas, style, x, y, right - 1, text, color);
 	draw_text (canvas, style, x + 1, y, right, text, color);
@@ -408,7 +408,7 @@ static FrameColumns measure_frames (const CrashReport *report, uint32_t shown, u
 }
 
 static void draw_frame_row (const Layout *layout, Box box, int32_t y, const Frame *frame, int highlighted,
-	FrameColumns widths)
+			    FrameColumns widths)
 {
 	const Canvas *canvas = layout->canvas;
 	const Style *body = &layout->body;
@@ -421,7 +421,7 @@ static void draw_frame_row (const Layout *layout, Box box, int32_t y, const Fram
 	if (highlighted)
 		draw_string (canvas, body, x, y, ">", VALUE);
 	draw_string (canvas, body, x + FRAME_GUTTER * glyph_width (body), y, label.data,
-		highlighted ? VALUE : frame->system ? MUTED : TEXT);
+		     highlighted ? VALUE : (frame->system ? MUTED : TEXT));
 	draw_string (canvas, body, x + (FRAME_GUTTER + widths.label + 2) * glyph_width (body), y, module.data, MUTED);
 }
 
@@ -470,7 +470,7 @@ static void draw_stack (const Layout *layout, Box box, const CrashReport *report
 		draw_frame_row (layout, box, y + i * line_height (body), &report->frames[i], (int) i == highlighted, widths);
 	if (shown < report->frame_total && rows)
 		draw_more (layout, x + FRAME_GUTTER * glyph_width (body), y + shown * line_height (body),
-			report->frame_total - shown, " more");
+			   report->frame_total - shown, " more");
 }
 
 static void draw_raw (const Layout *layout, Box box, const CrashReport *report)
@@ -698,7 +698,7 @@ static int is_digit (char c)
 static int has_uptime (const char *l, uint32_t length)
 {
 	return length >= 13 && is_digit (l[0]) && is_digit (l[1]) && is_digit (l[3]) && is_digit (l[6]) && is_digit (l[9])
-		&& l[12] == ':';
+	       && l[12] == ':';
 }
 
 /* Skips the "00;00;55;914: " uptime that starts most syslog lines */
@@ -776,7 +776,7 @@ static void parse_frame (const char *location, uint32_t length, uint32_t address
 		if (location[i] == '+' && starts_with (location + i + 1, length - i - 1, "0x"))
 			plus = i;
 	}
-	uint32_t module_end = bar >= 0 ? (uint32_t) bar : plus >= 0 ? (uint32_t) plus : length;
+	uint32_t module_end = bar >= 0 ? (uint32_t) bar : (plus >= 0 ? (uint32_t) plus : length);
 	uint32_t function_end = plus >= 0 ? (uint32_t) plus : length;
 	frame->address = address;
 	frame->has_offset = 0;
@@ -979,7 +979,7 @@ static void parse_context (const char *text, uint32_t context, uint32_t end, Cra
 		/* The kernel can insert diagnostic banners between the cause and context. */
 		for (uint32_t checked = 0; checked < 16; checked++) {
 			if (starts_with (candidate, candidate_length, "--Proc")
-				|| find_after (candidate, candidate_length, "COS encountered unrecoverable") >= 0)
+			    || find_after (candidate, candidate_length, "COS encountered unrecoverable") >= 0)
 				break;
 			if (is_cause (candidate, candidate_length)) {
 				line = candidate;
