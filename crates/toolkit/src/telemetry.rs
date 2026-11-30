@@ -86,11 +86,13 @@ impl History {
         let mut segments = Vec::new();
         let mut current = Vec::new();
         let mut previous = None;
+
         for sample in &self.samples {
             let age = now.saturating_duration_since(sample.at).as_secs_f32();
             if age > WINDOW_SECONDS {
                 continue;
             }
+
             if let Some(value) = metric.value(*sample) {
                 if previous.is_some_and(|at| {
                     sample.at.saturating_duration_since(at) > std::time::Duration::from_secs(10)
@@ -102,11 +104,14 @@ impl History {
             } else if !current.is_empty() {
                 segments.push(std::mem::take(&mut current));
             }
+
             previous = Some(sample.at);
         }
+
         if !current.is_empty() {
             segments.push(current);
         }
+
         segments
     }
     pub fn chart(&self, metric: Metric, now: Instant) -> impl IntoElement {
@@ -117,6 +122,7 @@ impl History {
         } else {
             format!("{span:.0} s ago")
         };
+
         let maximum = if metric.binary() {
             1.
         } else {
@@ -128,11 +134,13 @@ impl History {
                 .mul_add(1.1, 0.)
                 .max(1.)
         };
+
         let top_label = if metric.binary() {
             "High / on".to_string()
         } else {
             format!("{maximum:.3}")
         };
+
         let bottom_label = if metric.binary() { "Low / off" } else { "0" };
         let binary = metric.binary();
         div()
@@ -167,6 +175,7 @@ impl History {
                                 let width = f32::from(bounds.size.width).max(1.);
                                 let height = (f32::from(bounds.size.height) - 8.).max(1.);
                                 let origin = point(bounds.left(), bounds.top() + px(4.));
+
                                 for fraction in [0., 0.5, 1.] {
                                     window.paint_quad(fill(
                                         Bounds::new(
@@ -176,14 +185,17 @@ impl History {
                                         theme::panel_hover(),
                                     ));
                                 }
+
                                 for segment in &segments {
                                     let mut path = PathBuilder::stroke(px(2.));
                                     let mut previous_y = None;
+
                                     for (index, (x, value)) in segment.iter().enumerate() {
                                         let position = point(
                                             origin.x + px(width * x),
                                             origin.y + px(height * (1. - value / maximum)),
                                         );
+
                                         if index == 0 {
                                             path.move_to(position);
                                         } else {
@@ -195,13 +207,16 @@ impl History {
                                             }
                                             path.line_to(position);
                                         }
+
                                         previous_y = Some(position.y);
                                     }
+
                                     if segment.len() > 1 {
                                         if let Ok(path) = path.build() {
                                             window.paint_path(path, theme::heading());
                                         }
                                     }
+
                                     if let Some((x, value)) = segment.last() {
                                         let marker = point(
                                             origin.x + px(width * x) - px(3.),
@@ -257,6 +272,7 @@ mod tests {
     fn graph_breaks_at_missing_data_and_uses_elapsed_time() {
         let now = Instant::now();
         let mut history = History::default();
+
         for (seconds, value) in [
             (100, Some(200_000_000)),
             (90, None),
@@ -265,6 +281,7 @@ mod tests {
         ] {
             history.push(sample(now - Duration::from_secs(seconds), value));
         }
+
         let segments = history.segments(Metric::BusClock, now);
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].len(), 1);
@@ -274,15 +291,18 @@ mod tests {
     fn graph_bounds_history_and_discards_old_samples() {
         let now = Instant::now();
         let mut history = History::default();
+
         for seconds in (0..100).rev() {
             history.push(sample(now - Duration::from_secs(seconds), Some(1)));
         }
+
         assert_eq!(history.len(), CAPACITY);
         assert!(
             history
                 .segments(Metric::BusClock, now + Duration::from_secs(121))
                 .is_empty()
         );
+
         history.clear();
         assert_eq!(history.len(), 0);
     }
@@ -293,6 +313,7 @@ mod tests {
         assert_eq!(Metric::FanMode.value(value), None);
         value.fan_mode = Some(1);
         assert_eq!(Metric::FanMode.value(value), Some(1.));
+
         assert_eq!(word(&[0x0e, 0xd1, 0xb7, 0x68], 0), Some(248_625_000));
         assert_eq!(word(&[0; 3], 0), None);
     }

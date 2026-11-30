@@ -43,9 +43,11 @@ impl Splitter {
             .map(str::to_string)
             .collect();
         self.partial = lines.pop().unwrap_or_default();
+
         if self.partial.chars().count() > MAX_LINE {
             lines.push(std::mem::take(&mut self.partial));
         }
+
         lines.retain(|line| !line.is_empty());
         lines
     }

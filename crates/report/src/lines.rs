@@ -37,11 +37,13 @@ fn strip_uptime(piece: &str) -> Line<'_> {
             text: piece,
         };
     }
+
     let skip = if piece.as_bytes().get(UPTIME_LENGTH) == Some(&b' ') {
         UPTIME_LENGTH + 1
     } else {
         UPTIME_LENGTH
     };
+
     Line {
         uptime: Some(piece[..8].replace(';', ":")),
         text: &piece[skip..],

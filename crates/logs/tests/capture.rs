@@ -27,17 +27,20 @@ fn temp() -> std::path::PathBuf {
             .unwrap()
             .as_nanos()
     ));
+
     std::fs::create_dir_all(&p).unwrap();
     p
 }
 fn wait_for(path: &std::path::Path, contains: &str) {
     let until = Instant::now() + Duration::from_secs(2);
+
     while Instant::now() < until {
         if std::fs::read_to_string(path).is_ok_and(|s| s.contains(contains)) {
             return;
         }
         thread::sleep(Duration::from_millis(10));
     }
+
     panic!("{} did not contain {contains:?}", path.display());
 }
 
@@ -84,6 +87,7 @@ fn foreign_udp_is_filtered_and_selected_source_is_logged() {
             .unwrap()
             .contains("FOREIGN")
     );
+
     cap.stop();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -110,6 +114,7 @@ fn stopping_during_udp_flood_is_prompt_and_releases_sockets() {
     let ports = cap.ports();
     let running = Arc::new(AtomicBool::new(true));
     let sender_running = running.clone();
+
     let sender = thread::spawn(move || {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket
@@ -119,6 +124,7 @@ fn stopping_during_udp_flood_is_prompt_and_releases_sockets() {
             let _ = socket.send_to(b"flood\n", ("127.0.0.1", ports.program));
         }
     });
+
     thread::sleep(Duration::from_millis(50));
     running.store(false, Ordering::Release);
     let start = Instant::now();
@@ -157,9 +163,11 @@ fn console_commands_are_bounded_and_follow_the_tcp_connection() {
 
     let dir = temp();
     let (event_tx, event_rx) = std::sync::mpsc::channel();
+
     let sink = Arc::new(move |event| {
         let _ = event_tx.send(event);
     });
+
     let mut cap = capture(config(&dir), sink).unwrap();
     assert!(!cap.send_command("help"));
 
@@ -167,6 +175,7 @@ fn console_commands_are_bounded_and_follow_the_tcp_connection() {
     peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let connected_until = Instant::now() + Duration::from_secs(2);
     let mut saw_connected = false;
+
     while Instant::now() < connected_until {
         if matches!(
             event_rx.recv_timeout(Duration::from_millis(50)),
@@ -178,6 +187,7 @@ fn console_commands_are_bounded_and_follow_the_tcp_connection() {
             break;
         }
     }
+
     assert!(saw_connected, "capture did not report its TCP connection");
     assert!(!cap.send_command(""));
     assert!(!cap.send_command("help\nquit"));
@@ -198,6 +208,7 @@ fn console_commands_are_bounded_and_follow_the_tcp_connection() {
 
     let disconnected_until = Instant::now() + Duration::from_secs(2);
     let mut saw_disconnected = false;
+
     while Instant::now() < disconnected_until {
         if matches!(
             event_rx.recv_timeout(Duration::from_millis(50)),
@@ -209,6 +220,7 @@ fn console_commands_are_bounded_and_follow_the_tcp_connection() {
             break;
         }
     }
+
     assert!(
         saw_disconnected,
         "capture did not report its TCP disconnect"

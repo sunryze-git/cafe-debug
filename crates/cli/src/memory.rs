@@ -132,11 +132,14 @@ pub fn parse_thread(address: u32, bytes: &[u8]) -> Option<Thread> {
     if bytes.len() != THREAD_SIZE as usize {
         return None;
     }
+
     let state = state_name(bytes[0x324])?;
     let priority = word(bytes, 0x32c) as i32;
+
     if !(0..=127).contains(&priority) {
         return None;
     }
+
     Some(Thread {
         address,
         state,
@@ -162,6 +165,7 @@ pub fn thread_name(name: u32, mut read: impl FnMut(u32, u32) -> Result<Vec<u8>, 
     if !(EFFECTIVE_START..EFFECTIVE_END).contains(&name) {
         return format!("<{name:#010x}>");
     }
+
     match read(name + EFFECTIVE_TO_PHYSICAL, NAME_LENGTH) {
         Ok(bytes) => {
             let text = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
@@ -194,6 +198,7 @@ pub fn format_thread(thread: &Thread, name: &str, with_context: bool) -> String 
         thread.stack_end,
         thread.stack_start,
     );
+
     if with_context {
         let context = &thread.context;
         line.push_str(&format!(
@@ -204,6 +209,7 @@ pub fn format_thread(thread: &Thread, name: &str, with_context: bool) -> String 
             line.push_str("  (no OSContxt tag)");
         }
     }
+
     line
 }
 
@@ -214,6 +220,7 @@ pub fn threads(client: &mut Client, options: &ThreadsOptions) -> Result<(), Stri
             .map_err(|error| old_agent("threads", error))
     })?;
     let mut shown = 0;
+
     for address in &addresses {
         // A hit within 0x6a0 bytes of a range end cannot be a whole OSThread, and its read is refused
         let bytes = match client.read_memory(*address, THREAD_SIZE) {
@@ -228,6 +235,7 @@ pub fn threads(client: &mut Client, options: &ThreadsOptions) -> Result<(), Stri
         let Some(thread) = parse_thread(*address, &bytes) else {
             continue;
         };
+
         let name = thread_name(thread.name, |address, length| {
             client
                 .read_memory(address, length)
@@ -236,10 +244,12 @@ pub fn threads(client: &mut Client, options: &ThreadsOptions) -> Result<(), Stri
         println!("{}", format_thread(&thread, &name, options.context));
         shown += 1;
     }
+
     eprintln!(
         "{shown} threads ({} tag hits, the rest were not OSThreads)",
         addresses.len()
     );
+
     Ok(())
 }
 
@@ -298,16 +308,19 @@ mod tests {
             bytes[0x324] = state;
             assert_eq!(parse_thread(0, &bytes), None, "state {state}");
         }
+
         for priority in [-1i32, 128, i32::MIN, i32::MAX] {
             let mut bytes = thread_bytes();
             bytes[0x32c..0x330].copy_from_slice(&priority.to_be_bytes());
             assert_eq!(parse_thread(0, &bytes), None, "priority {priority}");
         }
+
         for priority in [0i32, 127] {
             let mut bytes = thread_bytes();
             bytes[0x32c..0x330].copy_from_slice(&priority.to_be_bytes());
             assert!(parse_thread(0, &bytes).is_some(), "priority {priority}");
         }
+
         assert_eq!(parse_thread(0, &thread_bytes()[..0x100]), None);
     }
 
@@ -319,6 +332,7 @@ mod tests {
             line.ends_with("srr0 0x02000020  lr 0x02000010  r1 0x12345678"),
             "{line}"
         );
+
         let mut bytes = thread_bytes();
         bytes[..8].fill(0);
         let thread = parse_thread(0x5012_3000, &bytes).unwrap();
@@ -333,12 +347,14 @@ mod tests {
     #[test]
     fn a_name_in_the_application_area_is_read_at_the_physical_address() {
         let mut asked = Vec::new();
+
         let name = thread_name(0x1009_8d28, |address, length| {
             asked.push((address, length));
             let mut bytes = b"Core 1 idle\0garbage".to_vec();
             bytes.resize(64, 0xaa);
             Ok(bytes)
         });
+
         assert_eq!(name, "\"Core 1 idle\"");
         assert_eq!(asked, [(0x5009_8d28, 64)]);
     }
@@ -355,6 +371,7 @@ mod tests {
             let name = thread_name(pointer, |_, _| panic!("no read expected"));
             assert_eq!(name, format!("<{pointer:#010x}>"));
         }
+
         assert_eq!(
             thread_name(0x1000_0000, |_, _| Err("refused".into())),
             "<0x10000000 unreadable>"
@@ -364,6 +381,7 @@ mod tests {
     #[test]
     fn a_range_is_scanned_in_chunks_that_resume_before_the_stop() {
         let mut calls = Vec::new();
+
         let found = find_threads(0x5000_0000, 0x5900_0000, |start, end, max| {
             calls.push((start, end, max));
             Ok(match calls.len() {
@@ -382,6 +400,7 @@ mod tests {
             })
         })
         .unwrap();
+
         assert_eq!(
             calls,
             [
@@ -396,6 +415,7 @@ mod tests {
     #[test]
     fn a_scan_that_stops_at_the_count_continues_from_next() {
         let mut starts = Vec::new();
+
         let found = find_threads(0x5000_0000, 0x5000_8000, |start, end, _| {
             starts.push(start);
             Ok(if starts.len() == 1 {

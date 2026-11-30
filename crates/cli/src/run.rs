@@ -8,8 +8,10 @@ pub fn run(console: &str, options: RunOptions) -> Result<u8, String> {
         result.outcome,
         result.out.display()
     );
+
     if let Some(error) = result.error {
         eprintln!("{error}");
     }
+
     Ok(result.exit_code)
 }

@@ -84,12 +84,14 @@ impl CrashView {
     /// A nonzero live crash ends the recorded view.
     pub fn set_crash(&mut self, number: u32, text: &str, cx: &mut Context<Self>) {
         self.shown = (number > 0).then(|| self.show(text));
+
         if number > 0 {
             self.recorded = None;
             self.raw = false;
             self.more_actions = false;
             self.action_status = None;
         }
+
         cx.notify();
     }
 
@@ -100,6 +102,7 @@ impl CrashView {
             label,
             shown: self.show(text),
         });
+
         self.raw = false;
         self.more_actions = false;
         self.action_status = None;
@@ -124,6 +127,7 @@ impl CrashView {
         } else {
             readable_report(shown)
         };
+
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.action_status = Some((
             if raw {
@@ -144,14 +148,17 @@ impl CrashView {
         } else {
             readable_report(shown)
         };
+
         let filename = if raw {
             "crash-report-raw.txt"
         } else {
             "crash-report.txt"
         };
+
         let receiver = cx.prompt_for_new_path(Path::new("."), Some(filename));
         self.action_status = Some(("Choose where to save the report".to_string(), false));
         cx.notify();
+
         cx.spawn(async move |this, cx| {
             let result = match receiver.await {
                 Ok(Ok(Some(path))) => {
@@ -173,6 +180,7 @@ impl CrashView {
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(_) => Err("The save dialog closed unexpectedly".to_string()),
             };
+
             let _ = this.update(cx, |view, cx| {
                 view.action_status = Some(match result {
                     Ok(path) => (format!("Saved {}", path.display()), false),
@@ -193,6 +201,7 @@ impl CrashView {
             multiple: false,
             prompt: Some("Open Wii U crash log".into()),
         });
+
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(paths))) => {
                 if let Some(path) = paths.into_iter().next() {
@@ -241,6 +250,7 @@ impl CrashView {
                 if generation != view.import_generation {
                     return;
                 }
+
                 match result {
                     Ok(imported) => {
                         let filename = path
@@ -253,6 +263,7 @@ impl CrashView {
                             sources: locate(view.symbols.as_ref(), &imported.report),
                             report: imported.report,
                         };
+
                         view.recorded = Some(Recorded { label, shown });
                         view.raw = false;
                         view.more_actions = false;
@@ -263,6 +274,7 @@ impl CrashView {
                             Some((format!("Could not open report: {error}"), true));
                     }
                 }
+
                 cx.notify();
             });
         })
@@ -274,17 +286,20 @@ impl CrashView {
         let path = path.trim();
         self.symbols = None;
         self.symbols_error = None;
+
         if !path.is_empty() {
             match Symbols::load(Path::new(path)) {
                 Ok(symbols) => self.symbols = Some(symbols),
                 Err(error) => self.symbols_error = Some(error),
             }
         }
+
         let symbols = self.symbols.as_ref();
         let recorded = self.recorded.as_mut().map(|recorded| &mut recorded.shown);
         for shown in self.shown.iter_mut().chain(recorded) {
             shown.sources = locate(symbols, &shown.report);
         }
+
         cx.notify();
     }
 
@@ -301,9 +316,11 @@ fn read_imported_report(path: &Path) -> Result<ImportedReport, String> {
     if !metadata.is_file() {
         return Err("the selected path is not a regular file".into());
     }
+
     if metadata.len() > MAX_IMPORT_SIZE {
         return Err("the report is larger than 1 MiB".into());
     }
+
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|error| error.to_string())?
@@ -313,14 +330,17 @@ fn read_imported_report(path: &Path) -> Result<ImportedReport, String> {
     if bytes.len() as u64 > MAX_IMPORT_SIZE {
         return Err("the report is larger than 1 MiB".into());
     }
+
     let text = String::from_utf8(bytes).map_err(|_| "the report is not UTF-8 text".to_string())?;
     if text.trim().is_empty() {
         return Err("the report file is empty".into());
     }
+
     if text.contains("COS encountered unrecoverable") {
         let report = Report::parse(&text);
         return Ok(ImportedReport { text, report });
     }
+
     Err("choose a raw Wii U crash log such as crash.txt or a .log file".into())
 }
 
@@ -336,21 +356,26 @@ fn readable_report(shown: &Shown) -> String {
         text.push_str(&detail);
         text.push('\n');
     }
+
     if !report.program.is_empty() {
         text.push_str(&format!("Program: {}\n", report.program));
     }
+
     if report.kind != Kind::Fatal {
         text.push_str(&format!(
             "Thread: {}\nCore: {}\n",
             report.process, report.core
         ));
     }
+
     if !report.uptime.is_empty() {
         text.push_str(&format!("Uptime: {}\n", report.uptime));
     }
+
     if let Some(count) = report.crash_count {
         text.push_str(&format!("Crash: #{count}\n"));
     }
+
     if report.kind == Kind::Fatal {
         if !report.log.is_empty() {
             text.push_str("\nLog\n");
@@ -361,11 +386,13 @@ fn readable_report(shown: &Shown) -> String {
         }
         return text;
     }
+
     if !report.frames.is_empty() {
         let labels: Vec<_> = report.frames.iter().map(Frame::label).collect();
         let width = labels.iter().map(String::len).max().unwrap_or(0);
         text.push_str("\nStack trace\n");
         let highlighted = report.first_program_frame();
+
         for (index, (frame, label)) in report.frames.iter().zip(labels).enumerate() {
             let marker = if Some(index) == highlighted { '>' } else { ' ' };
             text.push_str(&format!("{marker} {label:<width$}  {}", frame.module));
@@ -377,8 +404,10 @@ fn readable_report(shown: &Shown) -> String {
     } else {
         text.push_str("\nNo stack trace\n");
     }
+
     if let Some(registers) = &report.registers {
         text.push_str("\nRegisters\n");
+
         for row in 0..16 {
             text.push_str(&format!(
                 "r{row:<2} {:08x}   r{:<2} {:08x}\n",
@@ -388,6 +417,7 @@ fn readable_report(shown: &Shown) -> String {
             ));
         }
     }
+
     text
 }
 
@@ -420,6 +450,7 @@ fn header_text(shown: &Shown) -> Div {
             .font_family(theme::data_font())
             .text_size(theme::data_size())
     };
+
     let detail = report.detail();
     if !detail.is_empty() {
         block = block.child(
@@ -429,6 +460,7 @@ fn header_text(shown: &Shown) -> Div {
                 .child(detail),
         );
     }
+
     if let (Some(index), Some(place)) = (report.place_index(), report.place()) {
         let mut row = data()
             .flex()
@@ -438,8 +470,10 @@ fn header_text(shown: &Shown) -> Div {
         if let Some(source) = source_text(&shown.sources, index) {
             row = row.child(div().text_color(theme::cat()).child(source));
         }
+
         block = block.child(row);
     }
+
     if !report.program.is_empty() {
         block = block.child(
             data()
@@ -447,6 +481,7 @@ fn header_text(shown: &Shown) -> Div {
                 .child(format!("Program {}", report.program)),
         );
     }
+
     if report.kind != Kind::Fatal {
         block = block.child(
             data()
@@ -454,6 +489,7 @@ fn header_text(shown: &Shown) -> Div {
                 .child(format!("Thread {}   Core {}", report.process, report.core)),
         );
     }
+
     if !report.uptime.is_empty() {
         block = block.child(
             data()
@@ -461,6 +497,7 @@ fn header_text(shown: &Shown) -> Div {
                 .child(format!("Uptime {}", report.uptime)),
         );
     }
+
     block
 }
 
@@ -472,6 +509,7 @@ fn frame_row(shown: &Shown, index: usize, frame: &Frame, highlighted: bool) -> D
     } else {
         theme::text()
     };
+
     let mut row = div()
         .flex()
         .gap_3()
@@ -487,6 +525,7 @@ fn frame_row(shown: &Shown, index: usize, frame: &Frame, highlighted: bool) -> D
     if let Some(source) = source_text(&shown.sources, index) {
         row = row.child(div().text_color(theme::cat()).child(source));
     }
+
     row
 }
 
@@ -494,12 +533,15 @@ fn stack_panel(shown: &Shown) -> impl IntoElement {
     let frames = &shown.report.frames;
     let highlighted = shown.report.first_program_frame();
     let mut rows = div().flex().flex_col();
+
     if frames.is_empty() {
         rows = rows.child(div().text_color(theme::muted()).child("No stack trace"));
     }
+
     for (index, frame) in frames.iter().enumerate() {
         rows = rows.child(frame_row(shown, index, frame, Some(index) == highlighted));
     }
+
     panel("Stack trace").flex_1().child(rows)
 }
 
@@ -529,6 +571,7 @@ fn registers_panel(registers: &[u32; 32]) -> impl IntoElement {
                     .child(format!("{:08x}", registers[number]))
             }))
     };
+
     panel("Registers")
         .flex_none()
         .child(div().flex().gap_6().child(column(0)).child(column(16)))
@@ -542,9 +585,11 @@ fn parsed(shown: &Shown, scroll: &ScrollHandle, scrollbar: &Scrollbar) -> impl I
     } else {
         panels.child(stack_panel(shown).into_any_element())
     };
+
     if let Some(registers) = &report.registers {
         panels = panels.child(registers_panel(registers));
     }
+
     div()
         .relative()
         .flex_1()
@@ -602,6 +647,7 @@ fn raw_text(text: &str, scroll: &ScrollHandle, scrollbar: &Scrollbar) -> impl In
 impl Render for CrashView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut notes = div().flex().flex_col().gap_1();
+
         if let Some(error) = &self.symbols_error {
             notes = notes.child(
                 div()
@@ -611,6 +657,7 @@ impl Render for CrashView {
                     .child("The program's ELF could not be read"),
             );
         }
+
         let view = div().relative().flex().flex_col().size_full().gap_3();
         let Some(shown) = self.current() else {
             let status = self.action_status.as_ref().map(|(text, failed)| {
@@ -624,6 +671,7 @@ impl Render for CrashView {
                     })
                     .child(text.clone())
             });
+
             return view
                 .child(notes)
                 .child(
@@ -642,6 +690,7 @@ impl Render for CrashView {
                 .when_some(status, |view, status| view.child(status))
                 .child(widgets::empty_state("No crash report loaded"));
         };
+
         let open_report = button("open-report", "Open crash log")
             .on_click(cx.listener(|view, _, _, cx| view.choose_report(cx)));
         let body = if self.raw {
@@ -649,6 +698,7 @@ impl Render for CrashView {
         } else {
             parsed(shown, &self.report_scroll, &self.report_scrollbar).into_any_element()
         };
+
         let toggle_actions = button(
             "crash-more-actions",
             if self.more_actions {
@@ -661,6 +711,7 @@ impl Render for CrashView {
             view.more_actions = !view.more_actions;
             cx.notify();
         }));
+
         let actions = div()
             .flex()
             .flex_wrap()
@@ -706,6 +757,7 @@ impl Render for CrashView {
                     })),
                 )
             });
+
         let status = self.action_status.as_ref().map(|(text, failed)| {
             div()
                 .id("crash-action-status")
@@ -717,6 +769,7 @@ impl Render for CrashView {
                 })
                 .child(text.clone())
         });
+
         view.when_some(self.recorded.as_ref(), |view, recorded| {
             view.child(notice_bar(recorded.label.clone()).child(
                 button("live-crash", "Back to live").on_click(cx.listener(|view, _, _, cx| {

@@ -91,6 +91,7 @@ fn lamp(lamps: [Lamp; 3], extent: f32) -> impl IntoElement {
             a: 1.,
         }
     };
+
     div()
         .flex_none()
         .size(px(extent))
@@ -186,11 +187,13 @@ fn value_text(attribute: BspAttribute, bytes: &[u8]) -> String {
             other => format!("0x{other:08x}"),
         };
     }
+
     if attribute.id() == 12 && bytes.len() == 16 {
         let cores = u32::from_be_bytes(bytes[..4].try_into().unwrap());
         let active = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
         return format!("{cores} cores, active mask 0x{active:08x}");
     }
+
     bytes
         .chunks(4)
         .map(|word| {
@@ -229,6 +232,7 @@ impl HardwareView {
 
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         self.connected = connected;
+
         if connected {
             self.message = "Waiting for the first reading…".into();
             if self.active {
@@ -237,6 +241,7 @@ impl HardwareView {
         } else {
             self.generation = self.generation.wrapping_add(1);
             self.led_generation = self.led_generation.wrapping_add(1);
+
             self.tracking = false;
             self.telemetry_cycle = false;
             self.history.clear();
@@ -244,10 +249,12 @@ impl HardwareView {
             self.reading = false;
             self.pulse_busy = false;
             self.ticket = None;
+
             self.values.clear();
             self.message = "Connect to a console to monitor its hardware".into();
             self.led_message.clear();
         }
+
         cx.notify();
     }
 
@@ -256,7 +263,9 @@ impl HardwareView {
         if self.active == active {
             return;
         }
+
         self.active = active;
+
         if active {
             self.start(cx);
         } else if self.tracking {
@@ -266,6 +275,7 @@ impl HardwareView {
             self.remaining.clear();
             self.reading = false;
         }
+
         cx.notify();
     }
 
@@ -288,7 +298,9 @@ impl HardwareView {
                 return;
             }
         }
+
         self.reading = false;
+
         if self.telemetry_cycle {
             let read = |id, offset| {
                 self.values
@@ -296,6 +308,7 @@ impl HardwareView {
                     .and_then(|value| value.as_ref().ok())
                     .and_then(|bytes| word(bytes, offset))
             };
+
             self.history.push(Sample {
                 at: Instant::now(),
                 bus_hz: read(17, 0),
@@ -303,8 +316,10 @@ impl HardwareView {
                 fan_mode: read(18, 0),
                 fan_power: read(19, 0),
             });
+
             self.telemetry_cycle = false;
         }
+
         if self.tracking {
             let samples = self.history.len();
             self.message = format!(
@@ -312,6 +327,7 @@ impl HardwareView {
                 SAMPLE_INTERVAL.as_secs(),
                 if samples == 1 { "sample" } else { "samples" }
             );
+
             let generation = self.generation;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SAMPLE_INTERVAL).await;
@@ -323,6 +339,7 @@ impl HardwareView {
             })
             .detach();
         }
+
         cx.notify();
     }
 
@@ -364,6 +381,7 @@ impl HardwareView {
         if !self.connected || self.pulse_busy {
             return;
         }
+
         self.pulse_busy = true;
         self.ticket = None;
         self.led_message = "Sending…".into();
@@ -372,6 +390,7 @@ impl HardwareView {
             color: u32::from(led_value(self.led_choice)),
             duration_ms: self.hold_ms,
         });
+
         cx.notify();
     }
 
@@ -379,11 +398,13 @@ impl HardwareView {
         let Some(ticket) = self.ticket.filter(|_| self.connected && self.pulse_busy) else {
             return;
         };
+
         self.led_message = "Restoring the original value…".into();
         self.connection.send(Request::RestoreLed {
             id: self.led_generation,
             ticket,
         });
+
         cx.notify();
     }
 
@@ -391,6 +412,7 @@ impl HardwareView {
         if id != self.led_generation || !self.connected {
             return;
         }
+
         match result {
             Ok(ticket) => {
                 self.ticket = Some(ticket);
@@ -399,6 +421,7 @@ impl HardwareView {
             }
             Err(error) => {
                 self.pulse_busy = false;
+
                 let legacy = matches!(led_value(self.led_choice), 0x20 | 0x08 | 0x28);
                 self.led_message = if legacy && self.hold_ms != 0 {
                     format!("The console did not accept the LED value. {error}")
@@ -409,6 +432,7 @@ impl HardwareView {
                 };
             }
         }
+
         cx.notify();
     }
 
@@ -416,6 +440,7 @@ impl HardwareView {
         if id != self.led_generation || !self.connected {
             return;
         }
+
         if let Err(error) = result {
             self.led_message = format!(
                 "Restoring early needs a newer agent. A timed value still goes back on its own when the time runs out. {error}"
@@ -439,6 +464,7 @@ impl HardwareView {
         if id != self.led_generation || !self.connected {
             return;
         }
+
         match result {
             Ok(status) => {
                 if self.ticket.is_some_and(|ticket| ticket != status.ticket) {
@@ -447,8 +473,10 @@ impl HardwareView {
                     cx.notify();
                     return;
                 }
+
                 let pending = matches!(status.state, BspLedState::Queued | BspLedState::Active);
                 self.pulse_busy = pending;
+
                 self.led_message = match status.state {
                     BspLedState::Idle => String::new(),
                     BspLedState::Queued => "Queued".into(),
@@ -472,6 +500,7 @@ impl HardwareView {
                             .into()
                     }
                 };
+
                 if pending {
                     let generation = self.led_generation;
                     cx.spawn(async move |this, cx| {
@@ -495,6 +524,7 @@ impl HardwareView {
                 self.led_message = format!("Could not read the status of the LED request. {error}");
             }
         }
+
         cx.notify();
     }
 
@@ -502,8 +532,10 @@ impl HardwareView {
         let current = self.current_led();
         let choice = self.led_choice;
         let mut rows = div().flex().flex_col().gap_2();
+
         for (index, &(name, ..)) in COLOURS.iter().enumerate() {
             let mut modes = segments();
+
             for (mode_index, (mode, label)) in
                 [(Lamp::Off, "Off"), (Lamp::On, "On"), (Lamp::Blink, "Blink")]
                     .into_iter()
@@ -521,6 +553,7 @@ impl HardwareView {
                     })),
                 );
             }
+
             rows = rows.child(
                 div()
                     .flex()
@@ -530,7 +563,9 @@ impl HardwareView {
                     .child(modes),
             );
         }
+
         let mut holds = segments();
+
         for (index, (label, ms)) in HOLDS.into_iter().enumerate() {
             holds = holds.child(
                 segment(("led-hold", index), label, self.hold_ms == ms).on_click(cx.listener(
@@ -541,6 +576,7 @@ impl HardwareView {
                 )),
             );
         }
+
         let set = primary_button("led-set", "Set LED");
         let restore = button("led-restore", "Restore original");
         let can_set = self.connected && !self.pulse_busy;
@@ -567,6 +603,8 @@ impl HardwareView {
                         )),
                 )
         };
+
+        let led_note = "The LED goes back to its original value when the time runs out or when you choose Restore original. A crash replaces it with the crash pattern. The bit meanings come from wiiubrew and have not been checked on a console yet.";
         panel("Notification LED")
             .gap_3()
             .child(
@@ -616,7 +654,7 @@ impl HardwareView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("The LED goes back to its original value when the time runs out or when you choose Restore original. A crash replaces it with the crash pattern. The bit meanings come from wiiubrew and have not been checked on a console yet."),
+                    .child(led_note),
             )
     }
 }
@@ -672,6 +710,7 @@ impl Render for HardwareView {
             })
             .unwrap_or_else(|| "Not read".into());
         let mut metrics = segments();
+
         for (index, (metric, name)) in [
             (Metric::BusClock, "Bus clock"),
             (Metric::TimerClock, "Timer reference"),
@@ -690,13 +729,16 @@ impl Render for HardwareView {
                 ),
             );
         }
+
         let mut rows = div().flex().flex_col();
+
         for attribute in BspAttribute::ALL {
             let (value, color) = match self.values.get(&attribute.id()) {
                 Some(Ok(bytes)) => (value_text(attribute, bytes), theme::text()),
                 Some(Err(error)) => (error.clone(), theme::nose()),
                 None => ("Not read".into(), theme::muted()),
             };
+
             rows = rows.child(
                 div()
                     .flex()
@@ -719,6 +761,7 @@ impl Render for HardwareView {
                     ),
             );
         }
+
         let details = button(
             "hardware-details",
             if self.details {
@@ -731,6 +774,7 @@ impl Render for HardwareView {
             view.details = !view.details;
             cx.notify();
         }));
+
         div()
             .flex()
             .flex_col()
@@ -797,6 +841,7 @@ mod tests {
         assert_eq!(led_value([Lamp::On, Lamp::On, Lamp::Off]), 0x28);
         assert_eq!(led_value([Lamp::Blink, Lamp::Blink, Lamp::Blink]), 0x3f);
         assert_eq!(led_value([Lamp::Off, Lamp::Off, Lamp::Off]), 0);
+
         for value in 0..=0x3f_u8 {
             let decoded = lamps(value);
             // A blink bit without its colour bit shows nothing, so only valid bytes round trip
@@ -807,6 +852,7 @@ mod tests {
                 assert_eq!(led_value(decoded), value);
             }
         }
+
         assert_eq!(describe(lamps(0x2c)), "Blue, Red blinking");
         assert_eq!(describe(lamps(0)), "Off");
     }

@@ -160,11 +160,13 @@ pub fn console_target(console: &str) -> String {
     if console.parse::<SocketAddr>().is_ok() {
         return console.to_string();
     }
+
     match console.parse::<IpAddr>() {
         Ok(IpAddr::V6(address)) => return format!("[{address}]:{DEFAULT_PORT}"),
         Ok(IpAddr::V4(address)) => return format!("{address}:{DEFAULT_PORT}"),
         Err(_) => {}
     }
+
     match console.rsplit_once(':') {
         Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
             console.to_string()
@@ -180,6 +182,7 @@ pub fn parse(
     let mut arguments = arguments.into_iter();
     let mut console = None;
     let mut words = Vec::new();
+
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--console" => {
@@ -212,6 +215,7 @@ pub fn parse(
             }
         }
     }
+
     let command = parse_command(words)?;
     let offline = match &command {
         Command::Help | Command::Bsp(BspCommand::List) => true,
@@ -223,6 +227,7 @@ pub fn parse(
         None if offline => String::new(),
         None => return Err("no console address: pass --console ADDR or set WIIU_CONSOLE".into()),
     };
+
     Ok(Options { console, command })
 }
 
@@ -230,6 +235,7 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
     let mut words = words.into_iter();
     let name = words.next().ok_or("no command given")?;
     let rest: Vec<String> = words.collect();
+
     match (name.as_str(), rest.as_slice()) {
         ("info", []) => Ok(Command::Info),
         ("regions", []) => Ok(Command::Regions),
@@ -401,12 +407,15 @@ fn parse_run(arguments: &[String]) -> Result<Command, String> {
 
     let timeout = timeout.unwrap_or(Duration::from_secs(60));
     let settle = settle.unwrap_or(Duration::from_secs(2));
+
     if timeout.is_zero() || timeout > Duration::from_secs(86_400) {
         return Err("--timeout must be greater than 0 and at most 86400 seconds".to_string());
     }
+
     if settle >= timeout {
         return Err("--settle must be less than --timeout".to_string());
     }
+
     Ok(Command::Run(RunOptions {
         program: PathBuf::from(program),
         until: until.ok_or("`run` needs --until TEXT")?,
@@ -426,6 +435,7 @@ fn parse_seconds(value: &str, option: &str) -> Result<Duration, String> {
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(format!("{option} must be finite nonnegative seconds"));
     }
+
     Ok(Duration::try_from_secs_f64(seconds).map_err(|_| format!("invalid {option} duration"))?)
 }
 
@@ -475,6 +485,7 @@ fn parse_launch(arguments: &[String]) -> Result<Command, String> {
         .filter(|value| !value.starts_with("--"))
         .ok_or("`launch` needs a program")?;
     let mut timeout = None;
+
     while let Some(option) = iterator.next() {
         match option.as_str() {
             "--timeout" => {
@@ -489,10 +500,13 @@ fn parse_launch(arguments: &[String]) -> Result<Command, String> {
             _ => return Err(format!("unknown option or extra argument `{option}`")),
         }
     }
+
     let timeout = timeout.unwrap_or(Duration::from_secs(60));
+
     if timeout.is_zero() || timeout > Duration::from_secs(600) {
         return Err("--timeout must be greater than 0 and at most 600 seconds".into());
     }
+
     Ok(Command::Launch {
         program: PathBuf::from(program),
         timeout,
@@ -502,6 +516,7 @@ fn parse_launch(arguments: &[String]) -> Result<Command, String> {
 fn parse_crash(arguments: &[String]) -> Result<Command, String> {
     let mut options = CrashOptions::default();
     let mut iterator = arguments.iter();
+
     while let Some(argument) = iterator.next() {
         match argument.as_str() {
             "--raw" => options.raw = true,
@@ -521,12 +536,14 @@ fn parse_crash(arguments: &[String]) -> Result<Command, String> {
             _ => return Err(format!("`crash` does not take `{argument}`")),
         }
     }
+
     Ok(Command::Crash(options))
 }
 
 fn parse_write(arguments: &[String]) -> Result<Command, String> {
     let mut words = Vec::new();
     let mut yes = false;
+
     for argument in arguments {
         match argument.as_str() {
             "--yes" if !yes => yes = true,
@@ -535,13 +552,17 @@ fn parse_write(arguments: &[String]) -> Result<Command, String> {
             _ => words.push(argument),
         }
     }
+
     let [address, hex] = words.as_slice() else {
         return Err("`write` takes an address and hex bytes".to_string());
     };
+
     let address = parse_number(address)?;
+
     if !address.is_multiple_of(4) {
         return Err("`write` needs a 4-byte aligned address".to_string());
     }
+
     Ok(Command::Write {
         address,
         bytes: parse_hex_bytes(hex)?,
@@ -554,9 +575,11 @@ fn parse_hex_bytes(text: &str) -> Result<Vec<u8>, String> {
     if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(format!("`{text}` is not a string of hex digits"));
     }
+
     if !(8..=128).contains(&text.len()) || !text.len().is_multiple_of(8) {
         return Err("hex bytes must be 8 to 128 digits, a multiple of 8 (whole words)".to_string());
     }
+
     Ok((0..text.len())
         .step_by(2)
         .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
@@ -568,6 +591,7 @@ fn parse_threads(arguments: &[String]) -> Result<Command, String> {
     let mut end = None;
     let mut context = false;
     let mut iterator = arguments.iter();
+
     while let Some(argument) = iterator.next() {
         match argument.as_str() {
             "--context" if !context => context = true,
@@ -588,14 +612,18 @@ fn parse_threads(arguments: &[String]) -> Result<Command, String> {
             _ => return Err(format!("`threads` does not take `{argument}`")),
         }
     }
+
     let start = start.unwrap_or(APP_AREA_START);
     let end = end.unwrap_or(APP_AREA_END);
+
     if !start.is_multiple_of(4) || !end.is_multiple_of(4) {
         return Err("`threads` needs 4-byte aligned addresses".to_string());
     }
+
     if end <= start {
         return Err("--end must be above --start".to_string());
     }
+
     Ok(Command::Threads(ThreadsOptions {
         start,
         end,
@@ -607,6 +635,7 @@ fn parse_read(arguments: &[String]) -> Result<Command, String> {
     let mut numbers = Vec::new();
     let mut out = None;
     let mut iterator = arguments.iter();
+
     while let Some(argument) = iterator.next() {
         if argument == "--out" {
             let path = iterator.next().ok_or("--out needs a file")?;
@@ -619,6 +648,7 @@ fn parse_read(arguments: &[String]) -> Result<Command, String> {
             numbers.push(argument);
         }
     }
+
     match numbers.as_slice() {
         [address, length] => Ok(Command::Read {
             address: parse_number(address)?,
@@ -719,6 +749,7 @@ mod tests {
                 file: Some("c.txt".into()),
             })
         );
+
         for line in [
             "crash extra",
             "crash --elf",
@@ -744,13 +775,16 @@ mod tests {
             parse_words("cpu", Some("console")).unwrap().command,
             Command::Cpu { seconds: 5 }
         );
+
         assert_eq!(
             parse_words("cpu 30", Some("console")).unwrap().command,
             Command::Cpu { seconds: 30 }
         );
+
         for bad in ["cpu 0", "cpu 3601", "cpu x", "cpu 1 2"] {
             assert!(parse_words(bad, Some("console")).is_err(), "{bad}");
         }
+
         assert_eq!(
             parse_words("regions", Some("console")).unwrap().command,
             Command::Regions
@@ -777,6 +811,7 @@ mod tests {
                 out: None
             }
         );
+
         assert_eq!(
             parse_words("read 0x80 16 --out dump.bin", Some("console"))
                 .unwrap()
@@ -787,6 +822,7 @@ mod tests {
                 out: Some("dump.bin".into())
             }
         );
+
         assert_eq!(
             parse_words("read --out dump.bin 128 0x10", Some("console"))
                 .unwrap()
@@ -810,6 +846,7 @@ mod tests {
                 yes: false
             }
         );
+
         assert_eq!(
             command("write 0x50098d28 D1E0D1E000112233 --yes"),
             Command::Write {
@@ -818,6 +855,7 @@ mod tests {
                 yes: true
             }
         );
+
         assert_eq!(
             command("write --yes 0x50000000 00000000"),
             Command::Write {
@@ -826,10 +864,13 @@ mod tests {
                 yes: true
             }
         );
+
         let longest = "ab".repeat(64);
+
         let Command::Write { bytes, .. } = command(&format!("write 0x50000000 {longest}")) else {
             panic!("not a write")
         };
+
         assert_eq!(bytes.len(), 64);
         for line in [
             "write",
@@ -847,6 +888,7 @@ mod tests {
         ] {
             assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }
+
         let too_long = "ab".repeat(68);
         assert!(parse_words(&format!("write 0x50000000 {too_long}"), Some("console")).is_err());
     }
@@ -862,6 +904,7 @@ mod tests {
                 context: false
             })
         );
+
         assert_eq!(
             command("threads --context --end 0x51000000 --start 0x50000000"),
             Command::Threads(ThreadsOptions {
@@ -870,6 +913,7 @@ mod tests {
                 context: true
             })
         );
+
         assert_eq!(
             command("threads --start 0x60000000"),
             Command::Threads(ThreadsOptions {
@@ -878,6 +922,7 @@ mod tests {
                 context: false
             })
         );
+
         for line in [
             "threads --start",
             "threads --end",
@@ -911,6 +956,7 @@ mod tests {
                 directory: "logs".into()
             })
         );
+
         for line in [
             "archive",
             "archive list x",
@@ -930,6 +976,7 @@ mod tests {
                 path: "/vol/external01".into()
             })
         );
+
         assert_eq!(
             parse_words("sd list /vol/external01/apps", Some("console"))
                 .unwrap()
@@ -938,6 +985,7 @@ mod tests {
                 path: "/vol/external01/apps".into()
             })
         );
+
         assert_eq!(
             parse_words("sd get /vol/external01/apps/a.rpx a.rpx", Some("console"))
                 .unwrap()
@@ -947,6 +995,7 @@ mod tests {
                 local: "a.rpx".into()
             })
         );
+
         for line in ["sd", "sd list a b", "sd get", "sd get remote", "sd other"] {
             assert!(parse_words(line, Some("console")).is_err(), "{line}");
         }
@@ -966,6 +1015,7 @@ mod tests {
                 attribute: BspAttribute::OsVersion
             })
         );
+
         assert_eq!(
             parse_words("bsp read Sys/osVer", Some("console"))
                 .unwrap()
@@ -974,6 +1024,7 @@ mod tests {
                 attribute: BspAttribute::OsVersion
             })
         );
+
         assert_eq!(
             parse_words("bsp read system_clock", Some("console"))
                 .unwrap()
@@ -982,6 +1033,7 @@ mod tests {
                 attribute: BspAttribute::SystemClock
             })
         );
+
         assert_eq!(
             parse_words("bsp read fan_mode", Some("console"))
                 .unwrap()
@@ -990,6 +1042,7 @@ mod tests {
                 attribute: BspAttribute::FanMode
             })
         );
+
         assert_eq!(
             parse_words("bsp read fan_power", Some("console"))
                 .unwrap()
@@ -998,6 +1051,7 @@ mod tests {
                 attribute: BspAttribute::FanPower
             })
         );
+
         assert_eq!(
             parse_words("bsp led pulse blue", Some("console"))
                 .unwrap()
@@ -1007,6 +1061,7 @@ mod tests {
                 duration_ms: 1000
             })
         );
+
         assert_eq!(
             parse_words("bsp led pulse purple 5000", Some("console"))
                 .unwrap()
@@ -1016,6 +1071,7 @@ mod tests {
                 duration_ms: 5000
             })
         );
+
         assert_eq!(
             parse_words("bsp led pulse orange hold", Some("console"))
                 .unwrap()
@@ -1025,6 +1081,7 @@ mod tests {
                 duration_ms: 0
             })
         );
+
         for (word, color) in [("0x3f", 0x3f), ("0x00", 0), ("12", 12)] {
             assert_eq!(
                 parse_words(&format!("bsp led pulse {word} 100"), Some("console"))
@@ -1036,6 +1093,7 @@ mod tests {
                 })
             );
         }
+
         assert_eq!(
             parse_words("bsp led restore 0x2a", Some("console"))
                 .unwrap()
@@ -1048,6 +1106,7 @@ mod tests {
                 .command,
             Command::Bsp(BspCommand::LedStatus)
         );
+
         for line in [
             "bsp read unknown",
             "bsp led pulse green",
@@ -1079,6 +1138,7 @@ mod tests {
                 timeout: Duration::from_secs(60),
             }
         );
+
         assert_eq!(
             parse_words("launch game.rpx --timeout 12.5", Some("console"))
                 .unwrap()
@@ -1088,6 +1148,7 @@ mod tests {
                 timeout: Duration::from_millis(12_500),
             }
         );
+
         for line in [
             "launch",
             "launch --timeout 2",
@@ -1148,6 +1209,7 @@ mod tests {
             Some("console".into()),
         )
         .unwrap();
+
         assert_eq!(
             options.command,
             Command::Run(RunOptions {

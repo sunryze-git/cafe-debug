@@ -3,6 +3,7 @@ const BYTES_PER_LINE: usize = 16;
 /// Lines of address, hexadecimal bytes and printable characters
 pub fn hex_dump(address: u32, bytes: &[u8]) -> String {
     let mut text = String::new();
+
     for (index, line) in bytes.chunks(BYTES_PER_LINE).enumerate() {
         let line_address = u64::from(address) + (index * BYTES_PER_LINE) as u64;
         text.push_str(&format!("{line_address:08x} "));
@@ -19,6 +20,7 @@ pub fn hex_dump(address: u32, bytes: &[u8]) -> String {
         text.extend(line.iter().map(|&byte| printable(byte)));
         text.push_str("|\n");
     }
+
     text
 }
 

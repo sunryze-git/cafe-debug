@@ -33,19 +33,25 @@ impl CpuMeter {
             self.last = None;
             return None;
         }
+
         self.idle_seen |= times.iter().any(|core| core.idle_ticks != 0);
+
         let Some((then, before)) = self.last else {
             self.last = Some((at, *times));
             return None;
         };
+
         let elapsed = at.checked_duration_since(then)?;
         if elapsed < MIN_INTERVAL {
             return None;
         }
+
         self.last = Some((at, *times));
+
         if elapsed > MAX_INTERVAL {
             return None;
         }
+
         let elapsed_ticks = elapsed.as_secs_f64() * TIMEBASE_HZ;
         let mut busy = [0f32; CPU_CORES];
         for (core, value) in busy.iter_mut().enumerate() {
@@ -55,8 +61,10 @@ impl CpuMeter {
             if idle > elapsed_ticks * IDLE_SLACK {
                 return None;
             }
+
             *value = (100. * (1. - idle / elapsed_ticks)).clamp(0., 100.) as f32;
         }
+
         self.idle_seen.then_some(busy)
     }
 }
@@ -81,6 +89,7 @@ mod tests {
     fn busy_share_is_one_minus_idle_share() {
         let start = Instant::now();
         let mut meter = CpuMeter::default();
+
         assert_eq!(meter.sample(start, &times([ticks(5.), 0, ticks(8.)])), None);
         let at = start + Duration::from_secs(1);
         let busy = meter
@@ -96,9 +105,11 @@ mod tests {
         let mut meter = CpuMeter::default();
         meter.sample(start, &times([ticks(1.), 0, 0]));
         let soon = start + Duration::from_millis(10);
+
         assert_eq!(meter.sample(soon, &times([ticks(1.01), 0, 0])), None);
         let later = start + Duration::from_secs(1);
         let busy = meter.sample(later, &times([ticks(1.25), 0, 0])).unwrap();
+
         assert!((busy[0] - 75.).abs() < 0.01);
     }
 
@@ -108,26 +119,31 @@ mod tests {
         let second = |seconds| start + Duration::from_secs(seconds);
         let mut meter = CpuMeter::default();
         meter.sample(start, &times([ticks(5.), ticks(5.), ticks(5.)]));
+
         // Idle time running backwards on one core
         assert_eq!(
             meter.sample(second(1), &times([ticks(5.5), ticks(4.), ticks(5.5)])),
             None
         );
+
         // More idle time than wall time passed
         assert_eq!(
             meter.sample(second(2), &times([ticks(6.), ticks(6.), ticks(7.)])),
             None
         );
+
         // The next reading is measured from the restarted baseline
         let busy = meter
             .sample(second(3), &times([ticks(6.5), ticks(7.), ticks(7.5)]))
             .unwrap();
         assert!((busy[0] - 50.).abs() < 0.01 && busy[1].abs() < 0.01);
+
         // A gap longer than ten seconds restarts as well
         assert_eq!(
             meter.sample(second(30), &times([ticks(30.), ticks(30.), ticks(30.)])),
             None
         );
+
         assert!(
             meter
                 .sample(second(31), &times([ticks(30.5), ticks(31.), ticks(30.5)]))
@@ -150,11 +166,13 @@ mod tests {
             idle_ticks: 0,
             idle_started: 0,
         };
+
         assert_eq!(meter.sample(start, &broken), None);
         assert_eq!(meter.sample(start + Duration::from_secs(1), &broken), None);
 
         // Unmapped memory would read as zero idle time, which looks like 100% busy
         let mut zeros = CpuMeter::default();
+
         assert_eq!(zeros.sample(start, &times([0; 3])), None);
         assert_eq!(
             zeros.sample(start + Duration::from_secs(1), &times([0; 3])),

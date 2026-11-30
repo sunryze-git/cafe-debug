@@ -50,11 +50,13 @@ impl SessionInfo {
     /// The programs launched, each name once, in the order they first ran
     pub fn program_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = Vec::new();
+
         for program in &self.programs {
             if !names.contains(&program.name.as_str()) {
                 names.push(&program.name);
             }
         }
+
         names
     }
 }

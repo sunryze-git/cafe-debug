@@ -223,6 +223,7 @@ fn scan_directory(directory: &Path) -> ScanResult {
             };
         }
     };
+
     if !root.is_dir() {
         return ScanResult {
             bundles: Vec::new(),
@@ -233,6 +234,7 @@ fn scan_directory(directory: &Path) -> ScanResult {
     }
 
     let mut candidates = Vec::new();
+
     if root.join("result.json").exists() {
         candidates.push(root.clone());
     } else {
@@ -247,34 +249,42 @@ fn scan_directory(directory: &Path) -> ScanResult {
                 };
             }
         };
+
         let mut seen = 0usize;
         let mut truncated = false;
+
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => continue,
             };
+
             if !entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
                 continue;
             }
+
             if seen == BUNDLE_LIMIT {
                 truncated = true;
                 break;
             }
+
             seen += 1;
             let path = entry.path();
             if path.join("result.json").exists() {
                 candidates.push(path);
             }
         }
+
         return load_candidates(&root, candidates, truncated);
     }
+
     load_candidates(&root, candidates, false)
 }
 
 fn load_candidates(root: &Path, candidates: Vec<PathBuf>, truncated: bool) -> ScanResult {
     let mut bundles = Vec::new();
     let mut errors = 0;
+
     for directory in candidates {
         match read_record(root, &directory) {
             Ok(record) => bundles.push(RunBundle {
@@ -284,6 +294,7 @@ fn load_candidates(root: &Path, candidates: Vec<PathBuf>, truncated: bool) -> Sc
             Err(()) => errors += 1,
         }
     }
+
     bundles.sort_by(|left, right| {
         right
             .record
@@ -291,6 +302,7 @@ fn load_candidates(root: &Path, candidates: Vec<PathBuf>, truncated: bool) -> Sc
             .cmp(&left.record.started_unix_ms())
             .then_with(|| right.path.cmp(&left.path))
     });
+
     ScanResult {
         bundles,
         errors,
@@ -310,15 +322,18 @@ fn read_record(root: &Path, directory: &Path) -> Result<RunRecord, ()> {
     if !bundle.starts_with(root) {
         return Err(());
     }
+
     let path = bundle.join("result.json");
     let canonical = path.canonicalize().map_err(|_| ())?;
     if !canonical.starts_with(&bundle) {
         return Err(());
     }
+
     let metadata = fs::metadata(&canonical).map_err(|_| ())?;
     if !metadata.is_file() || metadata.len() > RESULT_LIMIT {
         return Err(());
     }
+
     let mut bytes = Vec::new();
     File::open(canonical)
         .map_err(|_| ())?
@@ -328,6 +343,7 @@ fn read_record(root: &Path, directory: &Path) -> Result<RunRecord, ()> {
     if bytes.len() as u64 > RESULT_LIMIT {
         return Err(());
     }
+
     parse_record(&bytes)
 }
 
@@ -358,36 +374,46 @@ fn read_artifact_files(directory: &Path, tab: ArtifactTab, names: &[&str]) -> Ar
             error: Some("The selected run folder is unavailable".to_string()),
         };
     };
+
     let mut contents: Vec<u8> = Vec::new();
     let mut truncated = false;
+
     for name in names {
         if !ARTIFACTS.iter().any(|(allowed, _)| allowed == name) {
             continue;
         }
+
         let path = bundle.join(name);
         let Ok(canonical) = path.canonicalize() else {
             continue;
         };
+
         if !canonical.starts_with(&bundle) {
             continue;
         }
+
         let Ok(metadata) = fs::metadata(&canonical) else {
             continue;
         };
+
         if !metadata.is_file() {
             continue;
         }
+
         let Ok(file) = File::open(canonical) else {
             continue;
         };
+
         let separator_len = usize::from(!contents.is_empty()) * 2;
         let available = ARTIFACT_LIMIT.saturating_sub(contents.len());
         if available <= separator_len {
             truncated = true;
             break;
         }
+
         let remaining = available - separator_len;
         let mut bytes = Vec::new();
+
         if file
             .take(remaining as u64 + 1)
             .read_to_end(&mut bytes)
@@ -395,21 +421,27 @@ fn read_artifact_files(directory: &Path, tab: ArtifactTab, names: &[&str]) -> Ar
         {
             continue;
         }
+
         if bytes.len() > remaining {
             bytes.truncate(remaining);
             truncated = true;
         }
+
         if separator_len > 0 {
             contents.extend_from_slice(b"\n\n");
         }
+
         contents.extend_from_slice(&bytes);
+
         if tab != ArtifactTab::UploaderOutput {
             break;
         }
+
         if truncated {
             break;
         }
     }
+
     let text = String::from_utf8_lossy(&contents).into_owned();
     ArtifactText {
         tab,
@@ -439,6 +471,7 @@ impl RunView {
             .stretched()
             .sunken()
         });
+
         let search_field = cx.new(|cx| TextField::new("", "Search runs", 220., false, cx).sunken());
         cx.subscribe(&search_field, |view, field, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Changed) {
@@ -448,8 +481,10 @@ impl RunView {
             }
         })
         .detach();
+
         let list_scroll = UniformListScrollHandle::new();
         let detail_scroll = ScrollHandle::new();
+
         let mut view = Self {
             directory,
             directory_field,
@@ -475,6 +510,7 @@ impl RunView {
             detail_scrollbar: Scrollbar::new(Scrolled::Area(detail_scroll.clone())),
             detail_scroll,
         };
+
         view.reload(cx);
         view
     }
@@ -565,6 +601,7 @@ impl RunView {
             cx.notify();
             return;
         }
+
         self.selected = Some(path);
         self.compact_detail = true;
         self.load_active_artifact(cx);
@@ -579,6 +616,7 @@ impl RunView {
             self.loading_artifact = false;
             return;
         };
+
         let tab = self.active_artifact;
         self.loading_artifact = true;
         self.artifact = None;
@@ -613,6 +651,7 @@ impl RunView {
             multiple: false,
             prompt: Some("Choose the run results folder".into()),
         });
+
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(paths))) => {
                 if let Some(path) = paths.into_iter().next() {
@@ -640,6 +679,7 @@ impl RunView {
         let Some(directory) = self.selected.clone() else {
             return;
         };
+
         let label = self
             .bundles
             .iter()
@@ -669,9 +709,11 @@ impl RunView {
         let Some(artifact) = &self.artifact else {
             return;
         };
+
         if artifact.text.is_empty() {
             return;
         }
+
         cx.write_to_clipboard(ClipboardItem::new_string(artifact.text.clone()));
     }
 
@@ -689,6 +731,7 @@ impl RunView {
         let path = bundle.path.clone();
         let selected = self.selected.as_ref() == Some(&path);
         let record = &bundle.record;
+
         div()
             .id(("run-row", index))
             .w_full()
@@ -851,6 +894,7 @@ impl RunView {
                 .child(empty_state("Select a saved run to inspect its result"))
                 .into_any_element();
         };
+
         let record = &bundle.record;
         let has_crash = record.outcome == "crashed"
             && record
@@ -867,9 +911,11 @@ impl RunView {
                 .unwrap_or(&record.program)
                 .to_string()
         };
+
         let program_path = record.program.clone();
         let directory_label = middle_truncate(&directory.display().to_string(), 64);
         let directory_tooltip = directory.display().to_string();
+
         div()
             .flex()
             .flex_col()
@@ -1067,6 +1113,7 @@ fn middle_truncate(text: &str, max_chars: usize) -> String {
     if chars.len() <= max_chars || max_chars < 3 {
         return text.to_string();
     }
+
     let tail_len = max_chars / 2;
     let head_len = max_chars - tail_len - 1;
     let head = chars[..head_len].iter().copied().collect::<String>();
@@ -1081,6 +1128,28 @@ impl Render for RunView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = f32::from(window.viewport_size().width) <= 1000.;
         let count = self.visible_indices().len();
+        let location_label = if self.location_open {
+            "Hide folder"
+        } else {
+            "Run folder"
+        };
+
+        let filter_label = if self.filters_open {
+            "Hide filters"
+        } else {
+            "Filter and search"
+        };
+
+        let message = match (self.errors, self.truncated) {
+            (errors, true) if errors > 0 => format!(
+                "Skipped {errors} run results that could not be read. The scan stopped at {BUNDLE_LIMIT} folders."
+            ),
+            (errors, false) if errors > 0 => {
+                format!("Skipped {errors} run results that could not be read")
+            }
+            _ => format!("The scan stopped at {BUNDLE_LIMIT} folders"),
+        };
+
         div()
             .flex()
             .flex_col()
@@ -1092,16 +1161,22 @@ impl Render for RunView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(button("run-location-toggle", if self.location_open { "Hide folder" } else { "Run folder" })
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.location_open = !view.location_open;
-                            cx.notify();
-                        })))
-                    .child(button("run-filter-toggle", if self.filters_open { "Hide filters" } else { "Filter and search" })
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.filters_open = !view.filters_open;
-                            cx.notify();
-                        })))
+                    .child(
+                        button("run-location-toggle", location_label).on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.location_open = !view.location_open;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        button("run-filter-toggle", filter_label).on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.filters_open = !view.filters_open;
+                                cx.notify();
+                            },
+                        )),
+                    )
                     .child(div().flex_1())
                     .child(div().text_color(theme::muted()).child(if self.loading {
                         "Scanning…".to_string()
@@ -1125,15 +1200,6 @@ impl Render for RunView {
                 )
             })
             .when(self.errors > 0 || self.truncated, |view| {
-                let message = match (self.errors, self.truncated) {
-                    (errors, true) if errors > 0 => format!(
-                        "Skipped {errors} run results that could not be read. The scan stopped at {BUNDLE_LIMIT} folders."
-                    ),
-                    (errors, false) if errors > 0 => {
-                        format!("Skipped {errors} run results that could not be read")
-                    }
-                    _ => format!("The scan stopped at {BUNDLE_LIMIT} folders"),
-                };
                 view.child(
                     div()
                         .text_size(px(theme::SMALL_SIZE))
@@ -1141,19 +1207,20 @@ impl Render for RunView {
                         .child(message),
                 )
             })
-            .when(count == 0 && !self.loading && self.root_error.is_none(), |view| {
-                view.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(div().flex_1().text_color(theme::muted()).child(if self.bundles.is_empty() {
-                            "Choose a run results folder or load one by path"
-                        } else {
-                            "No runs match these filters"
-                        }))
-                )
-            })
+            .when(
+                count == 0 && !self.loading && self.root_error.is_none(),
+                |view| {
+                    view.child(div().flex().items_center().gap_3().child(
+                        div().flex_1().text_color(theme::muted()).child(
+                            if self.bundles.is_empty() {
+                                "Choose a run results folder or load one by path"
+                            } else {
+                                "No runs match these filters"
+                            },
+                        ),
+                    ))
+                },
+            )
             .child(
                 div()
                     .flex()
@@ -1161,14 +1228,18 @@ impl Render for RunView {
                     .min_h_0()
                     .min_w_0()
                     .gap_3()
-                    .when(compact && self.compact_detail && self.selected_bundle().is_some(), |row| {
-                        row.child(self.detail(cx, true))
-                    })
-                    .when(compact && !self.compact_detail || compact && self.selected_bundle().is_none(), |row| {
-                        row.child(self.run_list(cx, true))
-                    })
+                    .when(
+                        compact && self.compact_detail && self.selected_bundle().is_some(),
+                        |row| row.child(self.detail(cx, true)),
+                    )
+                    .when(
+                        compact && !self.compact_detail
+                            || compact && self.selected_bundle().is_none(),
+                        |row| row.child(self.run_list(cx, true)),
+                    )
                     .when(!compact, |row| {
-                        row.child(self.run_list(cx, false)).child(self.detail(cx, false))
+                        row.child(self.run_list(cx, false))
+                            .child(self.detail(cx, false))
                     }),
             )
     }
@@ -1226,6 +1297,7 @@ mod tests {
         let nested = old.join("nested");
         fs::create_dir_all(&nested).unwrap();
         fs::create_dir_all(&new).unwrap();
+
         fs::write(
             old.join("result.json"),
             r#"{"schema_version":1,"outcome":"matched","started_unix_ms":10}"#,
@@ -1246,6 +1318,7 @@ mod tests {
         assert_eq!(scan.bundles.len(), 2);
         assert!(scan.bundles[0].path.ends_with("new"));
         assert!(scan.bundles[1].path.ends_with("old"));
+
         fs::remove_dir_all(temporary).unwrap();
     }
 

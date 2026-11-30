@@ -46,6 +46,7 @@ impl Capture {
         {
             return false;
         }
+
         let mut bytes = Vec::with_capacity(line.len() + 2);
         bytes.extend_from_slice(line.as_bytes());
         bytes.extend_from_slice(b"\r\n");
@@ -55,6 +56,7 @@ impl Capture {
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.connected.store(false, Ordering::Release);
+
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
                 *self.failure.lock().unwrap_or_else(|p| p.into_inner()) =
@@ -80,11 +82,13 @@ pub fn capture(config: Config, sink: Sink) -> io::Result<Capture> {
     beacon.set_nonblocking(true)?;
     let syslog_file = LogFile::open(&config.paths.syslog)?;
     let program_file = LogFile::open(&config.paths.program)?;
+
     let ports = Ports {
         syslog: listener.local_addr()?.port(),
         program: program.local_addr()?.port(),
         beacon: config.ports.beacon,
     };
+
     let stop = Arc::new(AtomicBool::new(false));
     let connected = Arc::new(AtomicBool::new(false));
     let failure = Arc::new(Mutex::new(None));
@@ -112,6 +116,7 @@ pub fn capture(config: Config, sink: Sink) -> io::Result<Capture> {
                 command_rx,
             );
         })?;
+
     Ok(Capture {
         ports,
         stop,
@@ -127,9 +132,11 @@ fn resolve_ipv4(console: &str) -> io::Result<Ipv4Addr> {
         Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
         _ => console,
     };
+
     if let Ok(ip) = host.parse::<Ipv4Addr>() {
         return Ok(ip);
     }
+
     (host, 0)
         .to_socket_addrs()?
         .find_map(|a| match a.ip() {
@@ -170,8 +177,10 @@ fn run(
     let mut next_beacon = Instant::now();
     let mut next_heartbeat = Instant::now() + Duration::from_secs(1);
     sink(Event::Status(Status::Receiving { connected: false }));
+
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
+
         if stream.is_none() && now >= next_beacon {
             if let Err(e) = beacon.send_to(BEACON, SocketAddr::from((console, beacon_port))) {
                 fail(&failure, e);
@@ -179,6 +188,7 @@ fn run(
             }
             next_beacon = now + Duration::from_millis(500);
         }
+
         if stream.is_none() {
             match listener.accept() {
                 Ok((s, peer)) if peer.ip() == IpAddr::V4(console) => {
@@ -186,6 +196,7 @@ fn run(
                         fail(&failure, e);
                         break;
                     }
+
                     discard_commands(&mut pending_command, &commands);
                     stream = Some(s);
                     connected.store(true, Ordering::Release);
@@ -209,10 +220,12 @@ fn run(
                 }
             }
         }
+
         if let Some(s) = stream.as_mut() {
             if pending_command.is_none() {
                 pending_command = commands.try_recv().ok();
             }
+
             if let Some(command) = pending_command.as_ref() {
                 match s.write(&command[command_offset..]) {
                     Ok(0) => {
@@ -248,10 +261,12 @@ fn run(
                 }
             }
         }
+
         for _ in 0..IO_BUDGET {
             if stop.load(Ordering::Acquire) {
                 break;
             }
+
             match udp.recv_from(&mut buffer) {
                 Ok((n, peer)) if peer.ip() == IpAddr::V4(console) => {
                     let text = String::from_utf8_lossy(&buffer[..n]);
@@ -279,6 +294,7 @@ fn run(
                 }
             }
         }
+
         if let Some(s) = stream.as_mut() {
             if Instant::now() >= next_heartbeat && pending_command.is_none() {
                 match s.write(&[0]) {
@@ -294,13 +310,16 @@ fn run(
                         sink(Event::Status(Status::Receiving { connected: false }));
                     }
                 }
+
                 next_heartbeat = Instant::now() + Duration::from_secs(1);
             }
+
             if let Some(s) = stream.as_mut() {
                 for _ in 0..IO_BUDGET {
                     if stop.load(Ordering::Acquire) {
                         break;
                     }
+
                     match s.read(&mut buffer) {
                         Ok(0) => {
                             flush(
@@ -363,11 +382,14 @@ fn run(
                 }
             }
         }
+
         thread::sleep(Duration::from_millis(10));
     }
+
     connected.store(false, Ordering::Release);
     pending_command = None;
     discard_commands(&mut pending_command, &commands);
+
     flush(
         Source::Syslog,
         &mut sys_split,

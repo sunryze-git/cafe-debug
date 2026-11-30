@@ -17,6 +17,7 @@ impl Scratch {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+
         let _ = fs::remove_dir_all(&path);
         Scratch(path)
     }
@@ -140,6 +141,7 @@ fn lines_are_written_with_a_stamp_and_read_back() {
             text: &line,
         },
     );
+
     recorder.finish();
 
     let sessions = sessions(&scratch);
@@ -150,6 +152,7 @@ fn lines_are_written_with_a_stamp_and_read_back() {
         file,
         "2026-11-08T21:18:01.234+01:00 00:00:58:000: MCP: Hello there\n"
     );
+
     let lines = scratch.store().lines("2026-11-08_21-18-01");
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].text, "MCP: Hello there");
@@ -355,9 +358,11 @@ fn two_sessions_in_one_second_have_their_own_directories() {
 fn lines_without_an_iosu_uptime_are_not_lost_when_the_boot_stays_unknown() {
     let scratch = Scratch::new("no-iosu");
     let recorder = scratch.recorder();
+
     for second in 0..12 {
         syslog(&recorder, at(second), &powerpc(second, "ProcUI: tick"));
     }
+
     recorder.finish();
     let found = sessions(&scratch);
     assert_eq!(found.len(), 1);
@@ -374,6 +379,7 @@ fn launched_programs_come_from_mcp() {
         at(5),
         &iosu(45, "MCP: did not find 'preload.txt'"),
     );
+
     syslog(&recorder, at(9), &iosu(49, "MCP: Preparing celeste.rpx"));
     syslog(&recorder, at(10), &iosu(50, "FSA: Preparing nothing"));
     syslog(&recorder, at(11), &iosu(51, "MCP: Preparing the files"));
@@ -435,6 +441,7 @@ fn an_abort_is_recorded_with_the_lines_before_the_fatal_error_line() {
         ),
         iosu(51, "COS encountered unrecoverable error..."),
     ];
+
     feed(&recorder, 10, &lines);
     recorder.finish();
 

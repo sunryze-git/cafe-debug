@@ -6,6 +6,7 @@ use protocol::{Client, MAX_READ, SdList, SdRead};
 
 pub fn list(client: &mut Client, path: &str) -> Result<(), String> {
     let mut offset = 0u32;
+
     loop {
         let page = client
             .list_sd(path, offset)
@@ -22,16 +23,19 @@ pub fn list(client: &mut Client, path: &str) -> Result<(), String> {
                 "list {path}: the console file system returned {status:#010x}"
             ));
         };
+
         for entry in entries {
             let kind = if entry.directory { "dir " } else { "file" };
             println!("{kind} {:>10}  {}", entry.size, entry.name);
         }
+
         match next_offset {
             Some(next) if next > offset => offset = next,
             Some(_) => return Err("the agent returned a non-advancing directory page".into()),
             None => break,
         }
     }
+
     Ok(())
 }
 
@@ -41,8 +45,10 @@ pub fn get(client: &mut Client, remote: &str, local: &Path) -> Result<(), String
         .create_new(true)
         .open(local)
         .map_err(|error| format!("{}: {error}", local.display()))?;
+
     let mut offset = 0u32;
     let mut expected_size = None;
+
     loop {
         match client
             .read_sd(remote, offset, MAX_READ)
@@ -58,6 +64,7 @@ pub fn get(client: &mut Client, remote: &str, local: &Path) -> Result<(), String
                 } else {
                     expected_size = Some(size);
                 }
+
                 let remaining = size.saturating_sub(offset);
                 let wanted = remaining.min(MAX_READ) as usize;
                 if bytes.len() != wanted {
@@ -66,12 +73,14 @@ pub fn get(client: &mut Client, remote: &str, local: &Path) -> Result<(), String
                         bytes.len()
                     ));
                 }
+
                 output
                     .write_all(&bytes)
                     .map_err(|error| format!("{}: {error}", local.display()))?;
                 offset = offset
                     .checked_add(bytes.len() as u32)
                     .ok_or("download size exceeds 4 GiB")?;
+
                 if offset == size {
                     break;
                 }
@@ -89,9 +98,11 @@ pub fn get(client: &mut Client, remote: &str, local: &Path) -> Result<(), String
             }
         }
     }
+
     output
         .flush()
         .map_err(|error| format!("{}: {error}", local.display()))?;
     eprintln!("wrote {offset} bytes to {}", local.display());
+
     Ok(())
 }

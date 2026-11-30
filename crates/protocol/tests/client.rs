@@ -48,6 +48,7 @@ fn script(steps: Vec<(Request, Vec<Message>)>) -> Mock {
     Mock::spawn(move |mut stream| {
         for (expected, replies) in steps {
             assert_eq!(receive(&mut stream), expected);
+
             for reply in replies {
                 send(&mut stream, reply);
             }
@@ -65,6 +66,7 @@ fn hello() {
         }],
     )]);
     let info = mock.client().hello().unwrap();
+
     assert_eq!((info.version, info.name.as_str()), (1, "mock agent"));
     mock.finish();
 }
@@ -131,6 +133,7 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
         ),
     ]);
     let mut client = mock.client();
+
     assert_eq!(
         client.read_bsp(BspAttribute::BoardRevision).unwrap(),
         [1, 2]
@@ -142,6 +145,7 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
     assert_eq!(client.pulse_led(BSP_LED_BLUE, 250).unwrap(), 11);
     assert_eq!(client.pulse_led(0x3f, 0).unwrap(), 12);
     client.restore_led(12).unwrap();
+
     assert!(matches!(
         client.restore_led(11),
         Err(Error::BspStatus { status: -1004 })
@@ -158,6 +162,7 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
             bytes: vec![1],
         }],
     )]);
+
     assert!(matches!(
         mock.client().read_bsp(BspAttribute::BoardRevision),
         Err(Error::BadPayload { .. })
@@ -191,6 +196,7 @@ fn bsp_client_reads_new_telemetry_as_raw_bytes() {
         ),
     ]);
     let mut client = mock.client();
+
     assert_eq!(
         client.read_bsp(BspAttribute::SystemClock).unwrap(),
         vec![1; 8]
@@ -213,7 +219,9 @@ fn invalid_led_pulse_is_rejected_without_sending() {
             Ok(count) => panic!("unexpectedly received {count} request bytes"),
         }
     });
+
     let mut client = mock.client();
+
     for (color, duration_ms) in [
         (0x40, 1000),
         (0xff, 1000),
@@ -226,6 +234,7 @@ fn invalid_led_pulse_is_rejected_without_sending() {
             Err(Error::InvalidBspPulse { .. })
         ));
     }
+
     drop(client);
     mock.finish();
 }
@@ -243,20 +252,25 @@ fn request_deadline_expires_during_a_trickled_reply() {
         .unwrap();
         stream.write_all(&bytes[..2]).unwrap();
         thread::sleep(Duration::from_millis(70));
+
         for byte in &bytes[2..] {
             if stream.write_all(&[*byte]).is_err() {
                 break;
             }
+
             thread::sleep(Duration::from_millis(20));
         }
     });
+
     let mut client = mock.client();
     client.set_deadline(Some(Instant::now() + Duration::from_millis(220)));
     let started = Instant::now();
+
     match client.hello() {
         Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::TimedOut),
         other => panic!("{other:?}"),
     }
+
     assert!(started.elapsed() < Duration::from_millis(600));
     mock.finish();
 }
@@ -269,14 +283,18 @@ fn expired_deadline_does_not_send_a_request() {
             .unwrap();
         let mut byte = [0];
         let error = std::io::Read::read(&mut stream, &mut byte).unwrap_err();
+
         assert_eq!(error.kind(), ErrorKind::WouldBlock);
     });
+
     let mut client = mock.client();
     client.set_deadline(Some(Instant::now() - Duration::from_millis(1)));
+
     match client.hello() {
         Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::TimedOut),
         other => panic!("{other:?}"),
     }
+
     mock.finish();
 }
 
@@ -294,6 +312,7 @@ fn request_and_event_complete_before_deadline() {
     )]);
     let mut client = mock.client();
     client.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
+
     assert_eq!(client.hello().unwrap().name, "agent");
     assert_eq!(client.next_event().unwrap(), Event::Crash { number: 7 });
     mock.finish();
@@ -309,6 +328,7 @@ fn read_memory() {
         },
         vec![Message::ReadMemory(MemoryRead::Data(data.clone()))],
     )]);
+
     assert_eq!(mock.client().read_memory(0x80, 4).unwrap(), data);
     mock.finish();
 }
@@ -332,6 +352,7 @@ fn sd_listing_accepts_a_full_page_and_checks_progress() {
             entries: entries.clone(),
         })],
     )]);
+
     assert_eq!(
         mock.client().list_sd("/vol/external01", 0).unwrap(),
         SdList::Entries {
@@ -357,6 +378,7 @@ fn sd_listing_accepts_a_full_page_and_checks_progress() {
                 .collect(),
         })],
     )]);
+
     assert!(matches!(
         mock.client().list_sd("/vol/external01", 0),
         Err(Error::BadPayload { .. })
@@ -377,6 +399,7 @@ fn sd_read_returns_a_bounded_chunk_and_rejects_wrong_sizes() {
             bytes: vec![5, 6],
         })],
     )]);
+
     assert_eq!(
         mock.client()
             .read_sd("/vol/external01/test.bin", 4, 4)
@@ -399,6 +422,7 @@ fn sd_read_returns_a_bounded_chunk_and_rejects_wrong_sizes() {
             bytes: vec![5, 6, 7],
         })],
     )]);
+
     assert!(matches!(
         mock.client().read_sd("/vol/external01/test.bin", 4, 4),
         Err(Error::BadPayload { .. })
@@ -416,6 +440,7 @@ fn read_memory_refused() {
         vec![Message::ReadMemory(MemoryRead::Refused)],
     )]);
     let result = mock.client().read_memory(0x0200_0000, 4);
+
     assert!(matches!(
         result,
         Err(Error::Refused {
@@ -435,6 +460,7 @@ fn read_memory_of_the_wrong_size_is_an_error() {
         },
         vec![Message::ReadMemory(MemoryRead::Data(vec![1, 2, 3]))],
     )]);
+
     assert!(matches!(
         mock.client().read_memory(0, 4),
         Err(Error::BadPayload { .. })
@@ -447,7 +473,9 @@ fn read_memory_over_the_limit_sends_nothing() {
     let mock = Mock::spawn(|mut stream| {
         assert!(Frame::read_from(&mut stream).is_err());
     });
+
     let mut client = mock.client();
+
     assert!(matches!(
         client.read_memory(0, MAX_READ + 1),
         Err(Error::ReadTooLong(0x10001))
@@ -478,6 +506,7 @@ fn read_range_splits_into_requests_of_the_limit() {
         ),
     ]);
     let bytes = mock.client().read_range(0x5000_0000, MAX_READ + 8).unwrap();
+
     assert_eq!(bytes.len(), MAX_READ as usize + 8);
     assert_eq!(bytes[MAX_READ as usize - 1], 1);
     assert_eq!(bytes[MAX_READ as usize], 2);
@@ -489,7 +518,9 @@ fn read_range_of_nothing_sends_nothing() {
     let mock = Mock::spawn(|mut stream| {
         assert!(Frame::read_from(&mut stream).is_err());
     });
+
     let mut client = mock.client();
+
     assert_eq!(client.read_range(0x80, 0).unwrap(), Vec::<u8>::new());
     drop(client);
     mock.finish();
@@ -500,7 +531,9 @@ fn read_range_past_the_address_space_sends_nothing() {
     let mock = Mock::spawn(|mut stream| {
         assert!(Frame::read_from(&mut stream).is_err());
     });
+
     let mut client = mock.client();
+
     assert!(matches!(
         client.read_range(0xffff_fff0, 0x20),
         Err(Error::AddressOverflow { .. })
@@ -533,6 +566,7 @@ fn list_system_logs() {
         Request::ListSystemLogs,
         vec![Message::SystemLogs(LogList::Files(files.clone()))],
     )]);
+
     assert_eq!(mock.client().list_system_logs().unwrap(), files);
     mock.finish();
 }
@@ -551,6 +585,7 @@ fn memory_regions_preserve_events_arriving_before_the_reply() {
             method: ReadMethod::McpLoads,
         },
     ];
+
     let mock = script(vec![(
         Request::MemoryRegions,
         vec![
@@ -559,6 +594,7 @@ fn memory_regions_preserve_events_arriving_before_the_reply() {
         ],
     )]);
     let mut client = mock.client();
+
     assert_eq!(client.memory_regions().unwrap(), regions);
     assert_eq!(client.next_event().unwrap(), Event::Crash { number: 4 });
     mock.finish();
@@ -570,6 +606,7 @@ fn older_agents_report_memory_regions_as_an_unknown_request() {
         Request::MemoryRegions,
         vec![Message::Error(ErrorCode::UnknownType)],
     )]);
+
     assert!(matches!(
         mock.client().memory_regions(),
         Err(Error::Agent(ErrorCode::UnknownType))
@@ -585,11 +622,13 @@ fn led_status_preserves_events_before_reply() {
         transitions: 17,
         value: 0xa5,
     };
+
     let mock = script(vec![(
         Request::LedStatus,
         vec![Message::Crash { number: 8 }, Message::LedStatus(expected)],
     )]);
     let mut client = mock.client();
+
     assert_eq!(client.led_status().unwrap(), expected);
     assert_eq!(client.next_event().unwrap(), Event::Crash { number: 8 });
     mock.finish();
@@ -601,6 +640,7 @@ fn older_agents_report_led_status_as_an_unknown_request() {
         Request::LedStatus,
         vec![Message::Error(ErrorCode::UnknownType)],
     )]);
+
     assert!(matches!(
         mock.client().led_status(),
         Err(Error::Agent(ErrorCode::UnknownType))
@@ -615,8 +655,10 @@ fn cpu_times_return_the_cores_and_older_agents_refuse() {
         idle_ticks: 1000 * (core + 1),
         idle_started: core,
     });
+
     let mock = script(vec![(Request::CpuTimes, vec![Message::CpuTimes(cores)])]);
     let mut client = mock.client();
+
     assert_eq!(client.cpu_times().unwrap(), cores);
     mock.finish();
 
@@ -624,6 +666,7 @@ fn cpu_times_return_the_cores_and_older_agents_refuse() {
         Request::CpuTimes,
         vec![Message::Error(ErrorCode::UnknownType)],
     )]);
+
     assert!(matches!(
         mock.client().cpu_times(),
         Err(Error::Agent(ErrorCode::UnknownType))
@@ -637,6 +680,7 @@ fn list_system_logs_failing() {
         Request::ListSystemLogs,
         vec![Message::SystemLogs(LogList::Failed(0xfffc_ffe9))],
     )]);
+
     assert!(matches!(
         mock.client().list_system_logs(),
         Err(Error::SystemLog {
@@ -652,6 +696,7 @@ fn read_system_log_part() {
         read_log("3.log", 16, 4),
         vec![Message::SystemLog(LogRead::Data(vec![1, 2]))],
     )]);
+
     assert_eq!(
         mock.client().read_system_log_part("3.log", 16, 4).unwrap(),
         vec![1, 2]
@@ -672,6 +717,7 @@ fn read_system_log_part_refused_and_failing() {
         ),
     ]);
     let mut client = mock.client();
+
     assert!(matches!(
         client.read_system_log_part("../x", 0, 4),
         Err(Error::LogRefused(name)) if name == "../x"
@@ -691,7 +737,9 @@ fn read_system_log_part_of_too_much_sends_nothing() {
     let mock = Mock::spawn(|mut stream| {
         assert!(Frame::read_from(&mut stream).is_err());
     });
+
     let mut client = mock.client();
+
     assert!(matches!(
         client.read_system_log_part("3.log", 0, MAX_READ + 1),
         Err(Error::ReadTooLong(_))
@@ -710,6 +758,7 @@ fn read_system_log_part_longer_than_asked_is_an_error() {
         read_log("3.log", 0, 2),
         vec![Message::SystemLog(LogRead::Data(vec![1, 2, 3]))],
     )]);
+
     assert!(matches!(
         mock.client().read_system_log_part("3.log", 0, 2),
         Err(Error::BadPayload { .. })
@@ -733,6 +782,7 @@ fn read_system_log_goes_on_until_a_short_part() {
         ),
     ]);
     let bytes = mock.client().read_system_log("3.log").unwrap();
+
     assert_eq!(bytes.len(), MAX_READ as usize + 5);
     assert_eq!(bytes[MAX_READ as usize], 2);
     mock.finish();
@@ -753,6 +803,7 @@ fn read_system_log_of_a_multiple_of_the_part_ends_on_an_empty_part() {
             vec![Message::SystemLog(LogRead::Data(Vec::new()))],
         ),
     ]);
+
     assert_eq!(
         mock.client().read_system_log("3.log").unwrap().len(),
         MAX_READ as usize
@@ -770,6 +821,7 @@ fn crash_report() {
         }],
     )]);
     let report = mock.client().crash_report().unwrap();
+
     assert_eq!(
         (report.number, report.text.as_str()),
         (2, "COS encountered\nline")
@@ -797,6 +849,7 @@ fn old_agent_rejection_does_not_fall_back_to_restart() {
         Request::PowerOff,
         vec![Message::Error(ErrorCode::UnknownType)],
     )]);
+
     assert!(matches!(
         mock.client().power_off(),
         Err(Error::Agent(ErrorCode::UnknownType))
@@ -810,6 +863,7 @@ fn error_reply_is_an_error() {
         Request::Hello,
         vec![Message::Error(ErrorCode::BadLength)],
     )]);
+
     assert!(matches!(
         mock.client().hello(),
         Err(Error::Agent(ErrorCode::BadLength))
@@ -840,6 +894,7 @@ fn crash_event_before_a_reply_is_kept() {
         ],
     )]);
     let mut client = mock.client();
+
     assert_eq!(client.crash_report().unwrap().number, 1);
     assert_eq!(client.next_event().unwrap(), Event::Crash { number: 1 });
     mock.finish();
@@ -852,7 +907,9 @@ fn next_event_waits_for_the_agent() {
         send(&mut stream, Message::Crash { number: 5 });
         send(&mut stream, Message::Crash { number: 6 });
     });
+
     let mut client = mock.client();
+
     assert_eq!(client.next_event().unwrap(), Event::Crash { number: 5 });
     assert_eq!(client.next_event().unwrap(), Event::Crash { number: 6 });
     mock.finish();
@@ -872,7 +929,9 @@ fn wait_event_gives_up_when_the_agent_is_quiet_and_keeps_the_connection() {
         thread::sleep(Duration::from_millis(300));
         send(&mut stream, Message::Crash { number: 4 });
     });
+
     let mut client = mock.client();
+
     assert_eq!(client.wait_event(Duration::from_millis(50)).unwrap(), None);
     assert_eq!(client.hello().unwrap().name, "agent");
     assert_eq!(
@@ -887,6 +946,7 @@ fn wait_event_reports_a_closed_connection() {
     let mock = Mock::spawn(drop);
     let mut client = mock.client();
     mock.thread.join().unwrap();
+
     assert!(matches!(
         client.wait_event(Duration::from_secs(5)),
         Err(Error::Io(_))
@@ -916,6 +976,7 @@ fn closed_connection_is_an_end_of_file() {
         ),
         other => panic!("{other:?}"),
     }
+
     mock.finish();
 }
 
@@ -942,6 +1003,7 @@ fn unknown_message_from_the_agent_is_an_error() {
         receive(&mut stream);
         Frame::new(0x77, Vec::new()).write_to(&mut stream).unwrap();
     });
+
     assert!(matches!(
         mock.client().hello(),
         Err(Error::UnknownType(0x77))
@@ -957,6 +1019,7 @@ fn oversize_frame_from_the_agent_is_an_error() {
             .write_all(&[0x57, 0x44, 1, 0x82, 0, 1, 0, 0x11])
             .unwrap();
     });
+
     assert!(matches!(
         mock.client().hello(),
         Err(Error::PayloadTooLarge(0x10011))
@@ -970,6 +1033,7 @@ fn an_unanswered_request_times_out() {
         receive(&mut stream);
         thread::sleep(Duration::from_millis(500));
     });
+
     let mut client = mock.client();
     // The client's own timeout is ten seconds; a shorter one on the stream shows the error path
     client
@@ -984,6 +1048,7 @@ fn an_unanswered_request_times_out() {
         }
         other => panic!("{other:?}"),
     }
+
     mock.finish();
 }
 
@@ -1021,6 +1086,7 @@ fn write_memory_returns_the_read_back_or_a_refusal() {
         ),
     ]);
     let mut client = mock.client();
+
     assert_eq!(
         client
             .write_memory(0x5009_8d28, &[0xd1, 0xe0, 0xd1, 0xe0])
@@ -1040,6 +1106,7 @@ fn write_memory_with_a_read_back_of_the_wrong_size_is_an_error() {
         write_request(0x5000_0000, &[0; 8]),
         vec![Message::WriteMemory(WriteResult::Written(vec![0; 4]))],
     )]);
+
     assert!(matches!(
         mock.client().write_memory(0x5000_0000, &[0; 8]),
         Err(Error::BadPayload { .. })
@@ -1051,6 +1118,7 @@ fn write_memory_with_a_read_back_of_the_wrong_size_is_an_error() {
 fn a_malformed_write_sends_nothing() {
     let mock = script(vec![]);
     let mut client = mock.client();
+
     for (address, length) in [
         (0x5000_0000, 0),
         (0x5000_0000, 3),
@@ -1067,6 +1135,7 @@ fn a_malformed_write_sends_nothing() {
             "{address:#x} {length}"
         );
     }
+
     drop(client);
     mock.finish();
 }
@@ -1077,6 +1146,7 @@ fn write_memory_to_an_older_agent_is_an_unknown_request() {
         write_request(0x5000_0000, &[0; 4]),
         vec![Message::Error(ErrorCode::UnknownType)],
     )]);
+
     assert!(matches!(
         mock.client().write_memory(0x5000_0000, &[0; 4]),
         Err(Error::Agent(ErrorCode::UnknownType))
@@ -1094,6 +1164,7 @@ fn find_threads_returns_the_scan_or_a_refusal() {
         next: 0x5400_0000,
         threads: vec![0x5000_1000, 0x5300_0000],
     };
+
     let mock = script(vec![
         (
             scan_request(0x5000_0000, 0x5400_0000, 256),
@@ -1105,6 +1176,7 @@ fn find_threads_returns_the_scan_or_a_refusal() {
         ),
     ]);
     let mut client = mock.client();
+
     assert_eq!(
         client.find_threads(0x5000_0000, 0x5400_0000, 256).unwrap(),
         found
@@ -1120,6 +1192,7 @@ fn find_threads_returns_the_scan_or_a_refusal() {
 fn a_malformed_thread_scan_sends_nothing() {
     let mock = script(vec![]);
     let mut client = mock.client();
+
     for (start, end, max) in [
         (0x5000_0002, 0x5000_1000, 1),
         (0x5000_0000, 0x5000_1002, 1),
@@ -1137,6 +1210,7 @@ fn a_malformed_thread_scan_sends_nothing() {
             "{start:#x} {end:#x} {max}"
         );
     }
+
     drop(client);
     mock.finish();
 }
@@ -1163,6 +1237,7 @@ fn an_implausible_thread_scan_reply_is_an_error() {
                 threads: threads.clone(),
             })],
         )]);
+
         assert!(
             matches!(
                 mock.client().find_threads(0x5000_0000, 0x5000_1000, max),
@@ -1180,6 +1255,7 @@ fn find_threads_on_an_older_agent_is_an_unknown_request() {
         scan_request(0x5000_0000, 0x5000_1000, 4),
         vec![Message::Error(ErrorCode::UnknownType)],
     )]);
+
     assert!(matches!(
         mock.client().find_threads(0x5000_0000, 0x5000_1000, 4),
         Err(Error::Agent(ErrorCode::UnknownType))

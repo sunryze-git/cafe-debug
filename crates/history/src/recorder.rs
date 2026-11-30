@@ -51,6 +51,7 @@ impl State {
         if self.failed {
             return;
         }
+
         let (source, text) = match raw {
             Raw::Line { source, text } => (source, text.to_string()),
             Raw::Note(note) => {
@@ -61,17 +62,21 @@ impl State {
                 (Source::Syslog, note_text(note))
             }
         };
+
         let parser = match source {
             Source::Syslog => &mut self.syslog,
             Source::Program => &mut self.program,
         };
+
         let lines = parser.parse_recorded(source, stamp.time_of_day(), &text);
+
         let received = Received {
             stamp,
             source,
             text,
             lines,
         };
+
         if self.awaiting_boot {
             self.pending.push(received);
             self.decide_if_ready(stamp);
@@ -96,24 +101,30 @@ impl State {
     fn decide(&mut self, uptime: Option<u32>, now: Stamp) {
         self.awaiting_boot = false;
         let pending = std::mem::take(&mut self.pending);
+
         let Some(first) = pending.first().map(|received| received.stamp) else {
             return;
         };
+
         let continues = match (&self.session, uptime) {
             (Some(session), Some(uptime)) => session.is_same_boot(uptime, now),
             (Some(_), None) => true,
             (None, _) => false,
         };
+
         if !continues {
             self.close_session();
             self.session = self.open_session(first, uptime, now);
         }
+
         if let Some(session) = &mut self.session {
             session.info.console = self.console.clone();
         }
+
         for received in pending {
             self.append(received);
         }
+
         self.deliver_waiting_crashes();
     }
 
@@ -126,10 +137,12 @@ impl State {
                 .next()
                 .filter(|latest| same_boot(latest.last_uptime_ms, latest.end, uptime, now))
         });
+
         let opened = match latest {
             Some(latest) => Session::resume(&self.root, &latest.id, now),
             None => Session::create(&self.root, first, &self.console),
         };
+
         match opened {
             Ok(session) => Some(session),
             Err(error) => {
@@ -156,10 +169,12 @@ impl State {
                 .iosu_uptime()
                 .is_some_and(|uptime| session.went_back(uptime))
         });
+
         if restarted {
             self.close_session();
             self.session = self.open_session(received.stamp, None, received.stamp);
         }
+
         if let Some(session) = &mut self.session {
             session.append(received);
         }

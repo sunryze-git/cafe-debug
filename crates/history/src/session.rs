@@ -105,9 +105,11 @@ fn same_crash(a: &CrashRecord, b: &CrashRecord) -> bool {
 pub fn same_boot(last: Option<u32>, end: Stamp, uptime: u32, now: Stamp) -> bool {
     const SLACK_MILLIS: i64 = 90_000;
     let Some(last) = last else { return false };
+
     if uptime.saturating_add(RESTART_MARGIN_MILLIS) < last {
         return false;
     }
+
     let expected = i64::from(last) + now.millis_since(end);
     (i64::from(uptime) - expected).abs() <= SLACK_MILLIS
 }
@@ -117,11 +119,14 @@ impl Session {
         let name = start.directory_name();
         let mut directory = root.join(&name);
         let mut suffix = 1;
+
         while directory.exists() {
             suffix += 1;
             directory = root.join(format!("{name}-{suffix}"));
         }
+
         fs::create_dir_all(&directory)?;
+
         let info = SessionInfo {
             id: directory
                 .file_name()
@@ -134,6 +139,7 @@ impl Session {
             programs: Vec::new(),
             crashes: Vec::new(),
         };
+
         let mut session = Session::open(directory, info, start)?;
         session.write_info();
         Ok(session)
@@ -142,6 +148,7 @@ impl Session {
     /// Continues a session that was written before
     pub fn resume(root: &Path, id: &str, now: Stamp) -> std::io::Result<Session> {
         let directory = root.join(id);
+
         let info = read_session(&directory).ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -183,10 +190,13 @@ impl Session {
         let _ = file.write_all(row(received.stamp, &received.text).as_bytes());
         let stamp = received.stamp;
         self.info.end = stamp;
+
         if let Some(uptime) = received.iosu_uptime() {
             self.info.last_uptime_ms = Some(uptime);
         }
+
         let mut changed = false;
+
         for line in &received.lines {
             if let Some(name) = launched_program(line) {
                 self.info.programs.push(ProgramRecord {
@@ -196,8 +206,10 @@ impl Session {
                 changed = true;
             }
         }
+
         self.log.push(received.lines);
         changed |= self.find_crashes(stamp);
+
         if changed || stamp.millis_since(self.written) >= INFO_INTERVAL_MILLIS {
             self.write_info();
         }
@@ -206,6 +218,7 @@ impl Session {
     /// Records the crash reports the log has found since the last call, and the new lines of the last one
     fn find_crashes(&mut self, stamp: Stamp) -> bool {
         let mut changed = false;
+
         if let Some(OpenCrash {
             index,
             entry: id,
@@ -217,6 +230,7 @@ impl Session {
                     let text = self.crash_text(id, entry);
                     let known = &self.info.crashes[index];
                     let record = summarize(known.n, known.time, &text);
+
                     self.open_crash = Some(OpenCrash {
                         index,
                         entry: id,
@@ -229,12 +243,15 @@ impl Session {
                 None => self.open_crash = None,
             }
         }
+
         for id in self.scanned.max(self.log.first_id())..self.log.end_id() {
             let Some(entry) = self.log.entry(id).filter(|entry| entry.crash) else {
                 continue;
             };
+
             let (text, lines) = (self.crash_text(id, entry), entry.count());
             let record = summarize(self.info.crashes.len() as u32 + 1, stamp, &text);
+
             if self
                 .info
                 .crashes
@@ -243,6 +260,7 @@ impl Session {
             {
                 continue;
             }
+
             self.info.crashes.push(record.clone());
             let index = self.info.crashes.len() - 1;
             self.store_crash(index, record, &text);
@@ -253,6 +271,7 @@ impl Session {
             });
             changed = true;
         }
+
         self.scanned = self.log.end_id();
         changed
     }
@@ -261,10 +280,13 @@ impl Session {
     /// starts at MCP's fatal error line, after the registers and the stack trace: the lines before come along.
     fn crash_text(&self, id: u64, entry: &Entry) -> String {
         let text = entry.syslog_text();
+
         if !entry.first().message().contains(FATAL_ERROR) {
             return text;
         }
+
         let mut before: Vec<String> = Vec::new();
+
         for earlier in (self.log.first_id()..id).rev() {
             let Some(entry) = self.log.entry(earlier).filter(|entry| !entry.crash) else {
                 break;
@@ -274,6 +296,7 @@ impl Session {
                 break;
             }
         }
+
         before.truncate(CONTEXT_LINES);
         before.reverse();
         before
@@ -286,10 +309,13 @@ impl Session {
     /// Replaces the crash at `index` of the list and writes its files
     fn store_crash(&mut self, index: usize, record: CrashRecord, text: &str) {
         let _ = fs::create_dir_all(self.directory.join(CRASH_DIRECTORY));
+
         if let Ok(json) = serde_json::to_string_pretty(&record) {
             let _ = fs::write(crash_json_path(&self.directory, record.n), json + "\n");
         }
+
         let _ = fs::write(crash_text_path(&self.directory, record.n), text);
+
         match self.info.crashes.get_mut(index) {
             Some(slot) => *slot = record,
             None => self.info.crashes.push(record),
@@ -306,8 +332,10 @@ impl Session {
         {
             return;
         }
+
         let mut record = summarize(self.info.crashes.len() as u32 + 1, stamp, text);
         record.agent_number = Some(number);
+
         let same = self
             .info
             .crashes
@@ -319,6 +347,7 @@ impl Session {
                 record.n = known.n;
                 record.time = known.time;
                 record.lifetime_number = record.lifetime_number.or(known.lifetime_number);
+
                 if self
                     .open_crash
                     .as_ref()
@@ -326,10 +355,12 @@ impl Session {
                 {
                     self.open_crash = None;
                 }
+
                 index
             }
             None => self.info.crashes.len(),
         };
+
         self.store_crash(index, record, text);
         self.write_info();
     }
@@ -338,10 +369,13 @@ impl Session {
         let Ok(json) = serde_json::to_string_pretty(&self.info) else {
             return;
         };
+
         let temporary = self.directory.join(format!("{SESSION_FILE}.tmp"));
+
         if fs::write(&temporary, json + "\n").is_ok() {
             let _ = fs::rename(&temporary, self.directory.join(SESSION_FILE));
         }
+
         self.written = self.info.end;
     }
 }

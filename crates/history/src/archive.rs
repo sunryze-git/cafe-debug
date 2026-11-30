@@ -39,9 +39,11 @@ pub fn is_archive_name(name: &str) -> bool {
     if name == META_FILE {
         return true;
     }
+
     let Some((number, extension)) = name.split_once('.') else {
         return false;
     };
+
     (1..=3).contains(&number.len())
         && number.bytes().all(|byte| byte.is_ascii_digit())
         && matches!(extension, "log" | "dsc")
@@ -56,10 +58,13 @@ pub fn write_file(directory: &Path, name: &str, bytes: &[u8]) -> std::io::Result
             format!("`{name}` is not a file of the archive"),
         ));
     }
+
     let path = directory.join(name);
+
     if fs::read(&path).is_ok_and(|kept| kept == bytes) {
         return Ok(false);
     }
+
     fs::create_dir_all(directory)?;
     fs::write(path, bytes)?;
     Ok(true)
@@ -97,11 +102,13 @@ fn boot_time(text: &str, offset_seconds: i32) -> Option<Stamp> {
         number(date.next()?)?,
         number(date.next()?)?,
     );
+
     let (hour, minute, second) = (
         number(clock.next()?)?,
         number(clock.next()?)?,
         number(clock.next()?)?,
     );
+
     let valid = (1..=12).contains(&month)
         && (1..=31).contains(&day)
         && (0..24).contains(&hour)
@@ -161,6 +168,7 @@ pub fn read_crashes(directory: &Path, offset_seconds: i32) -> Vec<ArchiveCrash> 
     else {
         return Vec::new();
     };
+
     let mut crashes: Vec<ArchiveCrash> = (0..RING as u32)
         .filter_map(|number| {
             let lifetime = lifetime_of(count, number)?;
@@ -184,6 +192,7 @@ mod tests {
         for name in ["meta.bin", "0.log", "99.dsc", "316.log"] {
             assert!(is_archive_name(name), "{name}");
         }
+
         for name in [
             "", "meta", "1000.log", ".log", "a.log", "1.txt", "1/2.log", "../1.log", "1.log.x",
         ] {
@@ -224,6 +233,7 @@ mod tests {
             boot,
             Some(Stamp::from_local((2025, 1, 9), (2, 18, 39, 0), CET))
         );
+
         for text in [
             "",
             "Cafe OS SDK",
@@ -268,6 +278,7 @@ mod tests {
             CET,
         )
         .unwrap();
+
         assert_eq!(crash.lifetime_number, 316);
         assert_eq!(crash.title, "Invalid memory access");
         assert_eq!(crash.program, "safe.rpx");
@@ -334,6 +345,7 @@ mod tests {
     fn the_archive_is_read_newest_first_with_counts_from_meta() {
         let scratch = Scratch::new("read");
         let directory = &scratch.0;
+
         write_file(directory, "meta.bin", &[0, 0, 1, 0x2e]).unwrap();
         write_file(
             directory,

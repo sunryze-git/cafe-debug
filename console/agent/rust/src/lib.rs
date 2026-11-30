@@ -60,15 +60,23 @@ impl Name<'_> {
         if !self.at(*p).is_ascii_digit() {
             return None;
         }
+
         let mut length = 0;
+
         while self.at(*p).is_ascii_digit() && length < 1000 {
             length = length * 10 + (self.at(*p) - b'0') as usize;
             *p += 1;
         }
+
         if length == 0 || *p + length > self.0.len() {
             return None;
         }
-        let component = Component { start: *p, length, destructor: false };
+
+        let component = Component {
+            start: *p,
+            length,
+            destructor: false,
+        };
         *p += length;
         Some(component)
     }
@@ -79,9 +87,11 @@ impl Name<'_> {
         let mut p = 2;
         let mut components = [Component::default(); MAX_COMPONENTS];
         let mut count = 0;
+
         if self.at(p) == b'L' {
             p += 1;
         }
+
         if self.at(p) != b'N' {
             match self.read_component(&mut p) {
                 Some(c) => components[0] = c,
@@ -90,10 +100,13 @@ impl Name<'_> {
             out.put_qualified(self, &components[..1]);
             return true;
         }
+
         p += 1;
+
         while matches!(self.at(p), b'K' | b'V' | b'r') {
             p += 1;
         }
+
         while self.at(p) != 0 && self.at(p) != b'E' && count < MAX_COMPONENTS {
             if self.at(p).is_ascii_digit() {
                 match self.read_component(&mut p) {
@@ -112,9 +125,11 @@ impl Name<'_> {
             }
             count += 1;
         }
+
         if count == 0 {
             return false;
         }
+
         out.put_qualified(self, &components[..count]);
         true
     }
@@ -123,13 +138,18 @@ impl Name<'_> {
     fn codewarrior(&self, out: &mut Output) -> bool {
         let mut separator = 0;
         let mut i = 1;
+
         while self.at(i) != 0 && separator == 0 {
             let next = self.at(i + 2);
-            if self.at(i) == b'_' && self.at(i + 1) == b'_' && (next.is_ascii_digit() || next == b'Q' || next == b'F') {
+            if self.at(i) == b'_'
+                && self.at(i + 1) == b'_'
+                && (next.is_ascii_digit() || next == b'Q' || next == b'F')
+            {
                 separator = i;
             }
             i += 1;
         }
+
         if separator == 0 {
             return false;
         }
@@ -137,6 +157,7 @@ impl Name<'_> {
         let mut components = [Component::default(); MAX_COMPONENTS + 1];
         let mut count = 0;
         let mut p = separator + 2;
+
         if self.at(p).is_ascii_digit() {
             match self.read_component(&mut p) {
                 Some(c) => components[count] = c,
@@ -158,20 +179,28 @@ impl Name<'_> {
                 count += 1;
             }
         }
+
         while matches!(self.at(p), b'C' | b'S') {
             p += 1;
         }
+
         if self.at(p) != b'F' {
             return false;
         }
 
-        let mut function = Component { start: 0, length: separator, destructor: false };
+        let mut function = Component {
+            start: 0,
+            length: separator,
+            destructor: false,
+        };
         let constructor = &self.0[..separator.min(self.0.len())] == b"__ct";
         let destructor = &self.0[..separator.min(self.0.len())] == b"__dt";
+
         if (constructor || destructor) && count != 0 {
             function = components[count - 1];
             function.destructor = destructor;
         }
+
         components[count] = function;
         count += 1;
         out.put_qualified(self, &components[..count]);
@@ -189,21 +218,32 @@ pub unsafe extern "C" fn rust_demangle(name: *const u8, out: *mut u8, capacity: 
     if capacity == 0 {
         return;
     }
+
     let mut length = 0;
+
     while *name.add(length) != 0 {
         length += 1;
     }
+
     let name = Name(core::slice::from_raw_parts(name, length));
+
     let mut output = Output {
         data: core::slice::from_raw_parts_mut(out, capacity as usize),
         length: 0,
         overflow: false,
     };
-    let decoded = if name.0.starts_with(b"_Z") { name.itanium(&mut output) } else { name.codewarrior(&mut output) };
+
+    let decoded = if name.0.starts_with(b"_Z") {
+        name.itanium(&mut output)
+    } else {
+        name.codewarrior(&mut output)
+    };
+
     if !decoded || output.overflow {
         output.length = 0;
         output.put(name.0);
     }
+
     let end = output.length.min(capacity as usize - 1);
     output.data[end] = 0;
 }

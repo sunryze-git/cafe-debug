@@ -118,9 +118,11 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(format!("Could not inspect {}: {error}", path.display())),
         };
+
         if !metadata.is_file() {
             return Err(format!("{} is not a regular file", path.display()));
         }
+
         if metadata.len() > asset.max_size as u64 {
             return Err(format!(
                 "{} is too large ({} bytes; maximum {})",
@@ -129,6 +131,7 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
                 asset.max_size
             ));
         }
+
         let bytes = read_bounded(&path, asset.max_size)
             .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
         if bytes.len() > asset.max_size {
@@ -137,6 +140,7 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
                 asset.name
             ));
         }
+
         validate(asset, &bytes)?;
         pending.push(Pending { asset, bytes });
     }
@@ -174,6 +178,7 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
         if report.unchanged.iter().any(|name| name == item.asset.name) {
             continue;
         }
+
         let target = destination.join(item.asset.name);
         let mut output = OpenOptions::new()
             .write(true)
@@ -188,6 +193,7 @@ fn import_into(source: &Path, destination: &Path) -> Result<ImportReport, String
             .map_err(|error| partial_error(&report, &target, error))?;
         report.imported.push(item.asset.name.into());
     }
+
     Ok(report)
 }
 
@@ -205,6 +211,7 @@ fn partial_error(report: &ImportReport, path: &Path, error: io::Error) -> String
     } else {
         report.imported.join(", ")
     };
+
     format!(
         "Import stopped at {}: {error}. Imported before the error: {imported}",
         path.display()
@@ -242,13 +249,16 @@ fn validate_wave(name: &str, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(format!("{name} is truncated or is not a RIFF/WAVE file"));
     }
+
     let riff_end = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8;
     if riff_end > bytes.len() || riff_end < 12 {
         return Err(format!("{name} has an invalid RIFF size"));
     }
+
     let mut offset = 12;
     let mut has_format = false;
     let mut has_audio = false;
+
     while offset + 8 <= riff_end {
         let chunk_name = &bytes[offset..offset + 4];
         let chunk_size =
@@ -260,21 +270,26 @@ fn validate_wave(name: &str, bytes: &[u8]) -> Result<(), String> {
         if content_end > riff_end {
             return Err(format!("{name} has a truncated WAV chunk"));
         }
+
         if chunk_name == b"fmt " {
             has_format = chunk_size >= 16;
         }
+
         if chunk_name == b"data" {
             has_audio = chunk_size > 0;
         }
+
         offset = content_end
             .checked_add(chunk_size & 1)
             .ok_or_else(|| format!("{name} has an invalid WAV chunk alignment"))?;
     }
+
     if offset != riff_end || !has_format || !has_audio {
         return Err(format!(
             "{name} is missing a complete WAV format or audio chunk"
         ));
     }
+
     Ok(())
 }
 
@@ -347,6 +362,7 @@ mod tests {
         let wave = valid_wave();
         fs::write(dirs.source().join("CafeStd.ttf"), &font).unwrap();
         fs::write(dirs.source().join("navigate.wav"), &wave).unwrap();
+
         let first = import_into(&dirs.source(), &dirs.destination()).unwrap();
         assert_eq!(first.imported, ["CafeStd.ttf", "navigate.wav"]);
         assert!(first.unchanged.is_empty());
@@ -358,6 +374,7 @@ mod tests {
             fs::read(dirs.destination().join("navigate.wav")).unwrap(),
             wave
         );
+
         let second = import_into(&dirs.source(), &dirs.destination()).unwrap();
         assert!(second.imported.is_empty());
         assert_eq!(second.unchanged, ["CafeStd.ttf", "navigate.wav"]);
@@ -383,12 +400,14 @@ mod tests {
                 .unwrap_err()
                 .contains("No Wii U font or sounds found")
         );
+
         fs::write(dirs.source().join("CafeStd.ttf"), b"not-a-font-data").unwrap();
         assert!(
             import_into(&dirs.source(), &dirs.destination())
                 .unwrap_err()
                 .contains("signature")
         );
+
         fs::write(dirs.source().join("CafeStd.ttf"), valid_font()).unwrap();
         fs::write(
             dirs.source().join("confirm.wav"),
@@ -409,6 +428,7 @@ mod tests {
         fs::create_dir_all(dirs.destination()).unwrap();
         fs::write(dirs.source().join("navigate.wav"), valid_wave()).unwrap();
         fs::write(dirs.destination().join("navigate.wav"), b"user asset").unwrap();
+
         assert!(
             import_into(&dirs.source(), &dirs.destination())
                 .unwrap_err()

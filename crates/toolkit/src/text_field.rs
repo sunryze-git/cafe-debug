@@ -75,12 +75,14 @@ impl EditModel {
                 return 0;
             }
         }
+
         0
     }
 
     fn next_word_boundary(&self, from: usize) -> usize {
         let mut iter = self.text[from..].char_indices();
         let mut saw_word = false;
+
         while let Some((offset, ch)) = iter.next() {
             if ch.is_whitespace() {
                 if saw_word {
@@ -90,6 +92,7 @@ impl EditModel {
                 saw_word = true;
             }
         }
+
         self.text.len()
     }
 
@@ -114,12 +117,14 @@ impl EditModel {
             );
             return;
         }
+
         let destination = match (right, by_word) {
             (false, true) => self.previous_word_boundary(self.cursor),
             (true, true) => self.next_word_boundary(self.cursor),
             (false, false) => self.previous_boundary(self.cursor),
             (true, false) => self.next_boundary(self.cursor),
         };
+
         self.move_to(destination, extend);
     }
 
@@ -146,6 +151,7 @@ impl EditModel {
             } else {
                 self.previous_boundary(self.cursor)
             };
+
             self.text.replace_range(start..self.cursor, "");
             self.cursor = start;
             true
@@ -166,6 +172,7 @@ impl EditModel {
             } else {
                 self.next_boundary(self.cursor)
             };
+
             self.text.replace_range(self.cursor..end, "");
             true
         } else {
@@ -290,6 +297,7 @@ impl TextField {
         let word_modifier = modifiers.control || modifiers.alt;
         let select_modifier = modifiers.control || modifiers.platform;
         let mut changed = false;
+
         match keystroke.key.as_str() {
             "enter" => cx.emit(TextFieldEvent::Submitted),
             "a" if select_modifier => self.edit.select_all(),
@@ -346,9 +354,11 @@ impl TextField {
                 }
             }
         }
+
         if changed {
             self.emit_changed(cx);
         }
+
         cx.notify();
     }
 }
@@ -460,12 +470,14 @@ impl Element for TextFieldText {
         } else {
             field.edit.text.clone()
         };
+
         let style = window.text_style();
         let (visible, visible_start, cursor_offset) = if placeholder {
             (&text[..], 0, 0)
         } else {
             visible_line(&text, field.edit.cursor, bounds.size.width, field.monospace)
         };
+
         let selected = if placeholder {
             None
         } else {
@@ -475,14 +487,17 @@ impl Element for TextFieldText {
                 (start < end).then_some(start - visible_start..end - visible_start)
             })
         };
+
         let line_text = if visible.is_empty() { " " } else { visible };
         let base_color = if placeholder {
             theme::muted().into()
         } else {
             style.color
         };
+
         let font_size = style.font_size.to_pixels(window.rem_size());
         let mut runs = Vec::new();
+
         if let Some(selection) = &selected {
             if selection.start > 0 {
                 runs.push(TextRun {
@@ -494,6 +509,7 @@ impl Element for TextFieldText {
                     strikethrough: None,
                 });
             }
+
             runs.push(TextRun {
                 len: selection.end - selection.start,
                 font: style.font(),
@@ -502,6 +518,7 @@ impl Element for TextFieldText {
                 underline: None,
                 strikethrough: None,
             });
+
             if selection.end < line_text.len() {
                 runs.push(TextRun {
                     len: line_text.len() - selection.end,
@@ -522,6 +539,7 @@ impl Element for TextFieldText {
                 strikethrough: None,
             });
         }
+
         let line =
             window
                 .text_system()
@@ -538,6 +556,7 @@ impl Element for TextFieldText {
                 theme::heading(),
             )
         });
+
         let cursor = (!placeholder && focused).then(|| {
             fill(
                 Bounds::new(
@@ -550,6 +569,7 @@ impl Element for TextFieldText {
                 theme::heading(),
             )
         });
+
         TextFieldTextPaint {
             line,
             cursor,
@@ -571,6 +591,7 @@ impl Element for TextFieldText {
         if let Some(selection) = paint.selection.take() {
             window.paint_quad(selection);
         }
+
         paint
             .line
             .paint(bounds.origin, window.line_height(), window, cx)
@@ -578,6 +599,7 @@ impl Element for TextFieldText {
         if let Some(cursor) = paint.cursor.take() {
             window.paint_quad(cursor);
         }
+
         let line = paint.line.clone();
         let visible_start = paint.visible_start;
         self.field.update(cx, |field, _| {
@@ -599,6 +621,7 @@ fn visible_line<'a>(
     } else {
         theme::BODY_SIZE * 0.55
     };
+
     let capacity = (available_width / px(char_width)).floor() as usize;
     let capacity = capacity.max(2);
     let boundaries = text
@@ -612,6 +635,7 @@ fn visible_line<'a>(
     if start_index + capacity > count {
         start_index = count.saturating_sub(capacity);
     }
+
     let end_index = (start_index + capacity).min(count);
     let start = boundaries[start_index];
     let end = boundaries[end_index];
@@ -623,6 +647,7 @@ fn visible_line<'a>(
 fn flatten_newlines(text: &str) -> String {
     let mut flattened = String::with_capacity(text.len());
     let mut previous_was_newline = false;
+
     for ch in text.chars() {
         if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
             if !previous_was_newline {
@@ -634,6 +659,7 @@ fn flatten_newlines(text: &str) -> String {
             previous_was_newline = false;
         }
     }
+
     flattened
 }
 

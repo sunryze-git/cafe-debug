@@ -40,6 +40,7 @@ impl Package {
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/agent-update")
             })
         };
+
         Self::from_directory(&folder)
     }
 
@@ -65,25 +66,30 @@ impl Package {
         {
             return Err("Invalid agent update package metadata.".into());
         }
+
         let metadata = std::fs::metadata(&self.installer)
             .map_err(|error| format!("Cannot read agent installer: {error}"))?;
         if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 16 * 1024 * 1024 {
             return Err("Agent installer has an invalid size or file type.".into());
         }
+
         let bytes = std::fs::read(&self.installer).map_err(|error| error.to_string())?;
         if format!("{:x}", Sha256::digest(&bytes)) != self.installer_sha256 {
             return Err(
                 "The agent installer's checksum does not match its package, so the update will not run.".into(),
             );
         }
+
         Ok(bytes)
     }
 
     pub fn snapshot(&self) -> Result<PathBuf, String> {
         use std::io::Write;
+
         let bytes = self.verified_bytes()?;
         let folder = crate::settings::data_directory().join("agent-installers");
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|error| error.to_string())?
@@ -93,6 +99,7 @@ impl Package {
             self.installer_sha256,
             std::process::id()
         ));
+
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -101,12 +108,14 @@ impl Package {
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|error| error.to_string())?;
+
         let actual = std::fs::read(&path).map_err(|error| error.to_string())?;
         if actual != bytes {
             return Err(
                 "The installer copy saved for this run did not read back correctly.".into(),
             );
         }
+
         Ok(path)
     }
 
@@ -144,6 +153,7 @@ mod tests {
             module_sha256: "c".repeat(64),
             installer: PathBuf::new(),
         };
+
         assert!(package.can_update(OLD_UNVERSIONED_AGENT));
         assert!(package.can_update(&format!("{OLD_AGENT_PREFIX}{}", "d".repeat(64))));
         assert!(!package.can_update(&format!("{OLD_AGENT_PREFIX}{}", package.build_id)));
@@ -166,6 +176,7 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let installer = folder.join("toolkit-install.wuhb");
         std::fs::write(&installer, b"installer fixture").unwrap();
+
         let package = Package {
             schema: 1,
             build_id: "a".repeat(64),
@@ -173,6 +184,7 @@ mod tests {
             module_sha256: "c".repeat(64),
             installer: installer.clone(),
         };
+
         assert!(package.verify().is_ok());
         std::fs::write(&installer, b"changed installer").unwrap();
         assert!(package.verify().unwrap_err().contains("checksum"));

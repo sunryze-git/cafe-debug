@@ -2,6 +2,7 @@ use protocol::{BspAttribute, BspLedState, BspLedStatus, Client};
 
 pub fn list() -> Result<(), String> {
     println!("BSP attributes (fixed catalog; values are raw bytes):");
+
     for attribute in BspAttribute::ALL {
         println!(
             "{:2}  {:24} {:3} bytes  {}",
@@ -11,6 +12,7 @@ pub fn list() -> Result<(), String> {
             attribute.entity()
         );
     }
+
     Ok(())
 }
 
@@ -32,9 +34,11 @@ pub fn pulse(client: &mut Client, color: u32, duration_ms: u32) -> Result<(), St
         .pulse_led(color, duration_ms)
         .map_err(|error| format!("LED pulse: {error}"))?;
     println!("LED pulse queued with ticket {ticket}; check `bsp led status` for progress.");
+
     if duration_ms == 0 {
         println!("It holds until `bsp led restore {ticket}` or a crash.");
     }
+
     Ok(())
 }
 
@@ -63,6 +67,7 @@ fn print_status(status: BspLedStatus) {
         BspLedState::Failed => "failed",
         BspLedState::Cancelled => "cancelled",
     };
+
     println!("ticket: {}", status.ticket);
     println!("state: {state}");
     println!("error: {} ({:#010x})", status.error, status.error as u32);

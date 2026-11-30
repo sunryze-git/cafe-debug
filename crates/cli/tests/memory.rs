@@ -15,6 +15,7 @@ struct Mock {
 fn serve(mut reply: impl FnMut(&Request) -> Message + Send + 'static) -> Mock {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap().to_string();
+
     let thread = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut requests = Vec::new();
@@ -25,6 +26,7 @@ fn serve(mut reply: impl FnMut(&Request) -> Message + Send + 'static) -> Mock {
         }
         requests
     });
+
     Mock { address, thread }
 }
 
@@ -62,6 +64,7 @@ fn write_with_yes_prints_the_read_back() {
         }
         other => panic!("unexpected {other:?}"),
     });
+
     let output = wiiu_debug(&mock.address, &["write", "0x50098d28", "d1e0d1e0", "--yes"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
@@ -147,6 +150,7 @@ fn threads_lists_real_threads_and_skips_false_positives() {
         }
         other => panic!("unexpected {other:?}"),
     });
+
     let output = wiiu_debug(
         &mock.address,
         &[
@@ -158,6 +162,7 @@ fn threads_lists_real_threads_and_skips_false_positives() {
             "--context",
         ],
     );
+
     assert!(output.status.success(), "{}", text(&output.stderr));
     let stdout = text(&output.stdout);
     let lines: Vec<&str> = stdout.lines().collect();

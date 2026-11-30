@@ -56,12 +56,14 @@ impl FilesView {
                 .sunken()
                 .stretched()
         });
+
         cx.subscribe(&path, |view, _, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Submitted) {
                 view.list(0, cx);
             }
         })
         .detach();
+
         let scroll = UniformListScrollHandle::new();
         Self {
             connection,
@@ -93,7 +95,9 @@ impl FilesView {
         if connected && !self.connected {
             self.message = "Select a storage location to browse files".into();
         }
+
         self.connected = connected;
+
         if !connected {
             if let Some(cancel) = self.transfer.take() {
                 cancel.store(true, Ordering::Release);
@@ -104,6 +108,7 @@ impl FilesView {
             self.next = None;
             self.message = "Connect to browse storage".into();
         }
+
         cx.notify();
     }
 
@@ -111,6 +116,7 @@ impl FilesView {
         if !self.connected || self.is_busy() || self.loading {
             return;
         }
+
         let path = if offset == 0 {
             self.path
                 .read(cx)
@@ -121,12 +127,15 @@ impl FilesView {
         } else {
             self.directory.clone()
         };
+
         if mount_root(&path).is_none() {
             self.message = "Select a supported storage location".into();
             cx.notify();
             return;
         }
+
         self.generation = self.generation.wrapping_add(1);
+
         if offset == 0 {
             self.entries.clear();
             self.next = None;
@@ -136,6 +145,7 @@ impl FilesView {
                 .base_handle
                 .set_offset(gpui::point(px(0.), px(0.)));
         }
+
         self.directory = path.clone();
         self.loading = true;
         self.message = "Reading folder…".into();
@@ -144,6 +154,7 @@ impl FilesView {
             path,
             offset,
         });
+
         cx.notify();
     }
 
@@ -151,7 +162,9 @@ impl FilesView {
         if id != self.generation {
             return;
         }
+
         self.loading = false;
+
         match result {
             Ok(SdList::Entries {
                 next_offset,
@@ -170,13 +183,15 @@ impl FilesView {
                 };
             }
             Ok(SdList::Failed(1)) => {
-                self.message = "The agent did not allow this folder. Older agents only open SD card paths; the other storage locations need a newer agent, which you can install from Dashboard.".into();
+                let message = "The agent did not allow this folder. Older agents only open SD card paths; the other storage locations need a newer agent, which you can install from Dashboard.";
+                self.message = message.into();
             }
             Ok(SdList::Failed(status)) => {
                 self.message = format!("Cannot read folder. Filesystem status 0x{status:08x}")
             }
             Err(error) => self.message = format!("Cannot read folder. {error}"),
         }
+
         cx.notify();
     }
 
@@ -197,6 +212,7 @@ impl FilesView {
                 self.transfer = None;
             }
         }
+
         cx.notify();
     }
 
@@ -210,6 +226,7 @@ impl FilesView {
         if !self.connected || self.is_busy() {
             return;
         }
+
         let remote = format!("{}/{}", self.directory, entry.name);
         let generation = self.generation;
         let prompt = cx.prompt_for_new_path(Path::new("."), Some(&entry.name));
@@ -219,6 +236,7 @@ impl FilesView {
                     if view.generation != generation || !view.connected || view.is_busy() {
                         return;
                     }
+
                     let cancel = Arc::new(AtomicBool::new(false));
                     view.transfer = Some(cancel.clone());
                     view.message = format!("Downloading {}…", entry.name);
@@ -227,6 +245,7 @@ impl FilesView {
                         destination,
                         cancel,
                     });
+
                     cx.notify();
                 });
             }
@@ -246,6 +265,7 @@ impl FilesView {
         let entry = &self.entries[index];
         let available = self.connected && !self.loading && !self.is_busy();
         let item = entry.clone();
+
         let row = div()
             .id(("sd-entry", index))
             .w_full()
@@ -284,10 +304,12 @@ impl FilesView {
                         format!("{} B", entry.size)
                     }),
             );
+
         let action = button(
             ("sd-action", index),
             if entry.directory { "Open" } else { "Download" },
         );
+
         row.child(if available {
             action.on_click(cx.listener(move |view, _, _, cx| {
                 if item.directory {
@@ -317,6 +339,7 @@ impl Render for FilesView {
         .track_scroll(self.scroll.clone())
         .size_full();
         let mut mounts = segments();
+
         for (index, &(name, root)) in MOUNTS.iter().enumerate() {
             let selected = mount_root(&self.directory) == Some(root);
             let item = segment(("file-mount", index), name, selected).tooltip(tooltip(format!(
@@ -331,6 +354,7 @@ impl Render for FilesView {
                 dimmed(item)
             });
         }
+
         let open = button("sd-open", "Open folder");
         let up = button("sd-up", "Up");
         let panel = if self.entries.is_empty() {
@@ -359,6 +383,7 @@ impl Render for FilesView {
                     "Use the buttons above, or type a supported folder path.".into(),
                 )
             };
+
             div()
                 .flex()
                 .flex_col()
@@ -415,6 +440,8 @@ impl Render for FilesView {
                 )
                 .child(rows)
         };
+
+        let storage_note = "Older agents can only open the SD card. Other locations, such as USB storage, may not be present on this console.";
         div()
             .flex()
             .flex_col()
@@ -425,7 +452,7 @@ impl Render for FilesView {
                 div()
                     .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted())
-                    .child("Older agents can only open the SD card. Other locations, such as USB storage, may not be present on this console."),
+                    .child(storage_note),
             )
             .child(
                 div()

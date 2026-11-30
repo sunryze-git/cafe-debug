@@ -51,6 +51,7 @@ fn start(dir: &TempDir, ports: Ports) -> Started {
             let _ = sender.lock().unwrap().send(event);
         }),
     );
+
     Started {
         receiver,
         events,
@@ -89,12 +90,14 @@ fn read_until(stream: &mut TcpStream, wanted: &[u8]) -> Vec<u8> {
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let mut received = Vec::new();
     let mut byte = [0];
+
     while !received.ends_with(wanted) {
         stream
             .read_exact(&mut byte)
             .expect("the console reads what was sent");
         received.push(byte[0]);
     }
+
     received
 }
 
@@ -111,6 +114,7 @@ fn the_console_is_served_as_the_python_receiver_served_it() {
             beacon: beacons.local_addr().unwrap().port(),
         },
     );
+
     let ports = started.receiver.ports();
     assert!(started.receiver.is_receiving());
     assert!(
@@ -128,6 +132,7 @@ fn the_console_is_served_as_the_python_receiver_served_it() {
     wait_for_event(&started.events, |event| {
         *event == Event::Status(Status::Receiving { connected: true })
     });
+
     console
         .write_all(b"00;00;57;992: ProcUI: hello\r00:00:58:350: MCP: \0there\n")
         .unwrap();
@@ -157,6 +162,7 @@ fn the_console_is_served_as_the_python_receiver_served_it() {
         rows.iter()
             .all(|(time, _)| time.len() == 8 && time.as_bytes()[2] == b':')
     );
+
     let texts: Vec<&str> = rows.iter().map(|(_, text)| text.trim_start()).collect();
     assert_eq!(
         texts,
@@ -168,6 +174,7 @@ fn the_console_is_served_as_the_python_receiver_served_it() {
             "==== disconnected ===="
         ]
     );
+
     let program = fs::read_to_string(&started.paths.program).unwrap();
     let program_texts: Vec<&str> = program.lines().map(|row| &row[9..]).collect();
     assert_eq!(program_texts, ["first", "second"]);
@@ -184,6 +191,7 @@ fn a_command_without_a_console_is_dropped_and_noted() {
             beacon: free_udp_port(),
         },
     );
+
     assert!(!started.receiver.send_command("ls"));
     wait_for_text(&started.events, "Command ls dropped");
 }
@@ -199,10 +207,12 @@ fn a_line_written_to_the_fifo_reaches_the_console() {
             beacon: free_udp_port(),
         },
     );
+
     let mut console = TcpStream::connect(("127.0.0.1", started.receiver.ports().syslog)).unwrap();
     wait_for_event(&started.events, |event| {
         *event == Event::Status(Status::Receiving { connected: true })
     });
+
     let mut fifo = fs::OpenOptions::new()
         .write(true)
         .open(&started.paths.commands)
@@ -222,10 +232,12 @@ fn commands_are_cut_to_the_length_the_shell_takes() {
             beacon: free_udp_port(),
         },
     );
+
     let mut console = TcpStream::connect(("127.0.0.1", started.receiver.ports().syslog)).unwrap();
     wait_for_event(&started.events, |event| {
         *event == Event::Status(Status::Receiving { connected: true })
     });
+
     assert!(started.receiver.send_command(&"a".repeat(400)));
     let received = read_until(&mut console, b"\r\n");
     let command: Vec<u8> = received.into_iter().filter(|&byte| byte != 0).collect();
@@ -245,9 +257,11 @@ fn history_comes_first() {
             beacon: free_udp_port(),
         },
     );
+
     let Event::Lines(lines) = started.events.recv_timeout(WAIT).unwrap() else {
         panic!("the history is the first event");
     };
+
     assert_eq!(lines[0].message(), "old line");
     assert_eq!(lines[0].origin, Origin::PowerPc);
 }
@@ -264,6 +278,7 @@ fn ports_in_use_make_the_receiver_follow_the_files_and_leave_the_fifo_alone() {
             beacon: free_udp_port(),
         },
     );
+
     assert!(!started.receiver.is_receiving());
     assert!(!started.paths.commands.exists());
     assert!(!started.receiver.send_command("ls"));

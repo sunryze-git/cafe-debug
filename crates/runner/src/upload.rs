@@ -26,6 +26,7 @@ impl NativeUpload {
                 "program must be a nonempty regular file smaller than 4 GiB",
             ));
         }
+
         let name = program
             .file_name()
             .and_then(|name| name.to_str())
@@ -41,14 +42,18 @@ impl NativeUpload {
                 "program filename exceeds WIILOAD's argument limit",
             ));
         }
+
         let mut arguments = name.as_bytes().to_vec();
         arguments.extend_from_slice(&[0, 0]);
+
         let mut header = b"HAXX\0\x04".to_vec();
         header.extend_from_slice(&(arguments.len() as u16).to_be_bytes());
         header.extend_from_slice(&(metadata.len() as u32).to_be_bytes());
+
         // Connect only for a real upload. The receiver must never be port-probed.
         let stream = TcpStream::connect_timeout(&target, timeout)?;
         stream.set_nonblocking(true)?;
+
         Ok(Self {
             stream,
             file,
@@ -64,11 +69,13 @@ impl NativeUpload {
         if self.finished {
             return Ok(true);
         }
+
         // Bound work so crash monitoring and cancellation keep making progress.
         for _ in 0..16 {
             if self.sent == self.buffer.len() {
                 self.buffer.clear();
                 self.sent = 0;
+
                 if self.remaining > 0 {
                     self.buffer.resize(self.remaining.min(65536) as usize, 0);
                     self.file.read_exact(&mut self.buffer)?;
@@ -81,6 +88,7 @@ impl NativeUpload {
                     return Ok(true);
                 }
             }
+
             match self.stream.write(&self.buffer[self.sent..]) {
                 Ok(0) => {
                     return Err(io::Error::new(
@@ -94,6 +102,7 @@ impl NativeUpload {
                 Err(error) => return Err(error),
             }
         }
+
         Ok(false)
     }
 }
@@ -115,9 +124,11 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).unwrap();
+
         let path = root.join("hello.wuhb");
         let body: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();
         std::fs::write(&path, &body).unwrap();
+
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let receiver = std::thread::spawn(move || {
@@ -129,14 +140,18 @@ mod tests {
             stream.read_to_end(&mut bytes).unwrap();
             bytes
         });
+
         let mut upload = NativeUpload::start(&path, address, Duration::from_secs(1)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
+
         while !upload.poll().unwrap() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
+
         assert!(upload.poll().unwrap());
         let bytes = receiver.join().unwrap();
+
         assert_eq!(&bytes[..8], b"HAXX\0\x04\0\x0c");
         assert_eq!(&bytes[8..12], &200_000u32.to_be_bytes());
         assert_eq!(&bytes[12..200_012], body);
@@ -153,6 +168,7 @@ mod tests {
         )
         .err()
         .expect("non-regular program must be rejected");
+
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 }

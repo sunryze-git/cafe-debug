@@ -30,9 +30,11 @@ fn read_log(path: &Path, source: Source) -> Vec<(Stamp, Line)> {
     let Ok(bytes) = fs::read(path) else {
         return Vec::new();
     };
+
     let text = String::from_utf8_lossy(&bytes);
     let mut parser = Parser::new();
     let mut lines = Vec::new();
+
     for row in text.split('\n') {
         if let Some((stamp, text)) = split_row(row) {
             for line in parser.parse_recorded(source, stamp.time_of_day(), text) {
@@ -40,6 +42,7 @@ fn read_log(path: &Path, source: Source) -> Vec<(Stamp, Line)> {
             }
         }
     }
+
     lines
 }
 
@@ -62,6 +65,7 @@ impl Store {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return Vec::new();
         };
+
         let mut sessions: Vec<SessionInfo> = entries
             .filter_map(Result::ok)
             .filter_map(|entry| read_session(&entry.path()))

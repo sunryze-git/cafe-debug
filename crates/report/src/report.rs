@@ -59,12 +59,15 @@ fn text_pointer(value: u32) -> Option<String> {
 
 fn memory_access(address: u32) -> String {
     let text = format!("Address {address:#010x}");
+
     if address < NULL_POINTER_RANGE {
         if address == 0 {
             return format!("{text} (null)");
         }
+
         return format!("{text} (null + {address:#x})");
     }
+
     match text_pointer(address) {
         Some(characters) => format!("{text} (\"{characters}\")"),
         None => text,
@@ -104,15 +107,19 @@ impl Report {
     /// Program, core and pid, uptime
     pub fn facts(&self) -> String {
         let mut facts = Vec::new();
+
         if !self.program.is_empty() {
             facts.push(self.program.clone());
         }
+
         if self.kind != Kind::Fatal {
             facts.push(format!("core {}, pid {}", self.core, self.process));
         }
+
         if !self.uptime.is_empty() {
             facts.push(format!("uptime {}", self.uptime));
         }
+
         facts.join(", ")
     }
 
@@ -127,6 +134,7 @@ impl Report {
         if self.crash.is_none() || self.kind == Kind::Fatal {
             return None;
         }
+
         match self.first_program_frame() {
             Some(index) if self.kind == Kind::Abort => Some(index),
             _ => Some(0),
@@ -203,8 +211,10 @@ mod tests {
                 message: "Abort called.".into(),
                 ..report(kind)
             };
+
             assert_eq!(found.detail(), "Abort called.");
         }
+
         assert_eq!(report(Kind::Fatal).detail(), "");
     }
 
@@ -216,11 +226,13 @@ mod tests {
             uptime: "00:00:47".into(),
             ..report(Kind::Memory)
         };
+
         assert_eq!(found.facts(), "core 1, pid 15, uptime 00:00:47");
         let named = Report {
             program: "safe.rpx".into(),
             ..found
         };
+
         assert_eq!(named.facts(), "safe.rpx, core 1, pid 15, uptime 00:00:47");
     }
 
@@ -231,6 +243,7 @@ mod tests {
             uptime: "00:00:47".into(),
             ..report(Kind::Fatal)
         };
+
         assert_eq!(fatal.facts(), "uptime 00:00:47");
         assert_eq!(report(Kind::Fatal).facts(), "");
     }
@@ -245,12 +258,14 @@ mod tests {
             offset: Some(0x198),
             system: false,
         };
+
         assert_eq!(frame.label(), "main +0x198");
         let unnamed = Frame {
             function: "0x00801d90".into(),
             offset: None,
             ..frame
         };
+
         assert_eq!(unnamed.label(), "0x00801d90");
     }
 }

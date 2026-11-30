@@ -92,6 +92,7 @@ impl Thumb {
         } else {
             px(0.)
         };
+
         Thumb { top, height }
     }
 }
@@ -140,6 +141,7 @@ impl Scrollbar {
             self.hovered.clone(),
             self.on_drag.clone(),
         );
+
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, _| {
@@ -150,6 +152,7 @@ impl Scrollbar {
                     grip.set(None);
                     return;
                 };
+
                 let track_top = bounds.top() + px(THUMB_MARGIN);
                 let track = bounds.size.height - px(2. * THUMB_MARGIN);
                 let thumb = Thumb::of(extent, track);
@@ -159,11 +162,13 @@ impl Scrollbar {
                 } else {
                     THUMB_WIDTH
                 });
+
                 let color = Hsla::from(theme::muted()).opacity(if lit {
                     THUMB_OPACITY_HOVERED
                 } else {
                     THUMB_OPACITY
                 });
+
                 window.paint_quad(
                     fill(
                         Bounds::new(
@@ -189,6 +194,7 @@ impl Scrollbar {
                         scrolled.scroll_to(scrolled_for(extent, track, thumb_top));
                     }
                 };
+
                 window.on_mouse_event({
                     let (grip, hitbox, drag_to, on_drag) = (
                         grip.clone(),
@@ -203,6 +209,7 @@ impl Scrollbar {
                         {
                             return;
                         }
+
                         let thumb_top = track_top + thumb.top;
                         let on_thumb = event.position.y >= thumb_top
                             && event.position.y <= thumb_top + thumb.height;
@@ -211,14 +218,17 @@ impl Scrollbar {
                         } else {
                             thumb.height / 2.
                         }));
+
                         if let Some(on_drag) = &on_drag {
                             on_drag(cx);
                         }
+
                         drag_to(event.position);
                         cx.stop_propagation();
                         window.refresh();
                     }
                 });
+
                 window.on_mouse_event({
                     let (grip, hovered, hitbox) = (grip.clone(), hovered.clone(), hitbox.clone());
                     move |event: &MouseMoveEvent, _, window, _| {
@@ -231,6 +241,7 @@ impl Scrollbar {
                         }
                     }
                 });
+
                 window.on_mouse_event({
                     let grip = grip.clone();
                     move |_: &MouseUpEvent, _, window, _| {

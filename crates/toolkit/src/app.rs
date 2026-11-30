@@ -33,6 +33,11 @@ use crate::{sound, system_assets, system_ui, theme};
 
 /// The narrowest a dashboard panel gets before the panels stack
 const DASHBOARD_COLUMN: f32 = 360.;
+const CLOSE_TIMED_OUT: &str = "The toolkit could not close its connection to the console in time. Try again when the agent responds.";
+const AGENT_UPDATE_UNCONFIRMED: &str = "Agent update was not confirmed. Check the installer result below before retrying or resetting.";
+const WII_MODE_FAILED: &str = "Wii Mode did not start. The launcher's result is below.";
+const POWER_CONTROLS_UNLOCKED: &str =
+    "Power controls unlocked. The toolkit has not checked that the new agent runs after a reset.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -313,6 +318,7 @@ fn merge_lines(events: Vec<Event>) -> Vec<Event> {
             (event, _) => merged.push(event),
         }
     }
+
     merged
 }
 
@@ -339,6 +345,7 @@ impl Toolkit {
             Tab::History => self.history_tab,
             tab => tab,
         };
+
         self.select_tab(tab, cx);
     }
 
@@ -346,12 +353,14 @@ impl Toolkit {
         if self.tab == tab && !self.menu_open {
             return;
         }
+
         match tab.area() {
             Tab::Memory => self.inspect_tab = tab,
             Tab::Launch => self.launch_tab = tab,
             Tab::History => self.history_tab = tab,
             _ => {}
         }
+
         self.view_generation = self.view_generation.wrapping_add(1);
         self.tab = tab;
         self.focus_workspace = true;
@@ -359,15 +368,18 @@ impl Toolkit {
         sound::play(sound::Cue::Confirm);
         self.settings.tab = tab.key().into();
         self.save_settings();
+
         if let Some(page) = tab.history_page() {
             self.history.update(cx, |view, cx| {
                 view.set_page(page, cx);
                 view.reload(cx);
             });
         }
+
         if tab == Tab::Runs {
             self.runs.update(cx, |view, cx| view.reload(cx));
         }
+
         self.sync_monitor(cx);
         cx.notify();
     }
@@ -385,25 +397,30 @@ impl Toolkit {
             cx.notify();
             return;
         }
+
         let console = self.address.read(cx).text().trim().to_string();
         if console.is_empty() {
             self.notice = Some("Enter a console address".into());
             cx.notify();
             return;
         }
+
         self.files
             .update(cx, |view, cx| view.set_connected(false, cx));
         self.hardware
             .update(cx, |view, cx| view.set_connected(false, cx));
         self.performance
             .update(cx, |view, cx| view.set_console(None, cx));
+
         self.view_generation = self.view_generation.wrapping_add(1);
         self.receiver.stop();
         self.recorder.finish();
         self.recorder = Arc::new(Recorder::new(self.store.root().to_path_buf(), &console));
+
         let resume_paused = self.settings.console == console && self.state == State::Paused;
         self.settings.console = console.clone();
         self.settings.auto_connect = true;
+
         self.agent = None;
         self.regions = None;
         self.led = None;
@@ -412,11 +429,13 @@ impl Toolkit {
         self.line_count = 0;
         self.warning_count = 0;
         self.connection_error = None;
+
         self.state = State::Connecting;
         self.console_picker_open = false;
         self.connection_dialog_open = true;
         sound::set_waiting(true);
         sound::play(sound::Cue::Dialog);
+
         self.memory.update(cx, |view, cx| {
             view.clear(cx);
             view.set_connected(false, cx);
@@ -425,12 +444,14 @@ impl Toolkit {
         self.log.update(cx, |view, cx| view.clear(cx));
         self.history
             .update(cx, |view, cx| view.set_console(console.clone(), cx));
+
         self.receiver.start(&console, self.recorder.clone());
         self.connection.send(if resume_paused {
             Request::Reconnect
         } else {
             Request::SetAddress(console)
         });
+
         self.save_settings();
         cx.notify();
     }
@@ -441,6 +462,7 @@ impl Toolkit {
             cx.notify();
             return;
         }
+
         self.activity = None;
         self.pause_connection(cx);
         self.console_picker_open = true;
@@ -457,15 +479,18 @@ impl Toolkit {
             .update(cx, |view, cx| view.set_connected(false, cx));
         self.files
             .update(cx, |view, cx| view.set_connected(false, cx));
+
         self.connection.send(Request::Disconnect);
         self.view_generation = self.view_generation.wrapping_add(1);
         self.receiver.stop();
         self.recorder.finish();
+
         self.settings.auto_connect = false;
         self.state = State::Paused;
         self.connection_dialog_open = false;
         sound::set_waiting(false);
         self.log_status = Status::Receiving { connected: false };
+
         self.memory
             .update(cx, |view, cx| view.set_connected(false, cx));
         self.history
@@ -473,6 +498,7 @@ impl Toolkit {
         self.log.update(cx, |view, cx| {
             view.set_status(Status::Receiving { connected: false }, cx)
         });
+
         self.save_settings();
         cx.notify();
     }
@@ -501,10 +527,12 @@ impl Toolkit {
         if self.installation_uncertain()
             || (agent_update && self.settings.agent_installation.is_some())
         {
-            self.notice = Some("Check that the previous agent installer has finished on the console before starting another operation.".into());
+            let message = "Check that the previous agent installer has finished on the console before starting another operation.";
+            self.notice = Some(message.into());
             cx.notify();
             return;
         }
+
         if self.files.read(cx).is_busy() {
             self.launch.update(cx, |view, cx| {
                 view.preparation_failed(
@@ -515,36 +543,45 @@ impl Toolkit {
             cx.notify();
             return;
         }
+
         if self.closing || self.launch.read(cx).is_busy() {
             return;
         }
+
         let console = if bundled.is_some() {
             self.settings.console.clone()
         } else {
             self.address.read(cx).text().trim().to_string()
         };
+
         if self.settings.agent_installation.as_ref() == Some(&console) {
-            self.notice = Some("Check that the agent installer has finished on this console before launching another program.".into());
+            let message = "Check that the agent installer has finished on this console before launching another program.";
+            self.notice = Some(message.into());
             cx.notify();
             return;
         }
+
         if console.is_empty() {
             self.launch.update(cx, |view, cx| {
                 view.preparation_failed("Enter a console address".into(), cx)
             });
             return;
         }
+
         self.launch.update(cx, |view, cx| match &bundled {
             Some(Bundled::AgentUpdate(package)) => view.prepare_agent_update(package, cx),
             Some(Bundled::WiiMode(launcher)) => view.prepare_wii_mode(launcher, cx),
             None => view.prepare(upload_only, cx),
         });
+
         if !self.launch.read(cx).is_busy() {
             return;
         }
+
         if agent_update {
             self.agent_update_target = Some(console.clone());
             self.settings.agent_installation = Some(console.clone());
+
             if let Err(error) = self.settings.save() {
                 self.settings.agent_installation = None;
                 self.agent_update_target = None;
@@ -555,6 +592,7 @@ impl Toolkit {
                         cx,
                     )
                 });
+
                 self.notice = Some(format!(
                     "Could not save settings before the agent update: {error}"
                 ));
@@ -562,29 +600,39 @@ impl Toolkit {
                 return;
             }
         }
+
         let elf = self.elf.read(cx).text().trim();
         self.pending_run = Some(PendingRun {
             console,
             elf: (bundled.is_none() && !elf.is_empty()).then(|| PathBuf::from(elf)),
         });
+
         self.notice = None;
         self.pause_connection(cx);
         let generation = self.connection.generation();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(8)).await;
             let _ = this.update(cx, |toolkit, cx| {
-                if toolkit.connection.generation() == generation && toolkit.pending_run.take().is_some() {
-                    toolkit.launch.update(cx, |view, cx| view.preparation_failed("The toolkit could not close its connection to the console in time. Try again when the agent responds.".into(), cx));
+                if toolkit.connection.generation() == generation
+                    && toolkit.pending_run.take().is_some()
+                {
+                    toolkit.launch.update(cx, |view, cx| {
+                        view.preparation_failed(CLOSE_TIMED_OUT.into(), cx)
+                    });
+
                     if toolkit.activity.take().is_some() {
                         toolkit.select_tab(Tab::Launch, cx);
                     }
+
                     if toolkit.agent_update_target.take().is_some() {
                         toolkit.settings.agent_installation = None;
                         toolkit.save_settings();
                     }
                 }
             });
-        }).detach();
+        })
+        .detach();
+
         cx.notify();
     }
 
@@ -593,15 +641,19 @@ impl Toolkit {
         if self.closing {
             return;
         }
+
         self.closing = true;
         sound::set_waiting(false);
         self.pending_run = None;
         self.notice = Some("Stopping capture before closing".into());
+
         self.receiver.stop();
         self.recorder.finish();
+
         let cleanup = self.launch.update(cx, |view, cx| view.shutdown(cx));
         cx.spawn(async move |_, cx| {
             cleanup.await;
+
             cx.background_executor()
                 .spawn(async {
                     sound::shutdown();
@@ -614,6 +666,7 @@ impl Toolkit {
             let _ = cx.update(|cx| cx.quit());
         })
         .detach();
+
         cx.notify();
     }
 
@@ -624,6 +677,7 @@ impl Toolkit {
             multiple: false,
             prompt: Some("Choose the program's ELF".into()),
         });
+
         cx.spawn(async move |this, cx| match choice.await {
             Ok(Ok(Some(paths))) => {
                 if let Some(path) = paths.first() {
@@ -652,10 +706,12 @@ impl Toolkit {
 
     pub fn new(cx: &mut Context<Self>) -> Toolkit {
         let (settings, notice) = Settings::load();
+
         sound::set_enabled(settings.ui_sounds);
         sound::start();
         sound::play(sound::Cue::Startup);
         sound::set_waiting(false);
+
         let console = settings.console.clone();
         let (connection, mut updates) = Connection::start_paused(console.clone());
         let (sender, mut events) = unbounded();
@@ -682,6 +738,7 @@ impl Toolkit {
             .sunken()
             .stretched()
         });
+
         let log = cx.new({
             let receiver = receiver.clone();
             |cx| LogView::new(receiver, cx)
@@ -701,18 +758,25 @@ impl Toolkit {
             cx.new(|cx| PerformanceView::new(connection.clone(), hardware.clone(), cx));
         let runs = cx.new(|cx| RunView::new(settings.runs_directory.clone(), cx));
         let launch = cx.new(|cx| LaunchView::new(settings.launch.clone(), cx));
+
         memory.update(cx, |view, cx| {
             view.set_preferences(settings.memory.clone(), cx)
         });
+
         cx.subscribe(&memory, |toolkit, _, event: &MemoryEvent, _| {
             let MemoryEvent::PreferencesChanged(preferences) = event;
             toolkit.settings.memory = preferences.clone();
             toolkit.save_settings();
         })
         .detach();
+
         cx.subscribe(&launch, |toolkit, _, event: &LaunchEvent, cx| match event {
             LaunchEvent::AgentUpdateFinished { build_id, success } => {
-                let target = toolkit.agent_update_target.take().unwrap_or_else(|| toolkit.settings.console.clone());
+                let target = toolkit
+                    .agent_update_target
+                    .take()
+                    .unwrap_or_else(|| toolkit.settings.console.clone());
+
                 if *success {
                     toolkit.settings.agent_installation = None;
                     toolkit.save_settings();
@@ -721,9 +785,12 @@ impl Toolkit {
                 } else {
                     toolkit.activity = None;
                     toolkit.select_tab(Tab::Launch, cx);
-                    toolkit.notice = Some("Agent update was not confirmed. Check the installer result below before retrying or resetting.".into());
+                    toolkit.notice = Some(AGENT_UPDATE_UNCONFIRMED.into());
                 }
-                toolkit.address.update(cx, |field, cx| field.set_text(&target, cx));
+
+                toolkit
+                    .address
+                    .update(cx, |field, cx| field.set_text(&target, cx));
                 toolkit.connect(cx);
                 cx.notify();
             }
@@ -732,13 +799,16 @@ impl Toolkit {
             LaunchEvent::CancelPreparation => {
                 toolkit.pending_run = None;
                 toolkit.activity = None;
+
                 if toolkit.state == State::Paused && !toolkit.console_picker_open {
                     toolkit.connect(cx);
                 }
+
                 if toolkit.agent_update_target.take().is_some() {
                     toolkit.settings.agent_installation = None;
                     toolkit.save_settings();
                 }
+
                 cx.notify();
             }
             LaunchEvent::PreferencesChanged(preferences) => {
@@ -747,22 +817,26 @@ impl Toolkit {
             }
             LaunchEvent::Finished { directory } => {
                 toolkit.pending_run = None;
+
                 if toolkit.activity == Some(Activity::StartingWiiMode) {
                     toolkit.activity = None;
                     if !toolkit.launch.read(cx).matched() {
                         toolkit.select_tab(Tab::Launch, cx);
-                        toolkit.notice = Some("Wii Mode did not start. The launcher's result is below.".into());
+                        toolkit.notice = Some(WII_MODE_FAILED.into());
                     }
                 }
+
                 if toolkit.state == State::Paused && !toolkit.console_picker_open {
                     toolkit.connect(cx);
                 }
+
                 if let Some(directory) = directory {
                     let parent = directory.parent().unwrap_or(directory).to_path_buf();
                     toolkit
                         .runs
                         .update(cx, |view, cx| view.set_directory(parent, cx));
                 }
+
                 cx.notify();
             }
             LaunchEvent::OpenResults(directory) => {
@@ -773,6 +847,7 @@ impl Toolkit {
             }
         })
         .detach();
+
         if !settings.elf.is_empty() {
             crash.update(cx, |crash, cx| crash.set_elf(&settings.elf, cx));
         }
@@ -784,6 +859,7 @@ impl Toolkit {
             }
         })
         .detach();
+
         cx.subscribe(&elf, |toolkit, field, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Submitted) {
                 let path = field.read(cx).text().to_string();
@@ -795,6 +871,7 @@ impl Toolkit {
             }
         })
         .detach();
+
         cx.subscribe(&runs, |toolkit, _, event: &RunEvent, cx| match event {
             RunEvent::DirectoryChanged(path) => {
                 toolkit.settings.runs_directory = path.clone();
@@ -808,12 +885,14 @@ impl Toolkit {
             }
         })
         .detach();
+
         cx.subscribe(&log, |toolkit, _, event: &LogViewEvent, cx| {
             let LogViewEvent::OpenCrash = event;
             toolkit.select_tab(Tab::Crash, cx);
             cx.notify();
         })
         .detach();
+
         cx.subscribe(
             &history,
             |toolkit, _, event: &HistoryEvent, cx| match event {
@@ -832,6 +911,7 @@ impl Toolkit {
             },
         )
         .detach();
+
         cx.on_app_quit(|toolkit, cx| {
             toolkit.receiver.stop();
             toolkit.recorder.finish();
@@ -856,6 +936,7 @@ impl Toolkit {
             }
         })
         .detach();
+
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 let mut batch = vec![event];
@@ -866,6 +947,7 @@ impl Toolkit {
                         break;
                     }
                 }
+
                 let applied = this.update(cx, |toolkit, cx| {
                     let generation = toolkit.receiver.generation();
                     for event in current_events(batch, generation) {
@@ -882,8 +964,10 @@ impl Toolkit {
                             }
                         }
                     }
+
                     cx.notify();
                 });
+
                 if applied.is_err() {
                     break;
                 }
@@ -892,6 +976,7 @@ impl Toolkit {
         .detach();
 
         let overview_scroll = ScrollHandle::new();
+
         Toolkit {
             overview_scrollbar: Scrollbar::new(Scrolled::Area(overview_scroll.clone())),
             overview_scroll,
@@ -960,6 +1045,7 @@ impl Toolkit {
         let Some(text) = self.store.crash_text(session, n) else {
             return;
         };
+
         let label = format!("Recorded crash from {}", time.date_and_clock());
         self.crash
             .update(cx, |crash, cx| crash.show_recorded(label, &text, cx));
@@ -977,6 +1063,7 @@ impl Toolkit {
         let Some(text) = self.store.archive_text(console, file) else {
             return;
         };
+
         let label = match when {
             Some(when) => format!(
                 "Recorded crash from {}, console archive",
@@ -984,6 +1071,7 @@ impl Toolkit {
             ),
             None => "Recorded crash from the console archive".to_string(),
         };
+
         self.crash
             .update(cx, |crash, cx| crash.show_recorded(label, &text, cx));
         self.select_tab(Tab::Crash, cx);
@@ -994,6 +1082,7 @@ impl Toolkit {
         if self.closing || self.launch.read(cx).is_busy() {
             return;
         }
+
         let console = self.history.read(cx).console().to_string();
         self.connection.send(Request::FetchArchive {
             directory: self.store.archive_directory(&console),
@@ -1014,6 +1103,7 @@ impl Toolkit {
                 if toolkit.view_generation != generation {
                     return;
                 }
+
                 toolkit
                     .log
                     .update(cx, |log, cx| log.open_session(label, lines, cx));
@@ -1028,6 +1118,7 @@ impl Toolkit {
             Update::State(state, error) => {
                 let was_connected = matches!(self.state, State::Connected | State::Crashed);
                 let connected = matches!(state, State::Connected | State::Crashed);
+
                 if !self.console_picker_open
                     && matches!(state, State::Connecting | State::Disconnected)
                 {
@@ -1036,6 +1127,7 @@ impl Toolkit {
                     }
                     self.connection_dialog_open = true;
                 }
+
                 if connected {
                     self.connection_dialog_open = false;
                     if !was_connected {
@@ -1045,10 +1137,12 @@ impl Toolkit {
                         sound::play(sound::Cue::Connected);
                     }
                 }
+
                 sound::set_waiting(
                     matches!(state, State::Connecting | State::Disconnected) && !self.closing,
                 );
                 self.state = state;
+
                 match self.activity {
                     Some(Activity::AwaitingReset) if connected && self.can_restart() => {
                         self.activity = Some(Activity::Resetting {
@@ -1068,29 +1162,35 @@ impl Toolkit {
                     }) if connected => self.activity = None,
                     _ => {}
                 }
+
                 if state == State::Paused {
                     if let Some(pending) = self.pending_run.take() {
                         self.launch.update(cx, |view, cx| {
                             view.execute(pending.console, pending.elf, cx)
                         });
                     }
+
                     if !self.console_picker_open && !self.launch.read(cx).is_busy() && !self.closing
                     {
                         self.connect(cx);
                     }
                 }
+
                 if state != State::Connecting || error.is_some() {
                     self.connection_error = error;
                 }
+
                 if state == State::Crashed {
                     self.select_tab(Tab::Crash, cx);
                 }
+
                 if matches!(
                     state,
                     State::Connecting | State::Disconnected | State::Paused
                 ) {
                     self.confirmation = None;
                 }
+
                 let connected = matches!(state, State::Connected | State::Crashed);
                 self.history
                     .update(cx, |history, cx| history.set_connected(connected, cx));
@@ -1100,6 +1200,7 @@ impl Toolkit {
                     .update(cx, |files, cx| files.set_connected(connected, cx));
                 self.hardware
                     .update(cx, |view, cx| view.set_connected(connected, cx));
+
                 let performance_console = connected.then(|| self.settings.console.clone());
                 self.performance
                     .update(cx, |view, cx| view.set_console(performance_console, cx));
@@ -1116,6 +1217,7 @@ impl Toolkit {
                     self.pending_agent_build = None;
                     self.notice = Some("Agent update is active on the console.".into());
                 }
+
                 if self.activity
                     == Some(Activity::Resetting {
                         lost: true,
@@ -1124,9 +1226,11 @@ impl Toolkit {
                 {
                     self.activity = None;
                     if self.pending_agent_build.is_some() {
-                        self.notice = Some("The console reset, but it still runs the previous agent build. Reset it again from Dashboard, or retry the update.".into());
+                        let message = "The console reset, but it still runs the previous agent build. Reset it again from Dashboard, or retry the update.";
+                        self.notice = Some(message.into());
                     }
                 }
+
                 self.agent = Some((name, version));
             }
             Update::PoweringOff => {
@@ -1183,9 +1287,11 @@ impl Toolkit {
             Update::Crash { number, text } => {
                 self.crash_number = number;
                 self.lifetime_crashes = report::Report::parse(&text).crash_count;
+
                 if number > 0 {
                     self.recorder.agent_crash(number, &text);
                 }
+
                 self.crash
                     .update(cx, |crash, cx| crash.set_crash(number, &text, cx));
             }
@@ -1198,6 +1304,7 @@ impl Toolkit {
                     .update(cx, |memory, cx| memory.show(id, address, result, cx));
             }
         }
+
         cx.notify();
     }
 
@@ -1220,25 +1327,66 @@ impl Toolkit {
     }
 
     fn console_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().id("console-picker").size_full().overflow_y_scroll()
-            .flex().flex_col().items_center().gap_5().py_6()
-            .child(div().w_full().max_w(px(640.)).flex().flex_col().gap_4()
-                .child(div().text_size(px(30.)).text_color(theme::heading()).child("Choose your Wii U"))
-                .child(div().text_color(theme::muted()).child("Connect to a console to open the toolkit. Your Wii U must be on with the agent running."))
-                .child(crate::widgets::panel("Console address").child(
-                    div().flex().items_center().flex_wrap().gap_3()
-                        .child(self.address.clone())
-                        .child(primary_button("console-picker-connect", "Connect").on_click(cx.listener(|view, _, _, cx| view.connect(cx))))))
-                .child(crate::widgets::panel("Recent consoles")
-                    .when(self.settings.recent_consoles.is_empty(), |panel| panel.child(
-                        div().text_color(theme::muted()).child("Consoles you have connected to are listed here.")))
-                    .children(self.settings.recent_consoles.iter().enumerate().map(|(index, console)| {
-                        let target = console.clone();
-                        button(("recent-console", index), console.clone()).on_click(cx.listener(move |view, _, _, cx| {
-                            view.address.update(cx, |field, cx| field.set_text(&target, cx));
-                            view.connect(cx);
-                        }))
-                    }))))
+        let intro = "Connect to a console to open the toolkit. Your Wii U must be on with the agent running.";
+        let empty = "Consoles you have connected to are listed here.";
+
+        div()
+            .id("console-picker")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_5()
+            .py_6()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(640.))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .text_color(theme::heading())
+                            .child("Choose your Wii U"),
+                    )
+                    .child(div().text_color(theme::muted()).child(intro))
+                    .child(
+                        crate::widgets::panel("Console address").child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_3()
+                                .child(self.address.clone())
+                                .child(
+                                    primary_button("console-picker-connect", "Connect")
+                                        .on_click(cx.listener(|view, _, _, cx| view.connect(cx))),
+                                ),
+                        ),
+                    )
+                    .child(
+                        crate::widgets::panel("Recent consoles")
+                            .when(self.settings.recent_consoles.is_empty(), |panel| {
+                                panel.child(div().text_color(theme::muted()).child(empty))
+                            })
+                            .children(self.settings.recent_consoles.iter().enumerate().map(
+                                |(index, console)| {
+                                    let target = console.clone();
+                                    button(("recent-console", index), console.clone()).on_click(
+                                        cx.listener(move |view, _, _, cx| {
+                                            view.address.update(cx, |field, cx| {
+                                                field.set_text(&target, cx)
+                                            });
+                                            view.connect(cx);
+                                        }),
+                                    )
+                                },
+                            )),
+                    ),
+            )
     }
 
     /// The loading dialog's title, status line and guidance for what the console is doing
@@ -1314,6 +1462,7 @@ impl Toolkit {
                     .into_any_element()
                 }
             }));
+
         let (title, status, guidance) = self.dialog_text(cx);
         // A program run on the console cannot be abandoned from here; waiting for a connection can
         let can_leave = !matches!(
@@ -1331,6 +1480,7 @@ impl Toolkit {
                 view.choose_console(cx);
                 sound::play(sound::Cue::Back);
             }));
+
         let dialog = div()
             .w(px(620.))
             .max_w_full()
@@ -1366,6 +1516,7 @@ impl Toolkit {
             .when(can_leave, |dialog| {
                 dialog.child(div().flex().w_full().gap_4().child(offline))
             });
+
         let dialog = if self.settings.reduced_motion {
             dialog.into_any_element()
         } else {
@@ -1383,6 +1534,7 @@ impl Toolkit {
                 )
                 .into_any_element()
         };
+
         div()
             .id("connection-curtain")
             .absolute()
@@ -1456,7 +1608,7 @@ impl Toolkit {
                                         Confirmation::InstallerFinished => {
                                             view.settings.agent_installation = None;
                                             view.save_settings();
-                                            view.notice = Some("Power controls unlocked. The toolkit has not checked that the new agent runs after a reset.".into());
+                                            view.notice = Some(POWER_CONTROLS_UNLOCKED.into());
                                         }
                                         Confirmation::Reset => {
                                             view.activity = Some(Activity::Resetting {
@@ -1473,17 +1625,26 @@ impl Toolkit {
                                                 if let Err(error) = package.verify() {
                                                     view.notice = Some(error);
                                                 } else {
-                                                    view.start_activity(Activity::InstallingAgent, Bundled::AgentUpdate(package), cx);
+                                                    view.start_activity(
+                                                        Activity::InstallingAgent,
+                                                        Bundled::AgentUpdate(package),
+                                                        cx,
+                                                    );
                                                 }
                                             }
                                         }
                                         Confirmation::WiiMode => {
                                             if let Ok(launcher) = view.wii_mode.clone() {
-                                                view.start_activity(Activity::StartingWiiMode, Bundled::WiiMode(launcher), cx);
+                                                view.start_activity(
+                                                    Activity::StartingWiiMode,
+                                                    Bundled::WiiMode(launcher),
+                                                    cx,
+                                                );
                                             }
                                         }
                                     }
                                 }
+
                                 cx.notify();
                             })),
                     )
@@ -1501,6 +1662,7 @@ impl Toolkit {
                             })),
                     ),
             );
+
         let dialog = if self.settings.reduced_motion {
             dialog.into_any_element()
         } else {
@@ -1517,6 +1679,7 @@ impl Toolkit {
                 )
                 .into_any_element()
         };
+
         div()
             .id("restart-curtain")
             .absolute()
@@ -1539,6 +1702,7 @@ impl Toolkit {
             multiple: false,
             prompt: Some("Import Wii U font and sound folder".into()),
         });
+
         cx.spawn(async move |this, cx| {
             let paths = match choice.await {
                 Ok(Ok(Some(paths))) => paths,
@@ -1554,18 +1718,31 @@ impl Toolkit {
                     return;
                 }
             };
-            let Some(source) = paths.into_iter().next() else { return; };
-            let result = cx.background_executor().spawn(async move {
-                system_assets::import_from(&source)
-            }).await;
+
+            let Some(source) = paths.into_iter().next() else {
+                return;
+            };
+
+            let result = cx
+                .background_executor()
+                .spawn(async move { system_assets::import_from(&source) })
+                .await;
+
             let _ = this.update(cx, |view, cx| {
                 view.notice = Some(match result {
-                    Ok(report) => format!("Imported {} files ({} were already there). New sounds play from now on; restart the toolkit to use an imported font.", report.imported.len(), report.unchanged.len()),
+                    Ok(report) => format!(
+                        "Imported {} files ({} were already there). \
+                         New sounds play from now on; restart the toolkit to use an imported font.",
+                        report.imported.len(),
+                        report.unchanged.len()
+                    ),
                     Err(error) => format!("Could not import the font and sounds. {error}"),
                 });
+
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     fn symbols_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -1594,6 +1771,7 @@ impl Toolkit {
         } else {
             state
         };
+
         div()
             .flex()
             .items_center()
@@ -1657,12 +1835,14 @@ impl Toolkit {
                                     if view.console_menu_dismissed.take() == Some(event.position) {
                                         return;
                                     }
+
                                     view.console_menu_open = !view.console_menu_open;
                                     sound::play(if view.console_menu_open {
                                         sound::Cue::Dialog
                                     } else {
                                         sound::Cue::Back
                                     });
+
                                     cx.notify();
                                 }),
                             ),
@@ -1703,6 +1883,7 @@ impl Toolkit {
                 })
                 .child(label)
         };
+
         let recent = self
             .settings
             .recent_consoles
@@ -1726,6 +1907,7 @@ impl Toolkit {
             })
             .collect::<Vec<_>>();
         let has_recent = !recent.is_empty();
+
         div()
             .id("console-menu")
             .occlude()
@@ -1834,6 +2016,7 @@ impl Toolkit {
     fn system_menu(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let tile_size = if compact { 92. } else { 124. };
         let gap = if compact { 12. } else { 20. };
+
         div()
             .flex()
             .flex_col()
@@ -2043,6 +2226,7 @@ impl Toolkit {
                 .into(),
             ),
         });
+
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = choice.await {
                 if let Some(path) = paths.into_iter().next() {
@@ -2054,6 +2238,7 @@ impl Toolkit {
                             view.launch
                                 .update(cx, |launch, cx| launch.set_output_root(path, cx));
                         }
+
                         cx.notify();
                     });
                 }
@@ -2128,6 +2313,7 @@ impl Toolkit {
                         cx.notify();
                     })),
             );
+
         let motion_row = div()
             .flex()
             .items_center()
@@ -2163,26 +2349,80 @@ impl Toolkit {
                     cx.notify();
                 })),
             );
-        div().id("toolkit-preferences").size_full().overflow_y_scroll()
-            .flex().flex_col().gap_4().pb_4()
-            .child(crate::widgets::panel("Sound and motion").gap_4().child(sound_row).child(motion_row))
-            .child(crate::widgets::panel("Wii U assets")
-                .child(div().text_color(theme::muted()).child(if theme::system_font_loaded() {
-                    "Wii U system font loaded"
-                } else { "Using the bundled interface font" }))
-                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child(
-                    if sound::playback_available() { sound::source_status() } else { "No audio output is available. Check your system sound settings.".into() }))
-                .child(div().flex().child(button("import-system-assets", "Import font and sounds")
-                    .on_click(cx.listener(|view, _, _, cx| view.import_assets(cx)))))
-                .child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted())
-                    .child("Choose a folder that holds CafeStd.ttf or Wii U menu sounds. An imported font takes effect after you restart the toolkit.")))
-            .child(crate::widgets::panel("Folders")
-                .child(Self::folder_setting("Save new run results in", &self.settings.launch.output_root,
-                    button("choose-run-output", "Change").on_click(cx.listener(|view, _, _, cx| view.choose_folder(false, cx)))))
-                .child(Self::folder_setting("Browse run results in", &self.settings.runs_directory,
-                    button("choose-saved-results", "Change").on_click(cx.listener(|view, _, _, cx| view.choose_folder(true, cx)))))
-                .child(Self::folder_setting("Recorded sessions", self.store.root(),
-                    button("show-recordings", "Show folder").on_click(cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root()))))))
+
+        let no_audio = "No audio output is available. Check your system sound settings.";
+        let assets_hint = "Choose a folder that holds CafeStd.ttf or Wii U menu sounds. An imported font takes effect after you restart the toolkit.";
+
+        div()
+            .id("toolkit-preferences")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .pb_4()
+            .child(
+                crate::widgets::panel("Sound and motion")
+                    .gap_4()
+                    .child(sound_row)
+                    .child(motion_row),
+            )
+            .child(
+                crate::widgets::panel("Wii U assets")
+                    .child(
+                        div()
+                            .text_color(theme::muted())
+                            .child(if theme::system_font_loaded() {
+                                "Wii U system font loaded"
+                            } else {
+                                "Using the bundled interface font"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child(if sound::playback_available() {
+                                sound::source_status()
+                            } else {
+                                no_audio.into()
+                            }),
+                    )
+                    .child(
+                        div().flex().child(
+                            button("import-system-assets", "Import font and sounds")
+                                .on_click(cx.listener(|view, _, _, cx| view.import_assets(cx))),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(theme::muted())
+                            .child(assets_hint),
+                    ),
+            )
+            .child(
+                crate::widgets::panel("Folders")
+                    .child(Self::folder_setting(
+                        "Save new run results in",
+                        &self.settings.launch.output_root,
+                        button("choose-run-output", "Change")
+                            .on_click(cx.listener(|view, _, _, cx| view.choose_folder(false, cx))),
+                    ))
+                    .child(Self::folder_setting(
+                        "Browse run results in",
+                        &self.settings.runs_directory,
+                        button("choose-saved-results", "Change")
+                            .on_click(cx.listener(|view, _, _, cx| view.choose_folder(true, cx))),
+                    ))
+                    .child(Self::folder_setting(
+                        "Recorded sessions",
+                        self.store.root(),
+                        button("show-recordings", "Show folder").on_click(
+                            cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root())),
+                        ),
+                    )),
+            )
     }
 
     fn fact(label: &str, value: impl Into<String>) -> Div {
@@ -2215,6 +2455,7 @@ impl Toolkit {
             "dashboard-connection",
             if connected { "Disconnect" } else { "Connect" },
         );
+
         crate::widgets::panel("Console")
             .flex_1()
             .min_w(px(DASHBOARD_COLUMN))
@@ -2318,6 +2559,7 @@ impl Toolkit {
                 }))
             });
         }
+
         let wii_mode = button("dashboard-wii-mode", "Start Wii Mode");
         actions = actions.child(match (&self.wii_mode, available) {
             (Ok(_), true) => wii_mode.on_click(cx.listener(|view, _, _, cx| {
@@ -2330,6 +2572,7 @@ impl Toolkit {
             )),
             (Err(error), _) => dimmed(wii_mode).tooltip(crate::widgets::tooltip(error.clone())),
         });
+
         let update = button("dashboard-update-agent", "Update agent");
         let (status, can_update) = match (&self.agent_update, &self.agent) {
             (Ok(package), Some((name, _))) => (
@@ -2339,6 +2582,7 @@ impl Toolkit {
             (Err(error), _) => (error.clone(), false),
             _ => ("Connect to check the installed agent".into(), false),
         };
+
         let awaiting_reset = self
             .pending_agent_build
             .as_ref()
@@ -2348,6 +2592,7 @@ impl Toolkit {
         } else {
             status
         };
+
         actions = actions.child(
             if can_update && !awaiting_reset && self.settings.agent_installation.is_none() {
                 update.on_click(cx.listener(|view, _, _, cx| {
@@ -2359,16 +2604,35 @@ impl Toolkit {
                 dimmed(update)
             },
         );
+
+        let uncertain = "The toolkit could not confirm that the installer finished. Check the console before you reset or power it off.";
+
         crate::widgets::panel("Console controls")
             .flex_1()
             .min_w(px(DASHBOARD_COLUMN))
             .child(actions)
-            .when(self.installation_uncertain() && !self.launch.read(cx).is_busy(), |panel| panel
-                .child(div().text_color(theme::value()).child("The toolkit could not confirm that the installer finished. Check the console before you reset or power it off."))
-                .child(div().flex().child(button("installer-finished", "I've checked that the installer finished").on_click(cx.listener(|view, _, _, cx| {
-                    sound::play(sound::Cue::Dialog);
-                    view.confirmation = Some(Confirmation::InstallerFinished); cx.notify();
-                })))))
+            .when(
+                self.installation_uncertain() && !self.launch.read(cx).is_busy(),
+                |panel| {
+                    panel
+                        .child(div().text_color(theme::value()).child(uncertain))
+                        .child(
+                            div().flex().child(
+                                button(
+                                    "installer-finished",
+                                    "I've checked that the installer finished",
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        sound::play(sound::Cue::Dialog);
+                                        view.confirmation = Some(Confirmation::InstallerFinished);
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                },
+            )
             .child(
                 div()
                     .text_size(px(theme::SMALL_SIZE))
@@ -2405,6 +2669,7 @@ impl Toolkit {
                 "The toolkit will reconnect when the agent is available.",
             ),
         };
+
         let capture_error = self.receiver.failure();
         let capture_state = if self.state == State::Paused {
             "Paused"
@@ -2417,6 +2682,7 @@ impl Toolkit {
                 Status::Tailing => "Following files",
             }
         };
+
         let agent = self
             .agent
             .as_ref()
@@ -2430,6 +2696,7 @@ impl Toolkit {
         let can_refresh = matches!(self.state, State::Connected | State::Crashed)
             && !self.launch.read(cx).is_busy()
             && !self.files.read(cx).is_busy();
+
         let refresh = button("refresh-diagnostics", "Refresh status");
         let mut diagnostics = crate::widgets::panel("Agent details")
             .flex_1()
@@ -2483,6 +2750,7 @@ impl Toolkit {
             Some(Err(error)) => diagnostics.child(Self::fact("Crash LED", error.clone())),
             None => diagnostics.child(Self::fact("Crash LED", "Waiting for agent")),
         };
+
         let content = div()
             .id("console-overview")
             .track_scroll(&self.overview_scroll)
@@ -2565,6 +2833,7 @@ impl Toolkit {
                         )),
                 ),
             );
+
         div()
             .relative()
             .size_full()
@@ -2585,6 +2854,7 @@ impl Render for Toolkit {
             self.focus.focus(window);
             self.focus_workspace = false;
         }
+
         let compact = f32::from(window.viewport_size().width) < 1120.
             || f32::from(window.viewport_size().height) < 780.;
         let content = if self.console_picker_open {
@@ -2607,6 +2877,7 @@ impl Render for Toolkit {
                 Tab::Settings => self.preferences(cx).into_any_element(),
             }
         };
+
         div()
             .track_focus(&self.focus)
             .relative()
@@ -2628,6 +2899,7 @@ impl Render for Toolkit {
                     {
                         view.choose_console(cx);
                     }
+
                     cx.notify();
                     cx.stop_propagation();
                 } else if view.console_picker_open
@@ -2654,6 +2926,7 @@ impl Render for Toolkit {
                     }
                     return;
                 }
+
                 if event.keystroke.key == "escape" {
                     if view.console_menu_open {
                         view.console_menu_open = false;
@@ -2662,10 +2935,12 @@ impl Render for Toolkit {
                     }
                     view.show_menu(cx);
                 }
+
                 if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
                     if event.keystroke.key == "," {
                         view.select_tab(Tab::Settings, cx);
                     }
+
                     if event.keystroke.key == "tab" && !view.menu_open {
                         let tabs = view.tab.subviews();
                         if let Some(index) = tabs.iter().position(|(tab, _)| *tab == view.tab) {
@@ -2677,6 +2952,7 @@ impl Render for Toolkit {
                             view.select_tab(tabs[(index + step) % tabs.len()].0, cx);
                         }
                     }
+
                     if let Ok(index) = event.keystroke.key.parse::<usize>() {
                         if let Some((tab, _, _)) = index.checked_sub(1).and_then(|i| TABS.get(i)) {
                             view.select_area(*tab, cx);

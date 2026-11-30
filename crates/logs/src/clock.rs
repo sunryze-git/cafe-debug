@@ -23,6 +23,7 @@ impl Clock {
         if self.last_millis.is_none() || restarted || candidate < self.offset {
             self.offset = candidate;
         }
+
         self.last_millis = Some(uptime.millis);
         Time::from_seconds(self.offset + i64::from(uptime.seconds()))
     }

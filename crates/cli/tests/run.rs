@@ -52,19 +52,23 @@ impl MockAgent {
     fn start(behavior: AgentBehavior) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap().to_string();
+
         let thread = thread::spawn(move || {
             listener.set_nonblocking(false).unwrap();
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(4)))
                 .unwrap();
+
             let mut crashed = false;
             let mut behavior = Some(behavior);
+
             loop {
                 let frame = match Frame::read_from(&mut stream) {
                     Ok(frame) => frame,
                     Err(_) => break,
                 };
+
                 let request = Request::from_frame(&frame).unwrap();
                 let is_crash_report = matches!(&request, Request::CrashReport);
                 let response = match request {
@@ -83,6 +87,7 @@ impl MockAgent {
                     _ => panic!("unexpected request: {request:?}"),
                 };
                 response.to_frame().write_to(&mut stream).unwrap();
+
                 if is_crash_report
                     && !crashed
                     && let Some(AgentBehavior::CrashAfter(delay)) = behavior.take()
@@ -96,6 +101,7 @@ impl MockAgent {
                 }
             }
         });
+
         Self { address, thread }
     }
 
@@ -167,6 +173,7 @@ fn marker_during_upload_waits_for_upload_then_settle() {
         "EARLY MARKER\n",
         Duration::from_millis(200),
     );
+
     let start = Instant::now();
 
     let output = finish(run_cli(
@@ -180,6 +187,7 @@ fn marker_during_upload_waits_for_upload_then_settle() {
         "3",
         "0.2",
     ));
+
     let elapsed = start.elapsed();
     sender.join().unwrap();
     agent.join();
@@ -207,6 +215,7 @@ fn crash_report_artifact_failure_still_saves_result_and_other_artifact() {
     let crash_artifact = output_dir.join("crash.txt");
     let artifact_for_setup = crash_artifact.clone();
     let stamp_for_setup = stamp.clone();
+
     let setup = thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(2);
         while !stamp_for_setup.exists() && Instant::now() < deadline {
@@ -214,6 +223,7 @@ fn crash_report_artifact_failure_still_saves_result_and_other_artifact() {
         }
         fs::create_dir(&artifact_for_setup).unwrap();
     });
+
     let port = available_udp_port();
     let agent = MockAgent::start(AgentBehavior::CrashAfter(Duration::from_millis(700)));
     let sender = send_program_log(stamp.clone(), port, "CRASH CASE\n");
@@ -229,6 +239,7 @@ fn crash_report_artifact_failure_still_saves_result_and_other_artifact() {
         "3",
         "2",
     ));
+
     sender.join().unwrap();
     setup.join().unwrap();
     agent.join();
@@ -239,6 +250,7 @@ fn crash_report_artifact_failure_still_saves_result_and_other_artifact() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
     let result = read_result(&output_dir);
     assert_eq!(result["outcome"], "crashed");
     assert_eq!(result["crash_number"], 1);
@@ -293,6 +305,7 @@ fn run_cli(
         .env("RUN_STAMP", stamp)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+
     command.spawn().unwrap()
 }
 
@@ -332,6 +345,7 @@ fn matching_program_log_saves_run_result_and_logs() {
         "3",
         "0.15",
     ));
+
     sender.join().unwrap();
     agent.join();
 
@@ -341,6 +355,7 @@ fn matching_program_log_saves_run_result_and_logs() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
     let result = read_result(&output_dir);
     assert_eq!(result["outcome"], "matched");
     assert_eq!(result["upload_completed"], true);
@@ -378,6 +393,7 @@ fn crash_during_settle_window_saves_report() {
         "3",
         "1.2",
     ));
+
     sender.join().unwrap();
     agent.join();
 
@@ -387,6 +403,7 @@ fn crash_during_settle_window_saves_report() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
     let result = read_result(&output_dir);
     assert_eq!(result["outcome"], "crashed");
     assert_eq!(result["crash_number"], 1);
@@ -415,6 +432,7 @@ fn timeout_kills_and_reaps_hanging_uploader() {
         "0.5",
         "0.1",
     ));
+
     agent.join();
 
     assert_eq!(
@@ -442,6 +460,7 @@ fn timeout_kills_background_uploader_children() {
         temp.path(),
         "sleep 30 &\nprintf '%s' \"$!\" > \"$RUN_STAMP.child\"\nwait",
     );
+
     let agent = MockAgent::start(AgentBehavior::Quiet);
 
     let output = finish(run_cli(
@@ -455,6 +474,7 @@ fn timeout_kills_background_uploader_children() {
         "0.5",
         "0.1",
     ));
+
     agent.join();
 
     assert_eq!(
@@ -463,6 +483,7 @@ fn timeout_kills_background_uploader_children() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
     let uploader_pid = fs::read_to_string(&stamp).unwrap().parse::<u32>().unwrap();
     let child_pid = fs::read_to_string(format!("{}.child", stamp.display()))
         .unwrap()
@@ -475,9 +496,11 @@ fn timeout_kills_background_uploader_children() {
     );
 
     let deadline = Instant::now() + Duration::from_secs(1);
+
     while proc_state(child_pid).is_some_and(|state| state != 'Z') && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
+
     assert!(
         proc_state(child_pid).is_none_or(|state| state == 'Z'),
         "background uploader PID {child_pid} is still live"
@@ -506,6 +529,7 @@ fn failed_uploader_is_reported_even_if_a_log_marker_arrives() {
         "3",
         "0.1",
     ));
+
     sender.join().unwrap();
     agent.join();
 
@@ -515,6 +539,7 @@ fn failed_uploader_is_reported_even_if_a_log_marker_arrives() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
     let result = read_result(&output_dir);
     assert_eq!(result["outcome"], "upload_failed");
     assert_eq!(result["upload_completed"], false);
@@ -539,6 +564,7 @@ fn existing_output_directory_is_refused_before_upload() {
         "1",
         "0.1",
     ));
+
     assert_eq!(output.status.code(), Some(1));
     assert!(!stamp.exists());
 }

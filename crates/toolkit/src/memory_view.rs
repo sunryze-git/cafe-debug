@@ -92,9 +92,11 @@ fn parse_range(address: &str, length: &str) -> Result<(u32, u32), String> {
     if length == 0 || length > MAX_READ {
         return Err(format!("A read is 1 to {MAX_READ:#x} bytes"));
     }
+
     if u64::from(address) + u64::from(length) > u64::from(u32::MAX) + 1 {
         return Err("The range passes the end of the address space".into());
     }
+
     Ok((address, length))
 }
 
@@ -119,12 +121,15 @@ fn parse_find_pattern(text: &str) -> Result<Vec<u8>, String> {
     if compact.is_empty() {
         return Err("Enter bytes such as `de ad be ef`".into());
     }
+
     if compact.len() % 2 != 0 {
         return Err("Hex byte patterns need an even number of digits".into());
     }
+
     if compact.len() > MAX_READ as usize * 2 {
         return Err("The search pattern is too long".into());
     }
+
     (0..compact.len())
         .step_by(2)
         .map(|offset| {
@@ -138,9 +143,11 @@ fn parse_text_pattern(text: &str) -> Result<Vec<u8>, String> {
     if text.is_empty() {
         return Err("Enter text to search for".into());
     }
+
     if text.len() > MAX_READ as usize {
         return Err("The search text is too long".into());
     }
+
     Ok(text.as_bytes().to_vec())
 }
 
@@ -153,8 +160,10 @@ fn valid_bookmark(bookmark: &MemoryBookmark) -> bool {
 
 fn normalize_bookmarks(bookmarks: Vec<MemoryBookmark>) -> Vec<MemoryBookmark> {
     let mut normalized = Vec::new();
+
     for mut bookmark in bookmarks {
         bookmark.label = bookmark.label.trim().to_string();
+
         if !valid_bookmark(&bookmark)
             || normalized
                 .iter()
@@ -162,11 +171,14 @@ fn normalize_bookmarks(bookmarks: Vec<MemoryBookmark>) -> Vec<MemoryBookmark> {
         {
             continue;
         }
+
         normalized.push(bookmark);
+
         if normalized.len() == MAX_BOOKMARKS {
             break;
         }
     }
+
     normalized
 }
 
@@ -190,6 +202,7 @@ fn ordered_u64(bytes: &[u8], order: ByteOrder) -> u64 {
     let bytes = [
         bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
     ];
+
     match order {
         ByteOrder::Big => u64::from_be_bytes(bytes),
         ByteOrder::Little => u64::from_le_bytes(bytes),
@@ -224,30 +237,36 @@ fn decode_values(bytes: &[u8], offset: usize, order: ByteOrder) -> Vec<(&'static
     let Some(tail) = bytes.get(offset..) else {
         return Vec::new();
     };
+
     if tail.is_empty() {
         return Vec::new();
     }
+
     let mut values = vec![
         ("u8", format!("{}", tail[0])),
         ("i8", format!("{}", tail[0] as i8)),
     ];
+
     if tail.len() >= 2 {
         let value = ordered_u16(tail, order);
         values.push(("u16", value.to_string()));
         values.push(("i16", (value as i16).to_string()));
     }
+
     if tail.len() >= 4 {
         let value = ordered_u32(tail, order);
         values.push(("u32", value.to_string()));
         values.push(("i32", (value as i32).to_string()));
         values.push(("f32", format_float32(f32::from_bits(value))));
     }
+
     if tail.len() >= 8 {
         values.push((
             "f64",
             format_float(f64::from_bits(ordered_u64(tail, order))),
         ));
     }
+
     values
 }
 
@@ -255,8 +274,10 @@ fn find_match(bytes: &[u8], pattern: &[u8], from: usize) -> Option<Range<usize>>
     if pattern.is_empty() || pattern.len() > bytes.len() {
         return None;
     }
+
     let mut prefix = vec![0; pattern.len()];
     let mut matched = 0;
+
     for index in 1..pattern.len() {
         while matched > 0 && pattern[index] != pattern[matched] {
             matched = prefix[matched - 1];
@@ -266,11 +287,14 @@ fn find_match(bytes: &[u8], pattern: &[u8], from: usize) -> Option<Range<usize>>
             prefix[index] = matched;
         }
     }
+
     let mut matched = 0;
+
     for (index, byte) in bytes.iter().enumerate().skip(from) {
         while matched > 0 && *byte != pattern[matched] {
             matched = prefix[matched - 1];
         }
+
         if *byte == pattern[matched] {
             matched += 1;
             if matched == pattern.len() {
@@ -279,6 +303,7 @@ fn find_match(bytes: &[u8], pattern: &[u8], from: usize) -> Option<Range<usize>>
             }
         }
     }
+
     None
 }
 
@@ -331,18 +356,21 @@ impl MemoryView {
             })
             .detach();
         }
+
         cx.subscribe(&find, |view, _, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Submitted) {
                 view.find_next(cx);
             }
         })
         .detach();
+
         cx.subscribe(&bookmark_label, |view, _, event: &TextFieldEvent, cx| {
             if matches!(event, TextFieldEvent::Submitted) {
                 view.save_bookmark(cx);
             }
         })
         .detach();
+
         let scroll = UniformListScrollHandle::new();
         MemoryView {
             connection,
@@ -395,11 +423,13 @@ impl MemoryView {
                     return;
                 }
             };
+
         let bookmark = MemoryBookmark {
             label,
             address,
             length,
         };
+
         if !valid_bookmark(&bookmark) {
             self.message = Some(format!(
                 "Use a bookmark name of 1 to {MAX_BOOKMARK_LABEL_CHARS} printable characters"
@@ -407,6 +437,7 @@ impl MemoryView {
             cx.notify();
             return;
         }
+
         if let Some(existing) = self
             .bookmarks
             .iter_mut()
@@ -420,6 +451,7 @@ impl MemoryView {
             cx.notify();
             return;
         }
+
         self.message = Some("Address saved".into());
         self.emit_preferences_changed(cx);
         cx.notify();
@@ -429,9 +461,11 @@ impl MemoryView {
         self.address.update(cx, |field, cx| {
             field.set_text(&format!("0x{:08x}", bookmark.address), cx)
         });
+
         self.length.update(cx, |field, cx| {
             field.set_text(&format!("0x{:x}", bookmark.length), cx)
         });
+
         self.inspect_offset = None;
         self.message = Some("Bookmark address filled in. Choose Read to fetch its bytes.".into());
         cx.notify();
@@ -477,6 +511,7 @@ impl MemoryView {
         if !self.connected || self.pending_id.is_some() {
             return;
         }
+
         match parse_range(self.address.read(cx).text(), self.length.read(cx).text()) {
             Ok((address, length)) => {
                 if self
@@ -498,6 +533,7 @@ impl MemoryView {
             }
             Err(message) => self.message = Some(message),
         }
+
         cx.notify();
     }
 
@@ -511,7 +547,9 @@ impl MemoryView {
         if self.pending_id != Some(id) {
             return;
         }
+
         self.pending_id = None;
+
         match result {
             Ok(bytes) => {
                 if self.baseline.as_ref().is_some_and(|baseline| {
@@ -519,6 +557,7 @@ impl MemoryView {
                 }) {
                     self.baseline = None;
                 }
+
                 self.dump = Some(Dump { address, bytes });
                 self.message = None;
                 self.find_match = None;
@@ -543,11 +582,13 @@ impl MemoryView {
                 return;
             }
         };
+
         let Some(dump) = &self.dump else {
             self.message = Some("Read a range before searching".into());
             cx.notify();
             return;
         };
+
         let next = self.find_match.as_ref().map_or(0, |range| range.start + 1);
         self.find_match = find_match(&dump.bytes, &pattern, next)
             .or_else(|| find_match(&dump.bytes, &pattern, 0));
@@ -561,6 +602,7 @@ impl MemoryView {
         } else {
             self.message = Some("No match in this read range".into());
         }
+
         cx.notify();
     }
 
@@ -568,23 +610,28 @@ impl MemoryView {
         if !self.connected || self.pending_id.is_some() {
             return;
         }
+
         let Ok((address, length)) =
             parse_range(self.address.read(cx).text(), self.length.read(cx).text())
         else {
             return;
         };
+
         let next = i64::from(address) + direction * i64::from(length);
         if !(0..=i64::from(u32::MAX)).contains(&next) {
             self.message = Some("This is the last page of the readable region".into());
             cx.notify();
             return;
         }
+
         let next = next as u32;
+
         if let Some(regions) = &self.regions {
             let current_region = regions.iter().find(|region| {
                 address >= region.start
                     && u64::from(address) + u64::from(length) <= u64::from(region.end_exclusive)
             });
+
             if !current_region.is_some_and(|region| {
                 next >= region.start
                     && u64::from(next) + u64::from(length) <= u64::from(region.end_exclusive)
@@ -594,6 +641,7 @@ impl MemoryView {
                 return;
             }
         }
+
         self.address
             .update(cx, |field, cx| field.set_text(&format!("0x{next:08x}"), cx));
         self.read(cx);
@@ -627,9 +675,11 @@ impl MemoryView {
         let Some(dump) = &self.dump else {
             return;
         };
+
         let bytes = dump.bytes.clone();
         let length = bytes.len();
         let prompt = cx.prompt_for_new_path(Path::new("."), Some("memory.bin"));
+
         cx.spawn(async move |this, cx| match prompt.await {
             Ok(Ok(Some(path))) => {
                 let path_for_write = path.clone();
@@ -640,6 +690,7 @@ impl MemoryView {
                 let message = result
                     .map(|()| format!("Exported {length} bytes to {}", path.display()))
                     .unwrap_or_else(|error| error);
+
                 let _ = this.update(cx, |view, cx| {
                     view.message = Some(message);
                     cx.notify();
@@ -662,6 +713,7 @@ impl MemoryView {
         let Some(dump) = &self.dump else {
             return Vec::new();
         };
+
         let changes = self
             .compare_enabled
             .then_some(())
@@ -684,10 +736,12 @@ impl MemoryView {
                             .child(format!("{address:08x}")),
                     );
                 let mut hex = div().flex().text_color(theme::text());
+
                 for (column, byte) in row.iter().enumerate() {
                     if column == 8 {
                         hex = hex.child(div().w(px(theme::data_char_width())));
                     }
+
                     let offset = start + column;
                     let changed = changes.as_ref().is_some_and(|flags| flags[offset]);
                     let found = self
@@ -707,6 +761,7 @@ impl MemoryView {
                     if self.inspect_offset == Some(offset) {
                         byte_cell = byte_cell.bg(theme::panel_hover());
                     }
+
                     let entity = view_entity.clone();
                     hex = hex.child(byte_cell.on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |view, cx| {
@@ -715,13 +770,16 @@ impl MemoryView {
                         });
                     }));
                 }
+
                 for column in row.len()..BYTES_PER_ROW {
                     if column == 8 {
                         hex = hex.child(div().w(px(theme::data_char_width())));
                     }
                     hex = hex.child("   ");
                 }
+
                 let mut ascii = div().flex().text_color(theme::muted());
+
                 for (column, byte) in row.iter().enumerate() {
                     let offset = start + column;
                     let found = self
@@ -739,6 +797,7 @@ impl MemoryView {
                     if self.inspect_offset == Some(offset) {
                         byte_cell = byte_cell.bg(theme::panel_hover());
                     }
+
                     let entity = view_entity.clone();
                     ascii = ascii.child(byte_cell.on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |view, cx| {
@@ -747,6 +806,7 @@ impl MemoryView {
                         });
                     }));
                 }
+
                 line = line.child(hex).child(ascii);
                 line
             })
@@ -762,6 +822,7 @@ impl Render for MemoryView {
             .map_or(0, |dump| dump.bytes.len().div_ceil(BYTES_PER_ROW));
         let enabled = self.connected && self.pending_id.is_none();
         let tint = theme::mint();
+
         let mut read_controls = div()
             .flex()
             .flex_wrap()
@@ -791,6 +852,7 @@ impl Render for MemoryView {
                     button.on_click(cx.listener(|view, _, _, cx| view.read(cx)))
                 }),
             );
+
         read_controls = read_controls
             .child(
                 button("memory-prev", "Previous page")
@@ -820,6 +882,7 @@ impl Render for MemoryView {
                     cx.notify();
                 })),
             );
+
         let mut controls = div()
             .flex()
             .flex_wrap()
@@ -892,6 +955,7 @@ impl Render for MemoryView {
                 button("memory-save-bookmark", "Save")
                     .on_click(cx.listener(|view, _, _, cx| view.save_bookmark(cx))),
             );
+
         if let Some(regions) = &self.regions {
             for (index, region) in regions.iter().enumerate() {
                 let start = region.start;
@@ -917,6 +981,7 @@ impl Render for MemoryView {
                 );
             }
         }
+
         let mut content = div()
             .relative()
             .flex()
@@ -939,6 +1004,7 @@ impl Render for MemoryView {
                         .filter(|changed| *changed)
                         .count()
                 });
+
             let state = format!(
                 "{} bytes at 0x{:08x}{}",
                 dump.bytes.len(),
@@ -954,6 +1020,7 @@ impl Render for MemoryView {
                     .child(state),
             );
         }
+
         if let Some(message) = &self.message {
             content = content.child(
                 div()
@@ -962,6 +1029,7 @@ impl Render for MemoryView {
                     .child(message.clone()),
             );
         }
+
         if self.tools_expanded && !self.bookmarks.is_empty() {
             content =
                 content.child(
@@ -1007,6 +1075,7 @@ impl Render for MemoryView {
                         )),
                 );
         }
+
         if self.tools_expanded
             && let Some(regions) = &self.regions
         {
@@ -1022,8 +1091,15 @@ impl Render for MemoryView {
                     .child(description),
             );
         } else if self.tools_expanded {
-            content = content.child(div().text_size(px(theme::SMALL_SIZE)).text_color(theme::muted()).child("Enter IOSU addresses only. Which ranges can be read depends on the agent and on the console's state."));
+            let tools_note = "Enter IOSU addresses only. Which ranges can be read depends on the agent and on the console's state.";
+            content = content.child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child(tools_note),
+            );
         }
+
         if let (Some(dump), Some(offset)) = (&self.dump, self.inspect_offset)
             && offset < dump.bytes.len()
         {
@@ -1033,6 +1109,7 @@ impl Render for MemoryView {
                 ByteOrder::Little => "Little-endian",
             };
             let values = decode_values(&dump.bytes, offset, self.byte_order);
+
             content = content.child(
                 div()
                     .flex()
@@ -1083,12 +1160,14 @@ impl Render for MemoryView {
                     .child("Click a byte in the dump to inspect its values."),
             );
         }
+
         if self.dump.is_none() {
             let guidance = if self.connected {
                 "Enter an IOSU address and size that the agent allows, then choose Read."
             } else {
                 "Connect to a console to read an IOSU memory range."
             };
+
             return content.child(
                 div()
                     .relative()
@@ -1097,6 +1176,7 @@ impl Render for MemoryView {
                     .child(empty_state(guidance)),
             );
         }
+
         content.child(
             div()
                 .relative()
@@ -1184,6 +1264,7 @@ mod tests {
             end_exclusive: 0x1100,
             method: protocol::ReadMethod::KernelRead32,
         };
+
         assert!(range_in_regions(0x1000, 0x100, &[region]));
         assert!(!range_in_regions(0x1000, 1, &[]));
         assert!(range_in_regions(0x10f0, 0x10, &[region]));
@@ -1224,9 +1305,11 @@ mod tests {
             decode_values(&[0x3f, 0xf0, 0, 0, 0, 0, 0, 0], 0, ByteOrder::Big)[7],
             ("f64", "1.0".into())
         );
+
         assert_eq!(format_float(f64::NAN), "NaN");
         assert_eq!(format_float(f64::INFINITY), "+∞");
         assert_eq!(format_float(f64::NEG_INFINITY), "−∞");
+
         assert_eq!(format_float32(f32::NAN), "NaN");
         assert_eq!(format_float32(f32::INFINITY), "+∞");
         assert_eq!(format_float32(f32::NEG_INFINITY), "−∞");
@@ -1241,28 +1324,34 @@ mod tests {
             address: 0x1000,
             length: 0x100,
         };
+
         assert!(valid_bookmark(&valid));
         assert!(!valid_bookmark(&MemoryBookmark {
             label: " ".into(),
             ..valid.clone()
         }));
+
         assert!(!valid_bookmark(&MemoryBookmark {
             length: 0,
             ..valid.clone()
         }));
+
         assert!(!valid_bookmark(&MemoryBookmark {
             length: MAX_READ + 1,
             ..valid.clone()
         }));
+
         assert!(!valid_bookmark(&MemoryBookmark {
             address: u32::MAX,
             length: 2,
             ..valid.clone()
         }));
+
         assert!(!valid_bookmark(&MemoryBookmark {
             label: "bad\nname".into(),
             ..valid.clone()
         }));
+
         let normalized = normalize_bookmarks(vec![
             valid.clone(),
             MemoryBookmark {

@@ -174,16 +174,20 @@ impl ExternalUpload {
                     libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
                 )
             };
+
             if result != 0 {
                 let error = std::io::Error::last_os_error();
                 if error.kind() == std::io::ErrorKind::Interrupted {
                     return Ok(None);
                 }
+
                 return Err(Stop::UploadFailed(error.to_string()));
             }
+
             let pid = unsafe { info.si_pid() };
             if pid != 0 {
                 let status = unsafe { info.si_status() };
+
                 let raw_status = match info.si_code {
                     libc::CLD_EXITED => status << 8,
                     libc::CLD_KILLED => status,
@@ -194,9 +198,11 @@ impl ExternalUpload {
                         )));
                     }
                 };
+
                 self.completed = Some(ExitStatus::from_raw(raw_status));
             }
         }
+
         Ok(self.completed)
     }
 }
@@ -208,6 +214,7 @@ impl Drop for ExternalUpload {
         unsafe {
             libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
         }
+
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -279,6 +286,7 @@ fn console_target(console: &str) -> String {
     if console.parse::<SocketAddr>().is_ok() {
         return console.to_string();
     }
+
     match console.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V6(address)) => {
             return format!("[{address}]:{}", protocol::DEFAULT_PORT);
@@ -288,6 +296,7 @@ fn console_target(console: &str) -> String {
         }
         Err(_) => {}
     }
+
     match console.rsplit_once(':') {
         Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
             console.to_string()
@@ -306,10 +315,12 @@ fn resolve(console: &str, deadline: Instant, control: &RunControl) -> Result<Soc
             .map(|mut addresses| addresses.find(SocketAddr::is_ipv4));
         let _ = sender.send(result);
     });
+
     loop {
         cancelled(control)?;
         let response = receiver.recv_timeout(POLL.min(remaining(deadline)?));
         cancelled(control)?;
+
         match response {
             Ok(Ok(Some(address))) => return Ok(address),
             Ok(Ok(None)) => return Err(Stop::Failed("run needs an IPv4 console address".into())),
@@ -335,11 +346,14 @@ fn crash(client: &mut Client, number: u32, deadline: Instant, control: &RunContr
     if control.is_cancelled() {
         return Stop::Cancelled;
     }
+
     client.set_deadline(Some(deadline.min(Instant::now() + Duration::from_secs(5))));
     let report = client.crash_report();
+
     if control.is_cancelled() {
         return Stop::Cancelled;
     }
+
     match report {
         Ok(report) => Stop::Crashed {
             number,
@@ -366,6 +380,7 @@ fn execute_inner(
     control.report(Stage::Resolving, None);
     let address = resolve(console, deadline, control)?;
     cancelled(control)?;
+
     control.report(Stage::Connecting, None);
     cancelled(control)?;
     let timeout = remaining(deadline)?.min(Duration::from_secs(5));
@@ -376,6 +391,7 @@ fn execute_inner(
             connection_error(e, deadline)
         }
     })?;
+
     cancelled(control)?;
     let preflight_deadline = Instant::now() + remaining(deadline)?.min(Duration::from_secs(5));
     client.set_deadline(Some(preflight_deadline));
@@ -386,6 +402,7 @@ fn execute_inner(
             connection_error(e, deadline)
         }
     })?;
+
     cancelled(control)?;
     let baseline = client.crash_report().map_err(|e| {
         if control.is_cancelled() {
@@ -394,12 +411,14 @@ fn execute_inner(
             connection_error(e, deadline)
         }
     })?;
+
     cancelled(control)?;
     if baseline.number != 0 {
         return Err(Stop::Failed(
             "the console is already crashed; recover it before uploading".into(),
         ));
     }
+
     client.set_deadline(Some(deadline));
     control.report(Stage::Capturing, None);
     cancelled(control)?;
@@ -421,15 +440,19 @@ fn execute_inner(
         }),
     )
     .map_err(|e| Stop::Failed(format!("log capture could not start: {e}")))?;
+
     cancelled(control)?;
     remaining(deadline)?;
+
     control.report(Stage::Uploading, None);
     cancelled(control)?;
     remaining(deadline)?;
+
     let upload_started = Instant::now();
     let mut upload = Upload::start(options, program, address, deadline)?;
     let mut uploaded_at = None;
     let mut matched_at = None;
+
     control.report(Stage::Waiting, None);
     let stop = loop {
         cancelled(control)?;
@@ -443,6 +466,7 @@ fn execute_inner(
                 record.upload_completed = true;
             }
         }
+
         for (at, event) in events.try_iter().take(512) {
             cancelled(control)?;
             remaining(deadline)?;
@@ -461,12 +485,14 @@ fn execute_inner(
                 }
             }
         }
+
         if let Some(error) = capture.failure() {
             break Stop::Failed(format!("log capture: {error}"));
         }
         if overflow.load(Ordering::Acquire) {
             break Stop::Failed("log event queue overflowed".into());
         }
+
         match client.wait_event(POLL.min(remaining(deadline)?)) {
             Ok(Some(Event::Crash { number })) => {
                 break crash(&mut client, number, deadline, control);
@@ -480,12 +506,14 @@ fn execute_inner(
                 };
             }
         }
+
         let settled = matched_at
             .zip(uploaded_at)
             .is_some_and(|(matched, uploaded)| matched.max(uploaded).elapsed() >= options.settle);
         if settled {
             cancelled(control)?;
             client.set_deadline(Some(deadline.min(Instant::now() + Duration::from_secs(5))));
+
             let report = client.crash_report().map_err(|e| {
                 if control.is_cancelled() {
                     Stop::Cancelled
@@ -493,6 +521,7 @@ fn execute_inner(
                     connection_error(e, deadline)
                 }
             })?;
+
             cancelled(control)?;
             if report.number != baseline.number {
                 break Stop::Crashed {
@@ -505,6 +534,7 @@ fn execute_inner(
             break Stop::Matched;
         }
     };
+
     capture.stop();
     if let Some(error) = capture.failure() {
         return Err(Stop::Failed(format!("finishing log capture: {error}")));
@@ -543,6 +573,7 @@ fn launch_to_port(
             "launch needs a console and a timeout greater than 0 and at most 600 seconds".into(),
         );
     }
+
     let program = program
         .canonicalize()
         .map_err(|error| format!("{}: {error}", program.display()))?;
@@ -557,21 +588,26 @@ fn launch_to_port(
     {
         return Err("launch needs a nonempty regular .rpx or .wuhb file smaller than 4 GiB".into());
     }
+
     let start = Instant::now();
     let deadline = start + timeout;
+
     let operation = || -> Result<(), Stop> {
         control.report(Stage::Resolving, None);
         let address = resolve(console, deadline, &control)?;
         cancelled(&control)?;
+
         control.report(Stage::Connecting, None);
         cancelled(&control)?;
         let mut client = Client::connect(address, remaining(deadline)?.min(Duration::from_secs(5)))
             .map_err(|error| connection_error(error, deadline))?;
+
         cancelled(&control)?;
         client.set_deadline(Some(deadline.min(Instant::now() + Duration::from_secs(5))));
         client
             .hello()
             .map_err(|error| connection_error(error, deadline))?;
+
         cancelled(&control)?;
         let report = client
             .crash_report()
@@ -581,10 +617,12 @@ fn launch_to_port(
                 "the console is already crashed; recover it before uploading".into(),
             ));
         }
+
         cancelled(&control)?;
         client.set_deadline(Some(deadline));
         control.report(Stage::Uploading, None);
         cancelled(&control)?;
+
         let target = SocketAddr::new(address.ip(), port);
         let mut upload = upload::NativeUpload::start(
             &program,
@@ -592,6 +630,7 @@ fn launch_to_port(
             remaining(deadline)?.min(Duration::from_secs(2)),
         )
         .map_err(|error| Stop::UploadFailed(error.to_string()))?;
+
         loop {
             cancelled(&control)?;
             remaining(deadline)?;
@@ -603,6 +642,7 @@ fn launch_to_port(
                 remaining(deadline)?;
                 return Ok(());
             }
+
             match client.wait_event(POLL.min(remaining(deadline)?)) {
                 Ok(Some(Event::Crash { number })) => {
                     return Err(Stop::Failed(format!("crash #{number} during upload")));
@@ -612,6 +652,7 @@ fn launch_to_port(
             }
         }
     };
+
     operation().map_err(|stop| match stop {
         Stop::Timeout => "Upload timed out. The console receiver may still be waiting".into(),
         Stop::Cancelled => "Upload cancelled. The console receiver may still be waiting".into(),
@@ -619,6 +660,7 @@ fn launch_to_port(
         Stop::Crashed { number, .. } => format!("crash #{number} during upload"),
         Stop::Matched => unreachable!(),
     })?;
+
     Ok(LaunchReceipt {
         program,
         bytes: metadata.len(),
@@ -636,7 +678,9 @@ pub fn execute(
     if console.trim().is_empty() {
         return Err("run needs a console address".into());
     }
+
     validate(&options)?;
+
     let start = Instant::now();
     let deadline = start
         .checked_add(options.timeout)
@@ -645,6 +689,7 @@ pub fn execute(
         .program
         .canonicalize()
         .map_err(|e| format!("{}: {e}", options.program.display()))?;
+
     if !program.is_file()
         || !program
             .extension()
@@ -655,12 +700,16 @@ pub fn execute(
     {
         return Err("run needs a regular .rpx or .wuhb file".into());
     }
+
     let symbols = options.elf.as_deref().map(Symbols::load).transpose()?;
+
     if let Some(parent) = options.out.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
+
     fs::create_dir(&options.out)
         .map_err(|e| format!("{}: {e}; use a new output directory", options.out.display()))?;
+
     let mut record = ResultRecord {
         schema_version: 1,
         console: console.to_string(),
@@ -682,9 +731,11 @@ pub fn execute(
         error: None,
         artifacts: Vec::new(),
     };
+
     let stop = match execute_inner(console, &options, &program, deadline, &mut record, &control) {
         Ok(stop) | Err(stop) => stop,
     };
+
     let exit = match stop {
         Stop::Matched => {
             record.outcome = Outcome::Matched;
@@ -738,7 +789,9 @@ pub fn execute(
             1
         }
     };
+
     record.elapsed_ms = start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+
     for name in [
         "aroma.log",
         "game.log",
@@ -751,8 +804,10 @@ pub fn execute(
             record.artifacts.push(name.to_string());
         }
     }
+
     serde_json::to_writer_pretty(new_file(&options.out.join("result.json"))?, &record)
         .map_err(|e| format!("result.json: {e}"))?;
+
     Ok(RunResult {
         exit_code: exit,
         outcome: record.outcome,
@@ -767,24 +822,31 @@ fn validate(options: &RunOptions) -> Result<(), String> {
     if options.until.is_empty() {
         return Err("--until needs nonempty text".into());
     }
+
     if options.timeout.is_zero() || options.timeout > Duration::from_secs(86_400) {
         return Err("--timeout must be greater than 0 and at most 86400 seconds".into());
     }
+
     if options.settle >= options.timeout {
         return Err("--settle must be less than --timeout".into());
     }
+
     if options.program.as_os_str().is_empty() {
         return Err("run needs a program".into());
     }
+
     if options.out.as_os_str().is_empty() {
         return Err("--out needs a nonempty path".into());
     }
+
     if options.wiiload.as_os_str().is_empty() {
         return Err("--wiiload needs a nonempty path".into());
     }
+
     if options.ports.beacon == 0 {
         return Err("--beacon-port must be from 1 to 65535".into());
     }
+
     Ok(())
 }
 
@@ -846,6 +908,7 @@ mod tests {
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
+
             for _ in 0..2 {
                 let frame = Frame::read_from(&mut stream).unwrap();
                 let response = match Request::from_frame(&frame).unwrap() {
@@ -859,11 +922,14 @@ mod tests {
                     },
                     request => panic!("unexpected request: {request:?}"),
                 };
+
                 response.to_frame().write_to(&mut stream).unwrap();
             }
+
             let mut byte = [0];
             let _ = stream.read(&mut byte);
         });
+
         (address, thread)
     }
 
@@ -879,12 +945,14 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let _ = Frame::read_from(&mut stream).unwrap();
             hello_tx.send(()).unwrap();
+
             stream
                 .set_read_timeout(Some(Duration::from_secs(7)))
                 .unwrap();
             let mut byte = [0];
             let _ = stream.read(&mut byte);
         });
+
         (address, hello_rx, thread)
     }
 
@@ -902,6 +970,7 @@ mod tests {
         let root = temporary_directory();
         let options = options(&root);
         let (console, agent) = fake_console();
+
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let receiver = thread::spawn(move || {
@@ -913,6 +982,7 @@ mod tests {
             stream.read_to_end(&mut bytes).unwrap();
             bytes
         });
+
         let receipt = launch_to_port(
             &console,
             &options.program,
@@ -921,10 +991,12 @@ mod tests {
             port,
         )
         .unwrap();
+
         assert_eq!(receipt.bytes, 7);
         assert!(!receipt.execution_confirmed);
         assert!(!options.out.exists());
         let bytes = receiver.join().unwrap();
+
         assert_eq!(&bytes[12..19], b"program");
         assert_eq!(&bytes[19..], b"demo.rpx\0\0");
         agent.join().unwrap();
@@ -936,8 +1008,10 @@ mod tests {
         let options = options(&root);
         let agent = TcpListener::bind("127.0.0.1:0").unwrap();
         let console = agent.local_addr().unwrap().to_string();
+
         let server = thread::spawn(move || {
             let (mut stream, _) = agent.accept().unwrap();
+
             for reply in [
                 Message::Hello {
                     version: 1,
@@ -952,6 +1026,7 @@ mod tests {
                 reply.to_frame().write_to(&mut stream).unwrap();
             }
         });
+
         let uploader = TcpListener::bind("127.0.0.1:0").unwrap();
         uploader.set_nonblocking(true).unwrap();
         let error = launch_to_port(
@@ -962,6 +1037,7 @@ mod tests {
             uploader.local_addr().unwrap().port(),
         )
         .unwrap_err();
+
         assert!(error.contains("already crashed"));
         assert_eq!(
             uploader.accept().unwrap_err().kind(),
@@ -974,8 +1050,10 @@ mod tests {
     fn cancelled_launch_only_does_not_connect() {
         let root = temporary_directory();
         let options = options(&root);
+
         let control = RunControl::default();
         control.cancel();
+
         let error = launch(
             "127.0.0.1:1",
             &options.program,
@@ -983,6 +1061,7 @@ mod tests {
             control,
         )
         .unwrap_err();
+
         assert!(error.contains("cancelled"));
     }
 
@@ -990,6 +1069,7 @@ mod tests {
     fn cancelling_a_stalled_uploader_kills_it_and_writes_result() {
         let root = temporary_directory();
         let options = options(&root);
+
         let pid_path = root.join("wiiload.pid");
         fs::write(
             &options.wiiload,
@@ -999,14 +1079,17 @@ mod tests {
             ),
         )
         .unwrap();
+
         let mut permissions = fs::metadata(&options.wiiload).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&options.wiiload, permissions).unwrap();
+
         let (console, server) = fake_console();
         let (progress_tx, progress_rx) = mpsc::channel();
         let control = RunControl::new(Arc::new(move |progress| {
             let _ = progress_tx.send(progress);
         }));
+
         let cancel = control.clone();
         let worker = std::thread::spawn(move || execute(&console, options, control).unwrap());
 
@@ -1016,12 +1099,15 @@ mod tests {
                 break;
             }
         }
+
         let pid_until = Instant::now() + Duration::from_secs(2);
         while !pid_path.exists() && Instant::now() < pid_until {
             thread::sleep(Duration::from_millis(5));
         }
+
         assert!(pid_path.exists(), "wiiload did not start");
         let pid: libc::pid_t = fs::read_to_string(&pid_path).unwrap().parse().unwrap();
+
         cancel.cancel();
         let result = worker.join().unwrap();
         server.join().unwrap();
@@ -1044,6 +1130,7 @@ mod tests {
         let root = temporary_directory();
         let mut options = options(&root);
         options.until.clear();
+
         let out = options.out.clone();
         let wiiload = options.wiiload.clone();
         let marker = root.join("uploaded");
@@ -1052,10 +1139,13 @@ mod tests {
             format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
         )
         .unwrap();
+
         let mut permissions = fs::metadata(&wiiload).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&wiiload, permissions).unwrap();
+
         let error = execute("127.0.0.1", options, RunControl::default()).unwrap_err();
+
         assert!(error.contains("--until"));
         assert!(!out.exists());
         assert!(!marker.exists());
@@ -1067,6 +1157,7 @@ mod tests {
         let root = temporary_directory();
         let options = options(&root);
         let out = options.out.clone();
+
         let (console, hello_rx, server) = stalled_hello_console();
         let control = RunControl::default();
         let cancel = control.clone();
@@ -1089,17 +1180,21 @@ mod tests {
     fn cancellation_from_uploading_progress_prevents_spawn() {
         let root = temporary_directory();
         let options = options(&root);
+
         let marker = root.join("uploader-started");
         fs::write(
             &options.wiiload,
             format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
         )
         .unwrap();
+
         let mut permissions = fs::metadata(&options.wiiload).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&options.wiiload, permissions).unwrap();
+
         let (console, server) = fake_console();
         let (progress_tx, progress_rx) = mpsc::channel();
+
         let barrier = Arc::new(std::sync::Barrier::new(2));
         let callback_barrier = barrier.clone();
         let control = RunControl::new(Arc::new(move |progress| {
@@ -1108,6 +1203,7 @@ mod tests {
                 callback_barrier.wait();
             }
         }));
+
         let cancel = control.clone();
         let worker = std::thread::spawn(move || execute(&console, options, control).unwrap());
 
@@ -1128,10 +1224,12 @@ mod tests {
         let root = temporary_directory();
         let mut options = options(&root);
         options.settle = Duration::from_secs(5);
+
         let port_reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
         options.ports.program = port_reservation.local_addr().unwrap().port();
         drop(port_reservation);
         let program_port = options.ports.program;
+
         let child_path = root.join("child.pid");
         fs::write(
             &options.wiiload,
@@ -1141,9 +1239,11 @@ mod tests {
             ),
         )
         .unwrap();
+
         let mut permissions = fs::metadata(&options.wiiload).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&options.wiiload, permissions).unwrap();
+
         let (console, server) = fake_console();
         let (progress_tx, progress_rx) = mpsc::channel();
         let control = RunControl::new(Arc::new(move |progress| {
@@ -1151,6 +1251,7 @@ mod tests {
                 let _ = progress_tx.send(());
             }
         }));
+
         let cancel = control.clone();
         let worker = std::thread::spawn(move || execute(&console, options, control).unwrap());
 
@@ -1158,17 +1259,20 @@ mod tests {
         while !child_path.exists() && Instant::now() < child_until {
             thread::sleep(Duration::from_millis(5));
         }
+
         assert!(child_path.exists(), "uploader child did not start");
         let child_pid: libc::pid_t = fs::read_to_string(&child_path)
             .unwrap()
             .trim()
             .parse()
             .unwrap();
+
         thread::sleep(Duration::from_millis(150));
         UdpSocket::bind(("127.0.0.1", 0))
             .unwrap()
             .send_to(b"ready\n", ("127.0.0.1", program_port))
             .unwrap();
+
         progress_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         cancel.cancel();
         let result = worker.join().unwrap();
@@ -1178,10 +1282,12 @@ mod tests {
         while process_is_running(child_pid) && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
         }
+
         let child_survived = process_is_running(child_pid);
         if child_survived {
             unsafe { libc::kill(child_pid, libc::SIGKILL) };
         }
+
         assert_eq!(result.outcome, Outcome::Cancelled);
         assert!(
             !child_survived,
@@ -1195,6 +1301,7 @@ mod tests {
         let root = temporary_directory();
         let options = options(&root);
         let child_path = root.join("child.pid");
+
         fs::write(
             &options.wiiload,
             format!(
@@ -1203,25 +1310,31 @@ mod tests {
             ),
         )
         .unwrap();
+
         let mut permissions = fs::metadata(&options.wiiload).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&options.wiiload, permissions).unwrap();
+
         let (console, server) = fake_console();
         let result = execute(&console, options, RunControl::default()).unwrap();
         server.join().unwrap();
+
         let child_pid: libc::pid_t = fs::read_to_string(&child_path)
             .unwrap()
             .trim()
             .parse()
             .unwrap();
+
         let until = Instant::now() + Duration::from_secs(1);
         while process_is_running(child_pid) && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
         }
+
         let child_survived = process_is_running(child_pid);
         if child_survived {
             unsafe { libc::kill(child_pid, libc::SIGKILL) };
         }
+
         assert_eq!(result.outcome, Outcome::UploadFailed);
         assert!(
             !child_survived,

@@ -39,13 +39,16 @@ fn component<'a>(name: &'a str, position: &mut usize) -> Option<Component<'a>> {
         length = length * 10 + usize::from(bytes[at] - b'0');
         at += 1;
     }
+
     if at == *position || length == 0 {
         return None;
     }
+
     let text = name.get(at..at + length)?;
     if text.contains('\0') {
         return None;
     }
+
     *position = at + length;
     Some(Component {
         text,
@@ -61,23 +64,30 @@ fn itanium(name: &str) -> Option<String> {
     if bytes.get(position) == Some(&b'L') {
         position += 1;
     }
+
     if bytes.get(position) != Some(&b'N') {
         return Some(qualified(&[component(name, &mut position)?]));
     }
+
     position += 1;
+
     while matches!(bytes.get(position), Some(b'K' | b'V' | b'r')) {
         position += 1;
     }
+
     let mut components: Vec<Component> = Vec::new();
     while components.len() < MAX_COMPONENTS {
         let (Some(&first), second) = (bytes.get(position), bytes.get(position + 1)) else {
             break;
         };
+
         let previous = components.last().copied();
+
         if first.is_ascii_digit() {
             let Some(next) = component(name, &mut position) else {
                 break;
             };
+
             components.push(next);
         } else if let (b'C', Some(b'1'..=b'3'), Some(previous)) = (first, second, previous) {
             components.push(previous);
@@ -87,11 +97,13 @@ fn itanium(name: &str) -> Option<String> {
                 destructor: true,
                 ..previous
             });
+
             position += 2;
         } else {
             break;
         }
     }
+
     (!components.is_empty()).then(|| qualified(&components))
 }
 
@@ -115,17 +127,22 @@ fn codewarrior(name: &str) -> Option<String> {
                 .checked_sub(b'0')
                 .filter(|&n| n < 10)?,
         );
+
         if classes == 0 || classes > MAX_COMPONENTS {
             return None;
         }
+
         position += 2;
+
         for _ in 0..classes {
             components.push(component(name, &mut position)?);
         }
     }
+
     while matches!(bytes.get(position), Some(b'C' | b'S')) {
         position += 1;
     }
+
     if bytes.get(position) != Some(&b'F') {
         return None;
     }
@@ -134,17 +151,20 @@ fn codewarrior(name: &str) -> Option<String> {
         text: name.get(..separator)?,
         destructor: false,
     };
+
     let special = match function.text {
         "__ct" => Some(false),
         "__dt" => Some(true),
         _ => None,
     };
+
     if let (Some(destructor), Some(class)) = (special, components.last()) {
         function = Component {
             destructor,
             ..*class
         };
     }
+
     components.push(function);
     Some(qualified(&components))
 }

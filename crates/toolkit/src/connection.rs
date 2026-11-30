@@ -191,6 +191,7 @@ impl Connection {
             }
             .run()
         });
+
         (
             Connection {
                 requests,
@@ -214,6 +215,7 @@ impl Connection {
         } else {
             self.generation.load(Ordering::Acquire)
         };
+
         let _ = self.requests.send(Envelope {
             generation,
             request,
@@ -231,9 +233,11 @@ fn target(address: &str) -> String {
     if address.parse::<SocketAddr>().is_ok() {
         return address.to_string();
     }
+
     if let Ok(IpAddr::V6(_)) = address.parse::<IpAddr>() {
         return format!("[{address}]:{}", protocol::DEFAULT_PORT);
     }
+
     match address.rsplit_once(':') {
         Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
             address.to_string()
@@ -269,15 +273,19 @@ impl Worker {
                 return;
             }
         }
+
         loop {
             if self.updates.is_closed() {
                 return;
             }
+
             self.send(Update::State(State::Connecting, None));
+
             let ended = match Client::connect(target(&self.address).as_str(), CONNECT_TIMEOUT) {
                 Ok(client) => self.session(client),
                 Err(error) => Ended::Lost(error.to_string()),
             };
+
             match ended {
                 Ended::Quit => return,
                 Ended::Paused => {
@@ -309,6 +317,7 @@ impl Worker {
             if self.updates.is_closed() {
                 return false;
             }
+
             match self.requests.recv_timeout(POLL_INTERVAL) {
                 Ok(Envelope {
                     generation,
@@ -413,6 +422,7 @@ impl Worker {
             if self.updates.is_closed() {
                 return false;
             }
+
             match self.requests.recv_timeout(
                 until
                     .saturating_duration_since(Instant::now())
@@ -522,11 +532,14 @@ impl Worker {
             Ok(poll_led) => poll_led,
             Err(error) => return Ended::Lost(error.to_string()),
         };
+
         led_poll = Instant::now() + LED_POLL_INTERVAL;
+
         loop {
             if self.updates.is_closed() {
                 return Ended::Quit;
             }
+
             loop {
                 match self.requests.try_recv() {
                     Ok(Envelope {
@@ -572,6 +585,7 @@ impl Worker {
                     Err(TryRecvError::Disconnected) => return Ended::Quit,
                 }
             }
+
             match client.wait_event(POLL_INTERVAL) {
                 Ok(Some(Event::Crash { .. })) => {
                     self.send(Update::State(State::Crashed, None));
@@ -582,6 +596,7 @@ impl Worker {
                 Ok(None) => {}
                 Err(error) => return Ended::Lost(error.to_string()),
             }
+
             if poll_led && Instant::now() >= led_poll {
                 poll_led = self.refresh_led(&mut client);
                 led_poll = Instant::now() + LED_POLL_INTERVAL;
@@ -596,18 +611,22 @@ impl Worker {
             name: info.name,
             version: info.version,
         });
+
         self.send(Update::State(State::Connected, None));
         self.refresh_regions(client);
         let poll_led = self.refresh_led(client);
+
         let report = client.crash_report()?;
         let crashed = report.number > 0;
         self.send(Update::Crash {
             number: report.number,
             text: report.text,
         });
+
         if crashed {
             self.send(Update::State(State::Crashed, None));
         }
+
         Ok(poll_led)
     }
 
@@ -671,6 +690,7 @@ impl Worker {
                         .map(Clone::clone)
                         .map_err(ToString::to_string),
                 });
+
                 match result {
                     Ok(_) | Err(Error::SdPathRefused(_) | Error::Agent(_)) => {}
                     Err(error) => return Err(error),
@@ -701,6 +721,7 @@ impl Worker {
                         .map(Clone::clone)
                         .map_err(ToString::to_string),
                 });
+
                 if let Err(error @ Error::Io(_)) = result {
                     return Err(error);
                 }
@@ -718,6 +739,7 @@ impl Worker {
                     id,
                     result: result.as_ref().copied().map_err(ToString::to_string),
                 });
+
                 if let Err(error @ Error::Io(_)) = result {
                     return Err(error);
                 }
@@ -731,6 +753,7 @@ impl Worker {
                     id,
                     result: result.as_ref().copied().map_err(ToString::to_string),
                 });
+
                 if let Err(error @ Error::Io(_)) = result {
                     return Err(error);
                 }
@@ -747,6 +770,7 @@ impl Worker {
                         .map(Clone::clone)
                         .map_err(ToString::to_string),
                 });
+
                 if let Err(error @ Error::Io(_)) = result {
                     return Err(error);
                 }
@@ -762,6 +786,7 @@ impl Worker {
                     received,
                     result: result.as_ref().copied().map_err(ToString::to_string),
                 });
+
                 if let Err(error @ Error::Io(_)) = result {
                     return Err(error);
                 }
@@ -783,6 +808,7 @@ impl Worker {
             | Request::Disconnect
             | Request::Reconnect => unreachable!(),
         }
+
         Ok(None)
     }
 
@@ -797,6 +823,7 @@ impl Worker {
         if cancel.load(Ordering::Acquire) {
             return Err("Download cancelled".into());
         }
+
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -805,6 +832,7 @@ impl Worker {
         let mut offset = 0u32;
         let mut size = None;
         let mut progress = Instant::now();
+
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err(format!(
@@ -812,6 +840,7 @@ impl Worker {
                     destination.display()
                 ));
             }
+
             client.set_deadline(Some(Instant::now() + Duration::from_secs(10)));
             match client
                 .read_sd(path, offset, protocol::MAX_READ)
@@ -822,19 +851,23 @@ impl Worker {
                         return Err("File size changed during download. Partial file kept".into());
                     }
                     size = Some(total);
+
                     let next = offset
                         .checked_add(bytes.len() as u32)
                         .ok_or("File offset overflow")?;
                     if next > total || (bytes.is_empty() && next < total) {
                         return Err("Invalid file length from agent. Partial file kept".into());
                     }
+
                     file.write_all(&bytes)
                         .map_err(|error| format!("Cannot save download. {error}"))?;
                     offset = next;
+
                     if progress.elapsed() >= Duration::from_millis(100) {
                         self.send(Update::SdDownload(Ok((u64::from(offset), false))));
                         progress = Instant::now();
                     }
+
                     if offset == total {
                         file.sync_all()
                             .map_err(|error| format!("Cannot flush download. {error}"))?;
@@ -862,6 +895,7 @@ impl Worker {
                 Error::SystemLog { .. } | Error::LogRefused(_) | Error::NameTooLong(_)
             )
         };
+
         let names: Vec<String> = match client.list_system_logs() {
             Ok(files) => files
                 .into_iter()
@@ -874,9 +908,11 @@ impl Worker {
             }
             Err(error) => return Err(error),
         };
+
         let total = names.len();
         let mut changed = 0;
         self.archive(ArchiveUpdate::Progress { done: 0, total });
+
         for (index, name) in names.iter().enumerate() {
             let bytes = match client.read_system_log(name) {
                 Ok(bytes) => bytes,
@@ -886,6 +922,7 @@ impl Worker {
                 }
                 Err(error) => return Err(error),
             };
+
             match history::write_archive_file(directory, name, &bytes) {
                 Ok(different) => changed += usize::from(different),
                 Err(error) => {
@@ -896,11 +933,13 @@ impl Worker {
                     return Ok(());
                 }
             }
+
             self.archive(ArchiveUpdate::Progress {
                 done: index + 1,
                 total,
             });
         }
+
         self.archive(ArchiveUpdate::Done { changed, total });
         Ok(())
     }
@@ -945,6 +984,7 @@ mod tests {
                 Err(Error::Io(error)) if error.kind() == ErrorKind::UnexpectedEof => return,
                 Err(error) => panic!("{error}"),
             };
+
             let reply = match Wire::from_frame(&frame).unwrap() {
                 Wire::Hello => Message::Hello {
                     version: 1,
@@ -1003,7 +1043,9 @@ mod tests {
                     name,
                 } => Message::SystemLog(archive_reply(&name, offset, length)),
             };
+
             reply.to_frame().write_to(stream).unwrap();
+
             if push_crash && matches!(reply, Message::CrashReport { .. }) {
                 Message::Crash { number: 1 }
                     .to_frame()
@@ -1028,6 +1070,7 @@ mod tests {
             for _ in 0..dropped_connections {
                 drop(listener.accept().unwrap());
             }
+
             serve(
                 &mut listener.accept().unwrap().0,
                 push_crash,
@@ -1035,6 +1078,7 @@ mod tests {
                 false,
             );
         });
+
         address
     }
 
@@ -1091,6 +1135,7 @@ mod tests {
         thread::spawn(move || {
             serve(&mut listener.accept().unwrap().0, false, false, true);
         });
+
         let (connection, mut updates) = connect_to(address);
         assert!(matches!(next(&mut updates), Update::Agent { .. }));
         assert_eq!(next(&mut updates), Update::State(State::Connected, None));
@@ -1100,11 +1145,13 @@ mod tests {
             next(&mut updates),
             Update::Crash { number: 0, .. }
         ));
+
         connection.send(Request::ReadMemory {
             id: 83,
             address: 0x10,
             length: 1,
         });
+
         assert_eq!(
             next(&mut updates),
             Update::Memory {
@@ -1121,6 +1168,7 @@ mod tests {
         for _ in 0..4 {
             next(&mut updates);
         }
+
         assert_eq!(
             next(&mut updates),
             Update::Crash {
@@ -1137,11 +1185,13 @@ mod tests {
         for _ in 0..5 {
             next(&mut updates);
         }
+
         connection.send(Request::ReadMemory {
             id: 41,
             address: 0x10,
             length: 4,
         });
+
         assert_eq!(
             next(&mut updates),
             Update::Memory {
@@ -1155,6 +1205,7 @@ mod tests {
             address: 0x200,
             length: 4,
         });
+
         let Update::Memory {
             id,
             address,
@@ -1163,6 +1214,7 @@ mod tests {
         else {
             panic!("not a memory update");
         };
+
         assert_eq!(address, 0x200);
         assert_eq!(id, 42);
         assert!(result.unwrap_err().contains("0x00000200"));
@@ -1184,13 +1236,17 @@ mod tests {
         connection.send(Request::FetchArchive {
             directory: directory.to_path_buf(),
         });
+
         let mut seen = Vec::new();
+
         loop {
             let Update::Archive(update) = next(updates) else {
                 panic!("not an archive update");
             };
+
             let ended = !matches!(update, ArchiveUpdate::Progress { .. });
             seen.push(update);
+
             if ended {
                 return seen;
             }
@@ -1201,9 +1257,11 @@ mod tests {
     fn a_fetch_reports_progress_and_changes_only_what_differs() {
         let directory = scratch_directory("fetch");
         let (connection, mut updates) = connect_to(mock_agent(false, 0));
+
         for _ in 0..5 {
             next(&mut updates);
         }
+
         let progress = |done| ArchiveUpdate::Progress { done, total: 2 };
         assert_eq!(
             fetch(&connection, &mut updates, &directory),
@@ -1221,6 +1279,7 @@ mod tests {
             std::fs::read(directory.join("meta.bin")).unwrap(),
             [0, 0, 1, 0x3c]
         );
+
         assert_eq!(
             fetch(&connection, &mut updates, &directory).last(),
             Some(&ArchiveUpdate::Done {
@@ -1228,6 +1287,7 @@ mod tests {
                 total: 2
             })
         );
+
         std::fs::write(directory.join("16.log"), "old").unwrap();
         assert_eq!(
             fetch(&connection, &mut updates, &directory).last(),
@@ -1240,6 +1300,7 @@ mod tests {
             std::fs::read_to_string(directory.join("16.log")).unwrap(),
             "2026-11-08 21:00:00\nlog text"
         );
+
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -1247,14 +1308,17 @@ mod tests {
     fn a_file_the_agent_refuses_ends_the_fetch_and_not_the_connection() {
         let directory = scratch_directory("refused");
         let (connection, mut updates) = connect_to(mock_agent_with(false, 0, true));
+
         for _ in 0..5 {
             next(&mut updates);
         }
+
         let Some(ArchiveUpdate::Failed(reason)) =
             fetch(&connection, &mut updates, &directory).pop()
         else {
             panic!("the refused file did not end the fetch");
         };
+
         assert!(reason.starts_with("9.log"));
         assert!(directory.join("16.log").exists());
         assert!(!directory.join(REFUSED).exists());
@@ -1264,6 +1328,7 @@ mod tests {
             address: 0x10,
             length: 1,
         });
+
         assert!(matches!(next(&mut updates), Update::Memory { id: 44, .. }));
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -1297,6 +1362,7 @@ mod tests {
                 text: "crash text".into(),
             }
         );
+
         assert_eq!(next(&mut updates), Update::State(State::Crashed, None));
         assert_eq!(next(&mut updates), Update::State(State::Crashed, None));
         assert_eq!(
@@ -1324,11 +1390,13 @@ mod tests {
         let unused = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = unused.local_addr().unwrap();
         drop(unused);
+
         let (connection, mut updates) = connect_to(address);
         assert!(matches!(
             next(&mut updates),
             Update::State(State::Disconnected, Some(_))
         ));
+
         connection.send(Request::ReadMemory {
             id: 45,
             address: 0x10,
@@ -1358,6 +1426,7 @@ mod tests {
 
         connection.send(Request::Reconnect);
         assert_eq!(connection.generation(), 1);
+
         let (mut stream, _) = loop {
             match listener.accept() {
                 Ok(accepted) => break accepted,
@@ -1367,6 +1436,7 @@ mod tests {
                 Err(error) => panic!("{error}"),
             }
         };
+
         thread::spawn(move || serve(&mut stream, false, false, false));
         let connecting = next_tagged(&mut updates);
         assert_eq!(connecting.generation, 1);
@@ -1411,14 +1481,17 @@ mod tests {
                 serve(&mut listener.accept().unwrap().0, false, false, false);
             }
         });
+
         let (connection, mut updates) = connect_to(address);
         for _ in 0..5 {
             next(&mut updates);
         }
+
         connection.send(Request::Disconnect);
         let paused = next_tagged(&mut updates);
         assert_eq!(paused.generation, 1);
         assert_eq!(paused.update, Update::State(State::Paused, None));
+
         connection.send(Request::ReadMemory {
             id: 84,
             address: 0x20,
@@ -1432,6 +1505,7 @@ mod tests {
                 result: Err("not connected".into()),
             }
         );
+
         connection.send(Request::Reconnect);
         let connecting = next_tagged(&mut updates);
         assert_eq!(connecting.generation, 2);
@@ -1470,6 +1544,7 @@ mod tests {
                     }
                     _ => panic!("unexpected request"),
                 };
+
                 reply.to_frame().write_to(&mut stream).unwrap();
             }
         });
@@ -1478,6 +1553,7 @@ mod tests {
         let initial = next_tagged(&mut updates);
         assert_eq!(initial.generation, 0);
         assert_eq!(initial.update, Update::State(State::Connecting, None));
+
         wait_for_crash_report
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
@@ -1491,9 +1567,11 @@ mod tests {
                 assert_eq!(update.update, Update::State(State::Connecting, None));
                 break;
             }
+
             assert_eq!(update.generation, 0);
             saw_old_update = true;
         }
+
         assert!(saw_old_update, "the mock agent sent no pre-switch updates");
     }
 
@@ -1512,9 +1590,11 @@ mod tests {
         ));
         std::fs::create_dir(&directory).unwrap();
         let destination = directory.join("file.bin");
+
         if existing {
             std::fs::write(&destination, b"keep").unwrap();
         }
+
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -1531,6 +1611,7 @@ mod tests {
                     .unwrap();
             }
         });
+
         let mut client = Client::connect(address, Duration::from_secs(1)).unwrap();
         let (_, requests) = mpsc::channel();
         let (updates, _) = unbounded();
@@ -1541,12 +1622,14 @@ mod tests {
             start_paused: false,
             generation: 0,
         };
+
         let result = worker.download_sd(
             &mut client,
             "/vol/external01/file.bin",
             &destination,
             &AtomicBool::new(cancelled),
         );
+
         drop(client);
         server.join().unwrap();
         (result, std::fs::read(destination).unwrap_or_default())
@@ -1572,6 +1655,7 @@ mod tests {
         );
         assert_eq!(result.unwrap(), u64::from(size));
         assert_eq!(bytes, [first, vec![1, 2, 3]].concat());
+
         let (result, bytes) = sd_download_test(
             vec![protocol::SdRead::Data {
                 size: 0,
@@ -1612,6 +1696,7 @@ mod tests {
         );
         assert!(result.unwrap_err().contains("size changed"));
         assert_eq!(bytes, vec![1; protocol::MAX_READ as usize]);
+
         let (result, _) = sd_download_test(
             vec![protocol::SdRead::Data {
                 size: 3,

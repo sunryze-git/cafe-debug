@@ -24,6 +24,7 @@ impl Frame {
         if length > MAX_PAYLOAD {
             return Err(Error::PayloadTooLarge(length));
         }
+
         let mut bytes = Vec::with_capacity(HEADER_LEN + self.payload.len());
         bytes.extend_from_slice(&MAGIC.to_be_bytes());
         bytes.push(VERSION);
@@ -46,13 +47,16 @@ impl Frame {
         if magic != MAGIC {
             return Err(Error::BadMagic(magic));
         }
+
         if header[2] != VERSION {
             return Err(Error::BadVersion(header[2]));
         }
+
         let length = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
         if length > MAX_PAYLOAD {
             return Err(Error::PayloadTooLarge(length));
         }
+
         let mut payload = vec![0u8; length as usize];
         reader.read_exact(&mut payload)?;
         Ok(Frame {
