@@ -33,7 +33,7 @@ Geist is the interface font and Geist Mono the fixed-width font for memory, logs
 its 0.6 em advance for aligned columns. Both are bundled in `crates/toolkit/assets/fonts/` under the SIL
 Open Font License 1.1, in Regular, Medium and Bold. If they fail to load, the app uses system fonts and
 prints a diagnostic on stderr. A user-supplied `CafeStd.ttf` can replace the interface font
-([toolkit.md](toolkit.md#font-and-sounds)); it does not change the data font or the console crash
+([toolkit.md](toolkit.md#settings)); it does not change the data font or the console crash
 screen's Spleen fonts.
 
 ## Navigation and motion
@@ -100,7 +100,7 @@ opening a dialog, connecting and starting the app have their own cues, and a wai
 the app connects. Cues mix, so a new one does not cut off an earlier one, and a bounded worker queue keeps
 playback off the UI thread. Turning Interface sounds off stops playback and drops queued cues.
 
-The app ships no console sounds. With the user's own WAV files ([toolkit.md](toolkit.md#font-and-sounds))
+The app ships no console sounds. With the user's own WAV files ([toolkit.md](toolkit.md#settings))
 it plays those; missing short cues use quiet generated tones, and the waiting loop stays silent.
 
 | Action | Menu sound file |

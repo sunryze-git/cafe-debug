@@ -6,7 +6,7 @@ of the protocol is `crates/protocol` (`frame.rs`, `message.rs`, `client.rs`); th
 
 The console's log output does not use this connection. The PC sends a beacon to UDP 4445 of the
 console, the console connects back to TCP 7965 with its system log, and programs send their own log to
-UDP 4405 on the PC (see [toolkit.md](toolkit.md#logs)).
+UDP 4405 on the PC (see [install.md](install.md#ports)).
 
 ## Frames
 
