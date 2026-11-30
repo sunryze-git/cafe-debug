@@ -101,3 +101,6 @@ those binaries are GPL-3.0. Third-party notices are in
 - [Aroma](https://aroma.foryour.cafe/), the homebrew environment Cafe Debug runs in.
 - [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus, the crash screen font.
 - [Geist](https://github.com/vercel/geist-font), the desktop app's font.
+
+## Disclosures
+- Use of AI tools were involved in development.
