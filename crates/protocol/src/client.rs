@@ -549,38 +549,6 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(test)]
-mod sd_path_tests {
-    use super::*;
-
-    #[test]
-    fn sd_paths_are_confined_and_canonical() {
-        for path in [
-            "/vol/external01",
-            "/vol/system",
-            "/vol/storage_mlc01/usr",
-            "/vol/storage_usb01",
-            "/vol/external01/apps",
-            "/vol/external01/a b/test.rpx",
-        ] {
-            assert!(validate_sd_path(path).is_ok(), "{path}");
-        }
-
-        for path in [
-            "/vol/system_other",
-            "/vol/external010/x",
-            "/vol/external01/../system",
-            "/vol/external01/a//b",
-            "/vol/external01/./a",
-            "/vol/external01/a/",
-            "/vol/external01/a\\b",
-            "/vol/external01/é",
-        ] {
-            assert!(validate_sd_path(path).is_err(), "{path}");
-        }
-    }
-}
-
 struct DeadlineIo<'a> {
     stream: &'a mut TcpStream,
     deadline: Instant,
@@ -663,4 +631,36 @@ impl Drop for DeadlineIo<'_> {
 
 fn unexpected(message: &Message) -> Error {
     Error::UnexpectedMessage(message.to_frame().kind)
+}
+
+#[cfg(test)]
+mod sd_path_tests {
+    use super::*;
+
+    #[test]
+    fn sd_paths_are_confined_and_canonical() {
+        for path in [
+            "/vol/external01",
+            "/vol/system",
+            "/vol/storage_mlc01/usr",
+            "/vol/storage_usb01",
+            "/vol/external01/apps",
+            "/vol/external01/a b/test.rpx",
+        ] {
+            assert!(validate_sd_path(path).is_ok(), "{path}");
+        }
+
+        for path in [
+            "/vol/system_other",
+            "/vol/external010/x",
+            "/vol/external01/../system",
+            "/vol/external01/a//b",
+            "/vol/external01/./a",
+            "/vol/external01/a/",
+            "/vol/external01/a\\b",
+            "/vol/external01/é",
+        ] {
+            assert!(validate_sd_path(path).is_err(), "{path}");
+        }
+    }
 }

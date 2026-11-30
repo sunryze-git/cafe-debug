@@ -288,15 +288,15 @@ impl HardwareView {
     }
 
     fn next(&mut self, cx: &mut Context<Self>) {
-        if self.connected {
-            if let Some(attribute) = self.remaining.pop() {
-                self.reading = true;
-                self.connection.send(Request::ReadBsp {
-                    id: self.generation,
-                    attribute,
-                });
-                return;
-            }
+        if self.connected
+            && let Some(attribute) = self.remaining.pop()
+        {
+            self.reading = true;
+            self.connection.send(Request::ReadBsp {
+                id: self.generation,
+                attribute,
+            });
+            return;
         }
 
         self.reading = false;

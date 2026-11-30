@@ -63,12 +63,7 @@ impl MockAgent {
             let mut crashed = false;
             let mut behavior = Some(behavior);
 
-            loop {
-                let frame = match Frame::read_from(&mut stream) {
-                    Ok(frame) => frame,
-                    Err(_) => break,
-                };
-
+            while let Ok(frame) = Frame::read_from(&mut stream) {
                 let request = Request::from_frame(&frame).unwrap();
                 let is_crash_report = matches!(&request, Request::CrashReport);
                 let response = match request {
@@ -266,6 +261,7 @@ fn crash_report_artifact_failure_still_saves_result_and_other_artifact() {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_cli(
     console: &str,
     program: &Path,

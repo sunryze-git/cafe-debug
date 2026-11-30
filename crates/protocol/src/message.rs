@@ -588,7 +588,7 @@ fn decode_memory_regions(payload: &[u8]) -> Option<Vec<MemoryRegion>> {
 
     let mut regions = Vec::with_capacity(count);
 
-    for entry in payload[4..].chunks_exact(MEMORY_REGION_SIZE) {
+    for entry in payload[4..].as_chunks::<MEMORY_REGION_SIZE>().0 {
         let start = word(entry);
         let end_exclusive = word(&entry[4..]);
         if end_exclusive <= start {
@@ -1010,7 +1010,7 @@ impl Message {
 
                 for (core, entry) in cores
                     .iter_mut()
-                    .zip(payload[4..].chunks_exact(CPU_CORE_SIZE))
+                    .zip(payload[4..].as_chunks::<CPU_CORE_SIZE>().0)
                 {
                     let status =
                         CpuStatus::from_u32(word(entry)).ok_or_else(|| bad_payload(frame))?;
@@ -1186,7 +1186,12 @@ impl Message {
 
                     Ok(Message::FindThreads(ThreadScan::Found {
                         next: word(&payload[4..]),
-                        threads: payload[SCAN_HEADER..].chunks_exact(4).map(word).collect(),
+                        threads: payload[SCAN_HEADER..]
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|bytes| word(bytes))
+                            .collect(),
                     }))
                 }
                 // The agent may send the whole header with a zero count

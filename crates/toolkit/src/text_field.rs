@@ -80,10 +80,10 @@ impl EditModel {
     }
 
     fn next_word_boundary(&self, from: usize) -> usize {
-        let mut iter = self.text[from..].char_indices();
+        let iter = self.text[from..].char_indices();
         let mut saw_word = false;
 
-        while let Some((offset, ch)) = iter.next() {
+        for (offset, ch) in iter {
             if ch.is_whitespace() {
                 if saw_word {
                     return from + offset;
@@ -610,12 +610,12 @@ impl Element for TextFieldText {
     }
 }
 
-fn visible_line<'a>(
-    text: &'a str,
+fn visible_line(
+    text: &str,
     cursor: usize,
     available_width: Pixels,
     monospace: bool,
-) -> (&'a str, usize, usize) {
+) -> (&str, usize, usize) {
     let char_width = if monospace {
         theme::data_char_width()
     } else {

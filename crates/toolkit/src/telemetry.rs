@@ -211,10 +211,10 @@ impl History {
                                         previous_y = Some(position.y);
                                     }
 
-                                    if segment.len() > 1 {
-                                        if let Ok(path) = path.build() {
-                                            window.paint_path(path, theme::heading());
-                                        }
+                                    if segment.len() > 1
+                                        && let Ok(path) = path.build()
+                                    {
+                                        window.paint_path(path, theme::heading());
                                     }
 
                                     if let Some((x, value)) = segment.last() {
