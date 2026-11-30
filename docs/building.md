@@ -10,6 +10,19 @@ The repository has two halves that build with different toolchains:
 
 Build outputs go to `target/` (Cargo) and `build/` (everything else). Both are ignored by Git.
 
+## Quick start: PC programs only
+
+You only need Rust and a few system libraries. On Debian or Ubuntu:
+
+```sh
+sudo apt-get install libasound2-dev libfontconfig-dev libfreetype-dev libvulkan-dev libwayland-dev \
+    libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+cargo build --release
+cargo run -p toolkit
+```
+
+The rest of this page covers the console side, which needs devkitPro.
+
 ## Toolchains
 
 | Tool | Needed for |

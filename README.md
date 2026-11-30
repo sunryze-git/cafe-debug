@@ -1,103 +1,99 @@
+<div align="center">
+
 # Cafe Debug
 
-Cafe Debug is a debug toolkit for Wii U homebrew developers. It runs a small agent inside IOSU,
-the system that runs on the console's ARM processor, and talks to it from a PC. The PowerPC side
-of the console can crash, but IOSU keeps running, so the agent can still show what went wrong and
-answer requests from the PC afterwards.
+**Crash screens, live logs and remote inspection for Wii U homebrew.**
 
-The console needs [Aroma](https://aroma.foryour.cafe/). The agent is installed by replacing
-Aroma's MochaPayload setup module, `00_mocha.rpx`, with a modified MochaPayload that starts the agent
-at every boot.
+[![CI](https://github.com/sunryze-git/cafe-debug/actions/workflows/ci.yml/badge.svg)](https://github.com/sunryze-git/cafe-debug/actions/workflows/ci.yml)
+[![License: GPL v2+](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
+![Platform: Linux](https://img.shields.io/badge/PC-Linux%20x86__64-informational)
+![Status: early](https://img.shields.io/badge/status-early-orange)
+
+</div>
+
+Cafe Debug runs a small agent inside IOSU, the Wii U's ARM side. When your game crashes, the
+PowerPC goes down but IOSU keeps running, so the agent can still show you what happened and answer
+your PC.
+
+<p align="center">
+  <img src="docs/images/dashboard.png" alt="The Cafe Debug desktop app's Dashboard" width="860">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/crash-screen.png" alt="Crash screen on the TV"><br><sub><b>On the console:</b> the crash screen on the TV and GamePad</sub></td>
+    <td width="50%"><img src="docs/images/crash-report.png" alt="Crash report in the desktop app"><br><sub><b>On the PC:</b> the same crash, with source lines from your ELF</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/terminal.png" alt="Live log terminal"><br><sub>System and program logs, live</sub></td>
+    <td><img src="docs/images/monitor.png" alt="CPU and hardware monitor"><br><sub>Per-core CPU and hardware readings</sub></td>
+  </tr>
+</table>
 
 ## Features
 
-On the console:
+- **Crash screen** on the TV and GamePad, with demangled stack traces and registers.
+- **Live logs** from the system and your program in one searchable view, recorded per boot.
+- **Crash history**, including the console's own archive of its last 100 fatal errors.
+- **Memory viewer** with search, typed values and snapshots.
+- **SD card browser** with downloads.
+- **Run and wait**: upload a `.wuhb` or `.rpx`, capture its logs, and stop when a marker shows up.
+  Handy for hardware tests in CI.
+- **CPU monitor**, hardware readings and LED control.
+- **Restart** the console, even after a crash.
 
-- After a PowerPC crash it draws a crash screen on the TV and the GamePad. The screen shows what
-  kind of crash it was, where it happened, the stack trace and the registers.
-- After a crash it silences the TV and GamePad audio, and the notification LED alternates
-  between blue and red.
-- After a crash, a press of POWER turns the console off once the system has stored the crash
-  log.
-- It serves a TCP protocol on port 7970, which keeps working after a crash.
-
-On the PC there is a command line tool (`cafe-debug`), a desktop app (`cafe-debug-toolkit`) and an
-MCP server for AI agents (`cafe-debug-mcp`). Between them they can:
-
-- Show the last crash with its stack trace and registers, and add source lines from the program's
-  ELF file.
-- Record logs and crashes into sessions, one for each boot of the console, and fetch the console's
-  own archive of its last 100 fatal error logs.
-- Receive the console's system log and the program's UDP log live, with filters and search, and
-  send commands to the console's shell.
-- Read console memory as hex, typed values or text, and search it. The CLI can also write to the
-  running program's memory and list its threads.
-- Browse the SD card and download files from it.
-- Read a fixed set of hardware values through IOSU's BSP, and set the notification LED for a
-  moment or until it is restored.
-- Show how busy each PowerPC core is. The optional `cpu-flusher` Aroma plugin makes the figures
-  accurate under light loads.
-- Upload a `.wuhb` or `.rpx` over WIILOAD, capture its logs, and wait for a marker in its log
-  output. Each run is saved as a folder with its logs and any crash.
-- Restart the console, turn it off (desktop app), update the agent (desktop app), and start Wii
-  Mode (desktop app).
-
-The MCP server offers 13 tools to AI clients: console info, crash reports, memory regions and
-reads, program launches and runs, SD listing and download, and BSP reads and LED control.
-
-## Status
-
-Cafe Debug is early software. The first release is 0.1.0. The protocol, command line and data
-formats can still change.
-
-Released builds are for Linux x86_64 only. Windows and macOS are not supported: parts of the PC
-code use Linux and Unix APIs.
+There are three ways to use it: a desktop app, a command line tool, and an MCP server for AI agents.
 
 ## Quick start
 
-1. Download the release for your PC and the SD card zip from the GitHub releases page, and check
-   them against `SHA256SUMS`.
-2. Back up `wiiu/environments/aroma/modules/setup/00_mocha.rpx` from your SD card, then copy the
+You need a Wii U running [Aroma](https://aroma.foryour.cafe/) and a Linux x86_64 PC on the same
+network.
+
+1. Download `cafe-debug-<version>-linux-x86_64.tar.gz` and `cafe-debug-<version>-sd-card.zip` from
+   [Releases](https://github.com/sunryze-git/cafe-debug/releases).
+2. On the SD card, back up `wiiu/environments/aroma/modules/setup/00_mocha.rpx`. Then copy the
    zip's `wiiu` folder onto the card.
 3. Boot the console into Aroma.
-4. Start `cafe-debug-toolkit` and enter the console's IP address, or run the CLI:
+4. Unpack the tarball and start `./cafe-debug-toolkit`, or use the CLI:
 
    ```sh
-   cafe-debug --console 192.168.1.20 info
+   ./cafe-debug --console 192.168.1.20 info
    ```
 
-[docs/install.md](https://github.com/sunryze-git/cafe-debug/blob/main/docs/install.md) covers each step, updating the agent, uninstalling and
-troubleshooting.
+If it doesn't connect, see [troubleshooting](docs/install.md#troubleshooting).
 
 ## Documentation
 
-- [Installation](https://github.com/sunryze-git/cafe-debug/blob/main/docs/install.md)
-- [Command line](https://github.com/sunryze-git/cafe-debug/blob/main/docs/cli.md)
-- [Desktop app](https://github.com/sunryze-git/cafe-debug/blob/main/docs/toolkit.md)
-- [MCP server](https://github.com/sunryze-git/cafe-debug/blob/main/docs/mcp.md)
-- [Agent protocol](https://github.com/sunryze-git/cafe-debug/blob/main/docs/protocol.md)
-- [Building from source](https://github.com/sunryze-git/cafe-debug/blob/main/docs/building.md)
-- [Design](https://github.com/sunryze-git/cafe-debug/blob/main/docs/design.md)
-- [Roadmap](https://github.com/sunryze-git/cafe-debug/blob/main/docs/roadmap.md)
-- [Contributing](https://github.com/sunryze-git/cafe-debug/blob/main/CONTRIBUTING.md)
-- [Changelog](https://github.com/sunryze-git/cafe-debug/blob/main/CHANGELOG.md)
+| | |
+|---|---|
+| [Install](docs/install.md) | Setup, updating, uninstalling, troubleshooting |
+| [Desktop app](docs/toolkit.md) | A tour of the app |
+| [Command line](docs/cli.md) | Every `cafe-debug` command |
+| [MCP server](docs/mcp.md) | Hooking it up to an AI client |
+| [Building](docs/building.md) | Building from source |
+| [Protocol](docs/protocol.md) | The agent's wire protocol |
+| [Roadmap](docs/roadmap.md) | What's planned |
+
+## Status
+
+Early software. Version 0.1.0 is the first release, and the protocol, CLI and file formats may still
+change. Only Linux is supported for now. Windows support is [planned](docs/roadmap.md).
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Cafe Debug is licensed under the GNU General Public License, version 2 or (at your option) any later
-version. See [LICENSE](LICENSE). The desktop app, `00_mocha.rpx` and the console plugins link components
-that require GPL version 3, so those binaries are distributed under GPL-3.0.
-Third-party components and their licenses are listed in
+GPL-2.0-or-later. The desktop app, `00_mocha.rpx` and the console plugins link GPL-3.0 components, so
+those binaries are GPL-3.0. Third-party notices are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Credits
 
-- [MochaPayload](https://github.com/wiiu-env/MochaPayload) and the rest of
-  [wiiu-env](https://github.com/wiiu-env), by Maschell and contributors. `console/mochapayload` is
-  a fork of MochaPayload; [console/mochapayload/TOOLKIT.md](console/mochapayload/TOOLKIT.md) lists
-  the changes.
+- [MochaPayload](https://github.com/wiiu-env/MochaPayload) and [wiiu-env](https://github.com/wiiu-env)
+  by Maschell and contributors. `console/mochapayload` is a fork; its changes are listed in
+  [TOOLKIT.md](console/mochapayload/TOOLKIT.md).
 - [Aroma](https://aroma.foryour.cafe/), the homebrew environment Cafe Debug runs in.
-- [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus, the font of the console crash
-  screen (BSD 2-clause).
-- [Geist and Geist Mono](https://github.com/vercel/geist-font) by the Geist Project Authors, the
-  fonts of the desktop app (SIL Open Font License 1.1).
+- [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus, the crash screen font.
+- [Geist](https://github.com/vercel/geist-font), the desktop app's font.
