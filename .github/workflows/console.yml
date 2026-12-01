@@ -26,6 +26,9 @@ jobs:
           "$HOME/.cargo/bin/rustup" toolchain install "$AGENT_RUST" --profile minimal --component rust-src
           echo "RUST_TOOLCHAIN=$HOME/.rustup/toolchains/$AGENT_RUST-x86_64-unknown-linux-gnu" >> "$GITHUB_ENV"
 
+      - name: Install the agent installer's libraries
+        run: dkp-pacman -S --noconfirm --needed wiiu-curl
+
       # scripts/build-mochapayload.sh builds MochaPayload in /project, like the upstream image
       - name: Build console artifacts
         run: |
@@ -57,5 +60,6 @@ jobs:
             build/mochapayload/00_mocha.rpx
             build/agent-update/toolkit-install.wuhb
             build/agent-update/manifest.json
+            build/agent-installer/agent-installer.wuhb
             build/vwii-launch/vwii-launch.wuhb
             build/cpu-flusher/cpu-flusher.wps

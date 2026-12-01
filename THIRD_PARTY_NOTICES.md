@@ -18,6 +18,7 @@ Cafe Debug's own code is GPL-2.0-or-later. Several parts of the release assets i
 | `cafe-debug-toolkit` | Rust crates in section 3 including Apache-2.0-only and MPL-2.0 crates, Geist fonts (section 4) | GPL-3.0 (MPL-2.0 files stay available under MPL-2.0, see section 3) |
 | `agent-update/toolkit-install.wuhb` | wut, libmocha, devkitPPC runtime libraries, the complete `00_mocha.rpx` | GPL-3.0 |
 | `wii-mode/vwii-launch.wuhb` | wut, devkitPPC runtime libraries | GPL-2.0-or-later |
+| `cafe-debug-<version>-agent-installer.wuhb` (also in the SD card package) | wut, devkitPPC runtime libraries, curl, Mbed TLS, zlib, Mozilla's root certificate list | GPL-2.0-or-later |
 | `00_mocha.rpx` (SD card package) | MochaPayload fork, libmocha, libstroopwafel, wut, the IOSU agent with Spleen glyphs | GPL-3.0 |
 | `cpu-flusher.wps` (SD card package) | WiiUPluginSystem headers and libwups, wut | GPL-3.0 |
 
@@ -33,6 +34,10 @@ Corresponding source for every asset is this repository at the release tag, toge
 | WiiUPluginSystem (WUPS) | https://github.com/wiiu-env/WiiUPluginSystem at 0e26d9fd2d9db6c356c973a1a79000757802d883 | Repository `LICENSE` is LGPL-3.0 (libwups). `wups.h`, `wups/common.h`, `wups/function_patching.h` and `wups/meta.h` carry an MIT notice; `wups/config.h` and `wups/hooks.h` carry a GPL-3.0-or-later notice | `cpu-flusher.wps` |
 | wut | https://github.com/devkitPro/wut, as installed by devkitPro | zlib-style license (`LICENSE.txt`, text in section 5) | every console binary built with the PowerPC toolchain |
 | devkitPPC runtime libraries | https://devkitpro.org | libgcc and libstdc++: GPL-3.0-or-later with the GCC Runtime Library Exception 3.1. newlib: a collection of BSD-style licenses (COPYING.NEWLIB, section 5) | the PowerPC binaries and wuhb installers |
+| curl 8.7.1 | https://curl.se, as packaged by devkitPro (`wiiu-curl`) | curl license, Copyright (c) 1996 - 2024, Daniel Stenberg and contributors (text in section 5.15) | `agent-installer.wuhb` |
+| Mbed TLS 2.28.8 | https://github.com/Mbed-TLS/mbedtls, as packaged by devkitPro (`wiiu-mbedtls`) | Apache-2.0 OR GPL-2.0-or-later, used here under GPL-2.0-or-later | `agent-installer.wuhb` |
+| zlib 1.3 | https://zlib.net, as packaged by devkitPro (`ppc-zlib`) | zlib License, Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler (terms in section 5.9) | `agent-installer.wuhb` |
+| Mozilla root certificate list | https://wiki.mozilla.org/CA, as packaged in the build system's CA bundle | MPL-2.0 (text in section 5.4) | the trusted roots compiled into `agent-installer.wuhb` |
 | libgcc | the arm-none-eabi toolchain | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | the IOSU payloads of MochaPayload (`-lgcc`) |
 | Spleen 8x16 and 16x32 bitmap fonts | https://github.com/fcambus/spleen at 2db6bed91a82b7dd193a513df21717161f5c0afc | BSD-2-Clause, Copyright (c) 2018-2026 Frederic Cambus (text in section 5) | glyph data compiled into the IOSU agent inside `00_mocha.rpx` |
 | Rust `core` and `compiler_builtins` | the Rust toolchain's `rust-src` | `core`: MIT OR Apache-2.0. `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | the Rust part of the IOSU agent |
@@ -3570,3 +3575,29 @@ Copyright (C) 2025 Mikael Hildenborg
 SPDX-License-Identifier: BSD-2-Clause
 ```
 
+### 5.15 curl license
+
+```text
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright (c) 1996 - 2024, Daniel Stenberg, <daniel@haxx.se>, and many
+contributors, see the THANKS file.
+
+All rights reserved.
+
+Permission to use, copy, modify, and distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright
+notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall not
+be used in advertising or otherwise to promote the sale, use or other dealings
+in this Software without prior written authorization of the copyright holder.
+```

@@ -38,6 +38,12 @@ stock module does still works.
    is mostly idle.
 5. Put the card back and boot into Aroma.
 
+Instead of steps 2 and 3 you can install from the console: copy only
+`wiiu/apps/cafe-debug-agent-installer.wuhb` from the zip to the card (or send it with WIILOAD), and
+start **Cafe Debug agent installer** from the Wii U Menu. It needs the console online. It downloads
+the agent from the latest release, checks it, backs up your `00_mocha.rpx` as
+`00_mocha.rpx.<hash>.bak`, installs the new one and restarts the console.
+
 ## 3. Connect
 
 Find the console's IP address in your router or in the console's internet settings.
@@ -58,13 +64,13 @@ the Dashboard enables **Update agent**. It uploads an installer through WIILOAD,
 If the app can't confirm the installer finished, it keeps the power buttons locked, even after a
 restart. Once the console is back at its menu, confirm "The installer has finished" in the app.
 
-If the console runs stock Mocha, or an agent the app doesn't recognize, install from the SD card zip
-instead.
+If the console runs stock Mocha, or an agent the app doesn't recognize, run the agent installer on the
+console ([step 2](#2-set-up-the-sd-card)) or install from the SD card zip.
 
 ## Aroma updates
 
-An Aroma update can put the stock `00_mocha.rpx` back, which removes the agent. Copy Cafe Debug's
-version onto the card again. If the new Aroma includes MochaPayload changes, our module is an older
+An Aroma update can put the stock `00_mocha.rpx` back, which removes the agent. Run the agent
+installer again, or copy Cafe Debug's version onto the card. If the new Aroma includes MochaPayload changes, our module is an older
 fork and will roll those back.
 
 ## Uninstalling

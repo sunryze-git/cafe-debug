@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `cafe-debug-<version>-agent-installer.wuhb`, also in the SD card zip under `wiiu/apps/`: run on the
+  console, it downloads `00_mocha.rpx` from the latest stable release over HTTPS, checks it against
+  `SHA256SUMS`, backs up the installed module, installs the new one and restarts the console.
+- Releases attach `cafe-debug-<version>-00_mocha.rpx` on its own.
 - The command line, desktop app and MCP server build on Windows x86_64 from source, and CI runs
   clippy and the tests there. Settings and data default to `%APPDATA%\cafe-debug` and
   `%LOCALAPPDATA%\cafe-debug` on Windows. Release archives are still Linux only.
