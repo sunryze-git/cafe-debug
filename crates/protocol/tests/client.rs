@@ -1139,15 +1139,12 @@ fn a_reply_where_an_event_is_expected_is_an_error() {
 
 #[test]
 fn closed_connection_is_an_end_of_file() {
-    let mock = Mock::spawn(drop);
+    let mock = Mock::spawn(|mut stream| {
+        assert_eq!(receive(&mut stream), Request::Hello);
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+    });
     match mock.client().hello() {
-        Err(Error::Io(error)) => assert!(
-            matches!(
-                error.kind(),
-                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
-            ),
-            "{error:?}"
-        ),
+        Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::UnexpectedEof),
         other => panic!("{other:?}"),
     }
 
