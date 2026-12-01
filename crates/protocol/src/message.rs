@@ -714,7 +714,9 @@ fn decode_display_trace(payload: &[u8]) -> Option<DisplayTrace> {
         return None;
     }
     let records = payload[8..8 + count * TRACE_RECORD_SIZE]
-        .chunks_exact(TRACE_RECORD_SIZE)
+        .as_chunks::<TRACE_RECORD_SIZE>()
+        .0
+        .iter()
         .map(|bytes| {
             let mut heads = [[0u32; TRACE_REGISTERS]; 2];
             for (i, value) in heads.iter_mut().flatten().enumerate() {
