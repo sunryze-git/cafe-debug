@@ -56,6 +56,32 @@ format slightly differently.
   in `console/mochapayload/TOOLKIT.md`.
 - Keep comments short. Explain constraints and workarounds the code cannot show.
 
+## Branches and pull requests
+
+- Branch from an up-to-date `main`. Never commit or push to `main` directly; every change goes
+  through a pull request.
+- Name branches `<type>/<short-topic>` in lowercase with hyphens. The types are `feat`, `fix`,
+  `docs`, `ci`, `refactor` and `release`, for example `feat/agent-installer` or `release/0.3.0`.
+- One topic per branch. Put a changelog entry in the commit of the change it describes, not in a
+  separate branch or pull request.
+- To pick up new work from `main`, run `git fetch` and `git rebase origin/main`. Do not merge `main`
+  into a branch. Force-push a rebased branch only with `--force-with-lease`, and only your own.
+- Pull requests are merged with a merge commit. Squash and rebase merges are disabled.
+- Pull requests need the `linux`, `windows`, `c-format` and `console` CI checks to pass.
+- GitHub deletes the branch when the pull request merges. Delete the local copy with
+  `git fetch --prune` and `git branch -d <branch>`.
+- Keep one checkout of `main` and use `git worktree` for extra checkouts. Remove a worktree with
+  `git worktree remove` when you are done with it.
+
+## Releases
+
+1. Branch `release/X.Y.Z` from `main`.
+2. In one commit titled `Release X.Y.Z`, set the version in `Cargo.toml`, update `Cargo.lock`, and
+   rename `[Unreleased]` in `CHANGELOG.md` to `[X.Y.Z] - date`, with a new empty `[Unreleased]`
+   above it.
+3. Open a pull request and merge it once CI passes.
+4. Tag the merge commit `vX.Y.Z` and push the tag. The release workflow builds and publishes it.
+
 ## Commits
 
 Write one commit per logical change. Subject lines are short, imperative and capitalized, with no
