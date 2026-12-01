@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   console, it downloads `00_mocha.rpx` from the latest stable release over HTTPS, checks it against
   `SHA256SUMS`, backs up the installed module, installs the new one and restarts the console.
 - Releases attach `cafe-debug-<version>-00_mocha.rpx` on its own.
+- A dark theme for the desktop app. Settings chooses Light, Dark or System, which follows the
+  desktop.
 
 ## [0.3.0] - 2026-11-30
 

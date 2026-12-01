@@ -16,18 +16,21 @@ panels, tooltips, fields, empty states) and `scrollbar.rs`.
 
 ## Palette and type
 
-| Role | Color |
-|---|---|
-| Workspace | `#f7fafb` to `#eaf1f3` |
-| Panels and controls | `#ffffff` |
-| Hover surface | `#e4f6fb` |
-| Primary text | `#34434a` |
-| Secondary text | `#697b82` |
-| Selection outline | `#35b6d1` |
-| Active text | `#0089aa` |
-| Primary action fill | `#1e9dbb` to `#0a7896` |
-| Connected | `#2fa866` |
-| Errors | `#a92f38` |
+| Role | Light | Dark |
+|---|---|---|
+| Workspace | `#f7fafb` to `#eaf1f3` | `#1d262a` to `#12181b` |
+| Panels and controls | `#ffffff` | `#232d32` |
+| Hover surface | `#e4f6fb` | `#1e3e48` |
+| Primary text | `#34434a` | `#cbd7db` |
+| Secondary text | `#697b82` | `#8d9fa6` |
+| Selection outline | `#35b6d1` | `#3fc0db` |
+| Active text | `#0089aa` | `#4fcbe6` |
+| Primary action fill | `#1e9dbb` to `#0a7896` | `#1e9dbb` to `#0a7896` |
+| Connected | `#2fa866` | `#4cc283` |
+| Errors | `#a92f38` | `#ec6f77` |
+
+The dark theme keeps the same layout and cyan accents on charcoal surfaces. Settings offers Light,
+Dark and System, which follows the desktop's appearance and switches when it changes.
 
 Geist is the interface font and Geist Mono the fixed-width font for memory, logs and registers, using
 its 0.6 em advance for aligned columns. Both are bundled in `crates/toolkit/assets/fonts/` under the SIL

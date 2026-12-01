@@ -1498,7 +1498,7 @@ impl Toolkit {
             .rounded(px(38.))
             .bg(theme::dialog_surface())
             .border_1()
-            .border_color(gpui::rgb(0xffffff))
+            .border_color(theme::panel())
             .shadow_2xl()
             .child(
                 div()
@@ -1569,7 +1569,7 @@ impl Toolkit {
             .rounded(px(38.))
             .bg(theme::dialog_surface())
             .border_1()
-            .border_color(gpui::rgb(0xffffff))
+            .border_color(theme::panel())
             .shadow_2xl()
             .child(
                 div()
@@ -2066,7 +2066,7 @@ impl Toolkit {
                                                 .justify_center()
                                                 .rounded(px(22.))
                                                 .border_2()
-                                                .border_color(gpui::rgb(0xd6e0e4))
+                                                .border_color(theme::border())
                                                 .group_hover("channel", |style| {
                                                     style.border_color(theme::cat()).shadow_md()
                                                 })
@@ -2081,7 +2081,7 @@ impl Toolkit {
                                         .hover(|style| {
                                             style
                                                 .text_color(theme::heading())
-                                                .bg(gpui::rgb(0xe0f5fc))
+                                                .bg(theme::panel_hover())
                                                 .rounded(px(22.))
                                         })
                                         .tooltip(crate::widgets::tooltip(*description))
@@ -2136,7 +2136,7 @@ impl Toolkit {
             .px_4()
             .border_t_1()
             .border_color(theme::border())
-            .bg(gpui::white().opacity(0.96))
+            .bg(gpui::Hsla::from(theme::panel()).opacity(0.96))
             .child(
                 button("system-home", "Home")
                     .when(self.menu_open, |button| {
@@ -2289,6 +2289,46 @@ impl Toolkit {
     }
 
     fn preferences(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let appearance_row =
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child("Theme")
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child("System follows your desktop's light or dark setting."),
+                        ),
+                )
+                .child(crate::widgets::segments().children(
+                    theme::Appearance::ALL.into_iter().map(|appearance| {
+                        let selected = self.settings.appearance == appearance;
+                        crate::widgets::segment(
+                            ("system-appearance", appearance as usize),
+                            appearance.label(),
+                            selected,
+                        )
+                        .when(!selected, |segment| {
+                            segment.on_click(cx.listener(move |view, _, window, cx| {
+                                view.settings.appearance = appearance;
+                                sound::play(sound::Cue::Confirm);
+                                view.save_settings();
+                                window.refresh();
+                                cx.notify();
+                            }))
+                        })
+                    }),
+                ));
+
         let sound_row = div()
             .flex()
             .items_center()
@@ -2367,6 +2407,7 @@ impl Toolkit {
             .flex_col()
             .gap_4()
             .pb_4()
+            .child(crate::widgets::panel("Appearance").child(appearance_row))
             .child(
                 crate::widgets::panel("Sound and motion")
                     .gap_4()
@@ -2856,6 +2897,7 @@ impl Focusable for Toolkit {
 
 impl Render for Toolkit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::apply(self.settings.appearance, window);
         if self.focus_workspace {
             self.focus.focus(window);
             self.focus_workspace = false;
