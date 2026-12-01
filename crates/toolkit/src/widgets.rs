@@ -16,7 +16,7 @@ impl Render for TextTooltip {
             .max_w(px(720.))
             .px_3()
             .py_2()
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::INNER_RADIUS))
             .bg(theme::panel())
             .border_1()
             .border_color(theme::border())
@@ -55,7 +55,7 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
         .min_h(px(32.))
         .px_3()
         .py_1()
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded_full()
         .border_1()
         .shadow(theme::control_shadow());
     let face = if primary {
@@ -92,7 +92,7 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                 .left(px(2.))
                 .right(px(2.))
                 .bottom(px(3.))
-                .rounded(px(theme::CONTROL_RADIUS - 2.))
+                .rounded_full()
                 .bg(gpui::linear_gradient(
                     180.,
                     gpui::linear_color_stop(gpui::rgba(0xffffff9a), 0.),
@@ -116,7 +116,7 @@ pub fn segments() -> Div {
         .items_center()
         .gap_1()
         .p(px(3.))
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded_full()
         .bg(theme::panel_sunken())
         .border_1()
         .border_color(theme::border())
@@ -135,7 +135,7 @@ pub fn segment(
         .items_center()
         .min_h(px(28.))
         .px_4()
-        .rounded(px(theme::CONTROL_RADIUS - 3.))
+        .rounded_full()
         .border_1()
         .child(label.into());
     if selected {
@@ -242,7 +242,7 @@ pub fn notice_bar(text: impl Into<SharedString>) -> Div {
         .gap_3()
         .px_4()
         .py_2()
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded(px(theme::PANEL_RADIUS))
         .bg(theme::panel())
         .child(div().text_color(theme::value()).child(text.into()))
         .child(div().flex_1())

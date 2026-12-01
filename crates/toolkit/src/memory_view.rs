@@ -1116,7 +1116,7 @@ impl Render for MemoryView {
                     .flex_col()
                     .gap_1()
                     .p_2()
-                    .rounded(px(theme::CONTROL_RADIUS))
+                    .rounded(px(theme::INNER_RADIUS))
                     .bg(theme::panel())
                     .child(
                         div()

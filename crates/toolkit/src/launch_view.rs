@@ -1027,7 +1027,7 @@ impl LaunchView {
                 panel.when_some(self.latest_match.as_ref(), |panel, line| {
                 panel.child(
                     div()
-                        .rounded(px(theme::CONTROL_RADIUS))
+                        .rounded(px(theme::INNER_RADIUS))
                         .bg(theme::panel_sunken())
                         .p_2()
                         .text_color(theme::mint())
@@ -1038,7 +1038,7 @@ impl LaunchView {
             .when_some(self.validation_error.as_ref(), |panel, error| {
                 panel.child(
                     div()
-                        .rounded(px(theme::CONTROL_RADIUS))
+                        .rounded(px(theme::INNER_RADIUS))
                         .bg(theme::panel_sunken())
                         .p_2()
                         .text_color(theme::nose())

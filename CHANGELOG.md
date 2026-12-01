@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `SHA256SUMS`, backs up the installed module, installs the new one and restarts the console.
 - Releases attach `cafe-debug-<version>-00_mocha.rpx` on its own.
 
+### Changed
+
+- The desktop app rounds its corners consistently: buttons, fields and segment tabs are pills, rows and
+  boxes inside panels use a smaller radius than the panels around them, and dialogs share one radius.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

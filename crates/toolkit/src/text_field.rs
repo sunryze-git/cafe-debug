@@ -384,7 +384,7 @@ impl Render for TextField {
             .px_3()
             .overflow_hidden()
             .whitespace_nowrap()
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded_full()
             .border_1()
             .border_color(if focused {
                 theme::cat()

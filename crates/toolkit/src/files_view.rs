@@ -500,7 +500,7 @@ impl FilesView {
             .gap_3()
             .px_3()
             .h(px(48.))
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::INNER_RADIUS))
             .hover(|style| style.bg(theme::panel_hover()))
             .child(
                 div()
