@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Releases attach `cafe-debug-<version>-00_mocha.rpx` on its own.
 - A dark theme for the desktop app. Settings chooses Light, Dark or System, which follows the
   desktop.
+- An accent colour picker in the desktop app's Settings, with eight colours in place of the default
+  cyan.
 
 ## [0.3.0] - 2026-11-30
 

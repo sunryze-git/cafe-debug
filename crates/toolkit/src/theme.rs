@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use gpui::{
-    App, Background, BoxShadow, Pixels, Rgba, Window, WindowAppearance, linear_color_stop,
+    App, Background, BoxShadow, Hsla, Pixels, Rgba, Window, WindowAppearance, linear_color_stop,
     linear_gradient, point, px, rgb, rgba,
 };
 use serde::{Deserialize, Serialize};
@@ -33,10 +33,85 @@ impl Appearance {
     }
 }
 
-static DARK: AtomicBool = AtomicBool::new(false);
+/// The hue of the selection, headings and primary actions chosen in Settings
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Cyan,
+    Blue,
+    Indigo,
+    Purple,
+    Pink,
+    Red,
+    Orange,
+    Green,
+}
 
-/// Selects the light or dark palette; `System` follows the window's appearance
-pub fn apply(appearance: Appearance, window: &Window) {
+impl Accent {
+    pub const ALL: [Self; 8] = [
+        Self::Cyan,
+        Self::Blue,
+        Self::Indigo,
+        Self::Purple,
+        Self::Pink,
+        Self::Red,
+        Self::Orange,
+        Self::Green,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cyan => "Cyan",
+            Self::Blue => "Blue",
+            Self::Indigo => "Indigo",
+            Self::Purple => "Purple",
+            Self::Pink => "Pink",
+            Self::Red => "Red",
+            Self::Orange => "Orange",
+            Self::Green => "Green",
+        }
+    }
+
+    fn hue(self) -> f32 {
+        match self {
+            Self::Cyan => 191.,
+            Self::Blue => 212.,
+            Self::Indigo => 236.,
+            Self::Purple => 270.,
+            Self::Pink => 325.,
+            Self::Red => 355.,
+            Self::Orange => 24.,
+            Self::Green => 150.,
+        }
+    }
+
+    /// The selection colour in this accent, for its swatch in Settings
+    pub fn swatch(self) -> Rgba {
+        self.tint(pick(0x35b6d1, 0x3fc0db))
+    }
+
+    /// Turns one of the palette's cyan shades to this accent's hue
+    fn tint(self, cyan: Rgba) -> Rgba {
+        if self == Self::Cyan {
+            return cyan;
+        }
+        let mut colour = Hsla::from(cyan);
+        colour.h = (colour.h + (self.hue() - Self::Cyan.hue()) / 360.).rem_euclid(1.);
+        colour.to_rgb()
+    }
+}
+
+static DARK: AtomicBool = AtomicBool::new(false);
+static ACCENT: AtomicU8 = AtomicU8::new(0);
+
+fn accent(cyan: Rgba) -> Rgba {
+    Accent::ALL[ACCENT.load(Ordering::Relaxed) as usize].tint(cyan)
+}
+
+/// Selects the light or dark palette and the accent; `System` follows the window's appearance
+pub fn apply(appearance: Appearance, accent: Accent, window: &Window) {
+    ACCENT.store(accent as u8, Ordering::Relaxed);
     let dark = match appearance {
         Appearance::System => matches!(
             window.appearance(),
@@ -96,8 +171,8 @@ pub fn control_surface() -> Background {
 pub fn control_hover_surface() -> Background {
     linear_gradient(
         180.,
-        linear_color_stop(pick(0xf9feff, 0x35545e), 0.),
-        linear_color_stop(pick(0xcfeff6, 0x213f49), 1.),
+        linear_color_stop(accent(pick(0xf9feff, 0x35545e)), 0.),
+        linear_color_stop(accent(pick(0xcfeff6, 0x213f49)), 1.),
     )
 }
 
@@ -105,8 +180,8 @@ pub fn control_hover_surface() -> Background {
 pub fn header_surface() -> Background {
     linear_gradient(
         180.,
-        linear_color_stop(pick(0x58c5da, 0x2f9fb8), 0.),
-        linear_color_stop(pick(0x199dbb, 0x11718a), 1.),
+        linear_color_stop(accent(pick(0x58c5da, 0x2f9fb8)), 0.),
+        linear_color_stop(accent(pick(0x199dbb, 0x11718a)), 1.),
     )
 }
 
@@ -114,22 +189,22 @@ pub fn header_surface() -> Background {
 pub fn primary_surface() -> Background {
     linear_gradient(
         180.,
-        linear_color_stop(pick(0x1e9dbb, 0x1e9dbb), 0.),
-        linear_color_stop(pick(0x0a7896, 0x0a7896), 1.),
+        linear_color_stop(accent(pick(0x1e9dbb, 0x1e9dbb)), 0.),
+        linear_color_stop(accent(pick(0x0a7896, 0x0a7896)), 1.),
     )
 }
 
 pub fn primary_hover_surface() -> Background {
     linear_gradient(
         180.,
-        linear_color_stop(pick(0x2aaecb, 0x2aaecb), 0.),
-        linear_color_stop(pick(0x0d86a5, 0x0d86a5), 1.),
+        linear_color_stop(accent(pick(0x2aaecb, 0x2aaecb)), 0.),
+        linear_color_stop(accent(pick(0x0d86a5, 0x0d86a5)), 1.),
     )
 }
 
 /// The darker cyan rim of a filled primary control.
 pub fn primary_edge() -> Rgba {
-    pick(0x086a84, 0x065a70)
+    accent(pick(0x086a84, 0x065a70))
 }
 
 /// A softly raised white settings panel.
@@ -170,7 +245,7 @@ pub fn gloss() -> Rgba {
 }
 
 pub fn panel_hover() -> Rgba {
-    pick(0xe4f6fb, 0x1e3e48)
+    accent(pick(0xe4f6fb, 0x1e3e48))
 }
 
 pub fn panel_sunken() -> Rgba {
@@ -183,12 +258,12 @@ pub fn border() -> Rgba {
 
 /// The readable text colour used on cyan controls.
 pub fn ink() -> Rgba {
-    pick(0x17434d, 0xd2f1f8)
+    accent(pick(0x17434d, 0xd2f1f8))
 }
 
-/// Wii U's cyan selection and connection colour.
+/// The accent selection colour, Wii U cyan by default.
 pub fn cat() -> Rgba {
-    pick(0x35b6d1, 0x3fc0db)
+    accent(pick(0x35b6d1, 0x3fc0db))
 }
 
 /// A healthy connection.
@@ -214,7 +289,7 @@ pub fn muted() -> Rgba {
 }
 
 pub fn heading() -> Rgba {
-    pick(0x0089aa, 0x4fcbe6)
+    accent(pick(0x0089aa, 0x4fcbe6))
 }
 
 pub fn value() -> Rgba {
@@ -379,4 +454,23 @@ pub fn data_small_font() -> &'static str {
 
 pub fn data_small_size() -> Pixels {
     px(fonts().data_small_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accents_keep_the_cyan_lightness_with_their_own_hue() {
+        let cyan = rgb(0x0089aa);
+        assert_eq!(Accent::Cyan.tint(cyan), cyan);
+
+        let original = Hsla::from(cyan);
+        for accent in Accent::ALL {
+            let tinted = Hsla::from(accent.tint(cyan));
+            let hue = (tinted.h * 360. - accent.hue()).rem_euclid(360.);
+            assert!(hue < 1. || hue > 359., "{accent:?} hue {}", tinted.h * 360.);
+            assert!((tinted.l - original.l).abs() < 0.01, "{accent:?}");
+        }
+    }
 }

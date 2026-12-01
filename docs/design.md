@@ -32,6 +32,10 @@ panels, tooltips, fields, empty states) and `scrollbar.rs`.
 The dark theme keeps the same layout and cyan accents on charcoal surfaces. Settings offers Light,
 Dark and System, which follows the desktop's appearance and switches when it changes.
 
+The cyan roles (selection, active text, hover, header strip and primary action) take the accent chosen
+in Settings: cyan, blue, indigo, purple, pink, red, orange or green. Each accent turns the cyan shades
+above to its own hue and keeps their lightness, so contrast stays the same.
+
 Geist is the interface font and Geist Mono the fixed-width font for memory, logs and registers, using
 its 0.6 em advance for aligned columns. Both are bundled in `crates/toolkit/assets/fonts/` under the SIL
 Open Font License 1.1, in Regular, Medium and Bold. If they fail to load, the app uses system fonts and

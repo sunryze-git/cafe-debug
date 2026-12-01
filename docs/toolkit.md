@@ -108,7 +108,8 @@ Dashboard.
 
 ## Settings
 
-Choose a light or dark theme, or follow the desktop with **System**. Turn interface sounds and
+Choose a light or dark theme, or follow the desktop with **System**, and an accent colour for
+selection, headings and primary actions. Turn interface sounds and
 animations on or off, and pick the folders for run results.
 
 The app uses the Geist font and generated tones. If you have the console's own font (`CafeStd.ttf`)
