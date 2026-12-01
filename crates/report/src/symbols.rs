@@ -81,12 +81,6 @@ impl Symbols {
 mod tests {
     use super::*;
 
-    #[unsafe(no_mangle)]
-    #[inline(never)]
-    pub extern "C" fn symbolization_probe() -> u32 {
-        std::hint::black_box(line!() - 1)
-    }
-
     fn frame(symbol: &str, offset: Option<u32>, system: bool) -> Frame {
         Frame {
             address: 0,
@@ -98,38 +92,34 @@ mod tests {
         }
     }
 
-    fn own_symbols() -> Symbols {
-        Symbols::load(&std::env::current_exe().unwrap()).unwrap()
+    fn fixture_symbols() -> Symbols {
+        Symbols::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/symbolization_probe.elf"),
+        )
+        .unwrap()
     }
 
     #[test]
     fn a_function_and_offset_give_the_source_line() {
-        let symbols = own_symbols();
-        let declared_at = symbolization_probe();
+        let symbols = fixture_symbols();
         let found = symbols
-            .locate(&frame("symbolization_probe", Some(0), false), true)
+            .locate(&frame("symbolization_probe", Some(4), false), true)
             .unwrap();
-        assert!(found.file.ends_with("symbols.rs"), "{found}");
-        assert_eq!(found.line, declared_at);
-        assert!(
-            found
-                .to_string()
-                .ends_with(&format!("symbols.rs:{declared_at}"))
-        );
+        assert!(found.to_string().ends_with("symbolization_probe.c:6"));
     }
 
     #[test]
     fn a_return_address_is_looked_up_at_the_call_before_it() {
-        let symbols = own_symbols();
+        let symbols = fixture_symbols();
         let found = symbols
             .locate(&frame("symbolization_probe", Some(4), false), false)
             .unwrap();
-        assert!(found.file.ends_with("symbols.rs"), "{found}");
+        assert!(found.to_string().ends_with("symbolization_probe.c:5"));
     }
 
     #[test]
     fn frames_without_a_symbol_in_the_file_are_not_located() {
-        let symbols = own_symbols();
+        let symbols = fixture_symbols();
 
         assert_eq!(
             symbols.locate(&frame("symbolization_probe", Some(0), true), true),
