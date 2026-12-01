@@ -50,10 +50,25 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `fsa.c`, `fsa.h` | Read-only files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
 | `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp` |
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
+| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash screen, crash LED and title switch log are off |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |
 | `bin2h.cmake` | Turns a binary file into a C array, for the fonts and for embedding the agent |
 | `preview.c`, `png.py` | Host tool that renders the crash screen for saved log text (`scripts/preview-crash-screen.sh`) |
 | `*-test.c` | Host tests ([building.md](../../docs/building.md#host-tests-of-the-agent)) |
+
+## Settings
+
+The server thread reads `/wiiu/cafe-debug/agent.cfg` from the SD card once when it starts, before it
+listens ([install.md](../../docs/install.md#agent-settings)). It retries `/dev/fsa` for up to 10 s in
+case it is not up yet, and mounts the card as for file requests. A missing file, key or value leaves
+the feature on. The result is `config_disabled`, a set of features in `.bss`, so it starts as
+everything on, as the link has no initialized data.
+
+- `crash_screen = off`: the screen thread still copies and parses the crash text for the PC, silences the
+  audio outputs and handles POWER and EJECT, but draws nothing.
+- `crash_led = off`: the LED thread reports state 4 (disabled) after a crash and leaves the LED alone.
+  Previews before a crash still work.
+- `title_switch_log = off`: the screen thread ignores title switches, unless a display trace is armed.
 
 ## Threads
 
