@@ -12,6 +12,9 @@
 #define PATH_SIZE 0x27f
 #define MODE_OFFSET 0x284
 #define MODE_SIZE 0x10
+/* The second path of Rename and the permission word of MakeDir */
+#define SECOND_FIELD_OFFSET 0x284
+#define DIRECTORY_PERMISSION 0x660
 #define RESULT_OFFSET 4
 #define VOLUME_OFFSET 0x284
 #define MOUNT_FLAGS_WORD (0x504 / 4)
@@ -21,11 +24,15 @@
 
 enum {
 	COMMAND_MOUNT = 0x01,
+	COMMAND_MAKE_DIRECTORY = 0x07,
+	COMMAND_REMOVE = 0x08,
+	COMMAND_RENAME = 0x09,
 	COMMAND_OPEN_DIRECTORY = 0x0a,
 	COMMAND_READ_DIRECTORY = 0x0b,
 	COMMAND_CLOSE_DIRECTORY = 0x0d,
 	COMMAND_OPEN_FILE = 0x0e,
 	COMMAND_READ_FILE = 0x0f,
+	COMMAND_WRITE_FILE = 0x10,
 	COMMAND_SET_POSITION = 0x12,
 	COMMAND_STAT_FILE = 0x14,
 	COMMAND_CLOSE_FILE = 0x15,
@@ -38,6 +45,8 @@ enum {
 	READ_FLAGS_WORD = 6,
 	READ_INPUT_VECTORS = 1,
 	READ_OUTPUT_VECTORS = 2,
+	WRITE_INPUT_VECTORS = 2,
+	WRITE_OUTPUT_VECTORS = 1,
 };
 
 static uint32_t *input (Fsa *fsa)
@@ -147,9 +156,9 @@ int fsa_close_directory (Fsa *fsa, int handle)
 	return use_handle (fsa, COMMAND_CLOSE_DIRECTORY, handle);
 }
 
-int fsa_open_file (Fsa *fsa, const char *path, int *handle)
+int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle)
 {
-	return open_handle (fsa, COMMAND_OPEN_FILE, path, "r", handle);
+	return open_handle (fsa, COMMAND_OPEN_FILE, path, mode, handle);
 }
 
 int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE])
@@ -171,7 +180,9 @@ int fsa_set_position (Fsa *fsa, int handle, uint32_t position)
 	return command (fsa, COMMAND_SET_POSITION);
 }
 
-int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle)
+/* Reads and writes share a layout and differ in whether the data vector is an input or an output */
+static int transfer (Fsa *fsa, uint32_t number, void *data, uint32_t length, int handle, uint32_t inputs,
+		     uint32_t outputs)
 {
 	Vector *vectors = (Vector *) (fsa->buffer + VECTORS_OFFSET);
 	clear (fsa);
@@ -185,10 +196,49 @@ int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle)
 	vectors[1].length = length;
 	vectors[2].pointer = fsa->buffer + OUTPUT_OFFSET;
 	vectors[2].length = OUTPUT_SIZE;
-	return ioctlv (fsa->device, COMMAND_READ_FILE, READ_INPUT_VECTORS, READ_OUTPUT_VECTORS, vectors);
+	return ioctlv (fsa->device, number, inputs, outputs, vectors);
+}
+
+int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle)
+{
+	return transfer (fsa, COMMAND_READ_FILE, data, length, handle, READ_INPUT_VECTORS, READ_OUTPUT_VECTORS);
+}
+
+int fsa_write_file (Fsa *fsa, const void *data, uint32_t length, int handle)
+{
+	return transfer (fsa, COMMAND_WRITE_FILE, (void *) data, length, handle, WRITE_INPUT_VECTORS,
+			 WRITE_OUTPUT_VECTORS);
 }
 
 int fsa_close_file (Fsa *fsa, int handle)
 {
 	return use_handle (fsa, COMMAND_CLOSE_FILE, handle);
+}
+
+static int path_command (Fsa *fsa, uint32_t number, const char *path)
+{
+	clear (fsa);
+	put_text (fsa, PATH_OFFSET, PATH_SIZE, path);
+	return command (fsa, number);
+}
+
+int fsa_remove (Fsa *fsa, const char *path)
+{
+	return path_command (fsa, COMMAND_REMOVE, path);
+}
+
+int fsa_rename (Fsa *fsa, const char *from, const char *to)
+{
+	clear (fsa);
+	put_text (fsa, PATH_OFFSET, PATH_SIZE, from);
+	put_text (fsa, SECOND_FIELD_OFFSET, PATH_SIZE, to);
+	return command (fsa, COMMAND_RENAME);
+}
+
+int fsa_make_directory (Fsa *fsa, const char *path)
+{
+	clear (fsa);
+	put_text (fsa, PATH_OFFSET, PATH_SIZE, path);
+	input (fsa)[SECOND_FIELD_OFFSET / 4] = DIRECTORY_PERMISSION;
+	return command (fsa, COMMAND_MAKE_DIRECTORY);
 }

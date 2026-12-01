@@ -1,7 +1,5 @@
-/* Read-only access to the file system through the ioctls of /dev/fsa. Layouts are those of MCP's own
- * FSA library and of MochaPayload's ios_mcp (fsa.c). No
- * command that changes a file or the file system is defined here; a mount changes only the client's
- * view. */
+/* Access to the file system through the ioctls of /dev/fsa. Layouts are those of MCP's own FSA library,
+ * MochaPayload's ios_mcp (fsa.c) and wut's FSARequest structures. */
 #pragma once
 #include <stdint.h>
 
@@ -44,13 +42,20 @@ int fsa_open_directory (Fsa *fsa, const char *path, int *handle);
 int fsa_read_directory (Fsa *fsa, int handle, FsaEntry *entry);
 int fsa_close_directory (Fsa *fsa, int handle);
 
-/* Always with mode "r" */
-int fsa_open_file (Fsa *fsa, const char *path, int *handle);
+/* mode is an FSA open mode such as "r", "w" or "r+" */
+int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle);
 int fsa_stat_file (Fsa *fsa, int handle, uint8_t stat[FSA_STAT_SIZE]);
 int fsa_set_position (Fsa *fsa, int handle, uint32_t position);
 /* The bytes read, into memory of the shared heap (shared.h) */
 int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle);
+/* The bytes written, from memory of the shared heap */
+int fsa_write_file (Fsa *fsa, const void *data, uint32_t length, int handle);
 int fsa_close_file (Fsa *fsa, int handle);
+
+/* A file or an empty directory */
+int fsa_remove (Fsa *fsa, const char *path);
+int fsa_rename (Fsa *fsa, const char *from, const char *to);
+int fsa_make_directory (Fsa *fsa, const char *path);
 
 static inline uint32_t fsa_stat_word (const uint8_t *stat, uint32_t offset)
 {

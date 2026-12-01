@@ -1,5 +1,7 @@
-/* Host checks of the screen thread's POWER handling after a crash: MCP's logged press, the SMC flag,
- * the wait for MCP to store the crash's logs, nothing before a crash, and a line split by the ring's wrap. */
+/* Host checks of the screen thread's POWER and EJECT handling after a crash: MCP's logged press, the SMC
+ * flag, the wait for MCP to store the crash's logs, nothing before a crash, and a line split by the ring's wrap.
+ * Also the display trace: armed only, change records, its cap, and its stop at a crash; and the transition
+ * screen: drawn only over root's splash, redrawn on new text, ended by the title or a crash. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,12 +31,28 @@ uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, u
 #include "screen.c"
 
 static uint32_t shutdowns, shutdown_type, bsp_reads;
+/* A fake GPU: the register selected through LT_GPUINDADDR reads as gpu_base + its offset, and the TV's
+ * surface address becomes surface_after once the trace has slept change_after_sleeps times */
+static uint32_t gpu_selected, gpu_base, sleeps, change_after_sleeps, surface_after;
+/* When set, the TV's surface address reads as the number of sleeps so far: a change on every step */
+static int surface_follows_sleeps;
+/* Heads (bit 0 TV, bit 1 GamePad) that show root's splash until splash_until_sleeps, and a surface to
+ * report instead of the splash's when nonzero */
+static uint32_t splash_heads, splash_until_sleeps, splash_surface;
+static uint32_t log_draws, log_heights[8];
+/* Text appended to the ring at the given sleep, to end a trace early */
+static const char *append_text;
+static uint32_t append_at_sleep;
+static void append (const char *text);
 static uint8_t flag;
 static int bsp_status;
 
 void screen_test_usleep (uint32_t microseconds)
 {
 	(void) microseconds;
+	sleeps++;
+	if (append_text && sleeps == append_at_sleep)
+		append (append_text);
 }
 
 int screen_test_create_thread (int (*entry) (void *), void *argument, void *stack, uint32_t size,
@@ -57,8 +75,28 @@ void screen_test_flush (const volatile void *address, uint32_t length)
 
 uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c)
 {
-	(void) command, (void) a, (void) b, (void) c;
-	return 0;
+	(void) c;
+	if (command == KERNEL_WRITE32 && a == LT_GPUINDADDR)
+		gpu_selected = b & ~GPU_REGISTER_SPACE;
+	if (command != KERNEL_READ32 || a != LT_GPUINDDATA)
+		return 0;
+	uint32_t head = gpu_selected >= 0x6100 + D2_OFFSET ? 1 : 0;
+	uint32_t base = gpu_selected - head * D2_OFFSET;
+	if ((splash_heads & (1 << head)) && sleeps < splash_until_sleeps) {
+		switch (base) {
+		case GRPH_CONTROL: return GRPH_CONTROL_LINEAR;
+		case GRPH_PRIMARY_SURFACE_ADDRESS: return splash_surface ? splash_surface : head ? 0x178c0000
+												 : SPLASH_START;
+		case GRPH_PITCH: return head ? 896 : 1280;
+		case GRPH_X_END: return head ? 854 : 1280;
+		case GRPH_Y_END: return head ? 480 : 720;
+		}
+	}
+	if (gpu_selected == GRPH_PRIMARY_SURFACE_ADDRESS && surface_follows_sleeps)
+		return sleeps;
+	if (gpu_selected == GRPH_PRIMARY_SURFACE_ADDRESS && change_after_sleeps && sleeps >= change_after_sleeps)
+		return surface_after;
+	return gpu_base + gpu_selected;
 }
 
 void screen_test_shutdown (uint32_t reboot)
@@ -97,6 +135,14 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) report;
 }
 
+void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+{
+	(void) fonts, (void) text, (void) length;
+	if (log_draws < 8)
+		log_heights[log_draws] = canvas->height;
+	log_draws++;
+}
+
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
 {
 	(void) canvas;
@@ -129,7 +175,7 @@ static void crash (void)
 {
 	reset ();
 	crash_number = 1;
-	watch_power (ring.write_offset);
+	watch_buttons (ring.write_offset);
 }
 
 static void polls (uint32_t count)
@@ -162,7 +208,7 @@ int main (void)
 
 	/* A press before the logs are stored waits for them */
 	crash ();
-	flag = 0xbf;
+	flag = 0x9f;
 	poll (&ring);
 	assert (!shutdowns);
 	flag = SMC_EVENT_POWER_BUTTON;
@@ -205,6 +251,128 @@ int main (void)
 	poll (&ring);
 	assert (shutdowns == 1);
 
-	puts ("POWER after a crash: stored-log wait, logged and flagged presses, pre-crash events and ring wrap checks passed");
+	/* EJECT restarts, from MCP's line or the flag, once the logs are stored */
+	crash ();
+	append ("MCP: Eject button pressed\n");
+	poll (&ring);
+	assert (!shutdowns);
+	append ("MCP: Finished storing current logs\n");
+	poll (&ring);
+	assert (shutdowns == 1 && shutdown_type == 1);
+	crash ();
+	append ("MCP: Finished storing current logs\n");
+	flag = SMC_EVENT_EJECT_BUTTON;
+	poll (&ring);
+	assert (shutdowns == 1 && shutdown_type == 1);
+
+	/* The first press decides */
+	crash ();
+	append ("MCP: Power button pressed\n");
+	poll (&ring);
+	flag = SMC_EVENT_EJECT_BUTTON;
+	append ("MCP: Finished storing current logs\n");
+	poll (&ring);
+	assert (shutdowns == 1 && shutdown_type == 0);
+	crash ();
+	flag = SMC_EVENT_EJECT_BUTTON;
+	poll (&ring);
+	flag = SMC_EVENT_POWER_BUTTON;
+	append ("MCP: Finished storing current logs\n");
+	poll (&ring);
+	assert (shutdown_type == 1);
+
+	/* A switch is seen in the new text only */
+	crash_number = 0;
+	uint32_t from = ring.write_offset;
+	append ("DIAG:Issued KiPrepareTitleAsync(0x0005)\n");
+	assert (switch_started (&ring, from, ring.write_offset));
+	assert (!switch_started (&ring, ring.write_offset, ring.write_offset));
+
+	/* Steady registers give one record; a change of the TV's surface gives a second, with the line before it */
+	append ("PPC FAST CYCLE\n");
+	sleeps = 0;
+	change_after_sleeps = 3;
+	surface_after = 0xf4000000;
+	uint32_t revision = trace_revision;
+	trace_display (&ring, ring.write_offset);
+	assert (trace_revision == revision + 2);
+	assert (sleeps == TRACE_STEPS);
+	assert (display_trace.count == 2);
+	assert (display_trace.records[0].step == 0 && display_trace.records[1].step == 3);
+	assert (display_trace.records[0].heads[0][1] == GRPH_CONTROL);
+	assert (display_trace.records[0].heads[1][1] == GRPH_CONTROL + D2_OFFSET);
+	assert (display_trace.records[0].heads[0][5] == (GRPH_X_END << 16 | GRPH_Y_END));
+	assert (display_trace.records[1].heads[0][3] == surface_after);
+	assert (!strcmp (display_trace.records[1].line, "PPC FAST CYCLE"));
+
+	/* A register that changes on every step fills the records and stops there */
+	sleeps = 0;
+	change_after_sleeps = 0;
+	surface_follows_sleeps = 1;
+	trace_display (&ring, ring.write_offset);
+	assert (display_trace.count == TRACE_RECORDS);
+	assert (display_trace.records[TRACE_RECORDS - 1].step == TRACE_RECORDS - 1);
+	surface_follows_sleeps = 0;
+
+	/* A crash ends the trace early and the position stays before its marker */
+	sleeps = 0;
+	append_text = "COS encountered unrecoverable error\n";
+	append_at_sleep = 10;
+	uint32_t before = ring.write_offset;
+	uint32_t seen = trace_display (&ring, before);
+	assert (sleeps == append_at_sleep);
+	assert (text_written (&ring, seen, ring.write_offset, crash_marker, sizeof crash_marker - 1));
+	append_text = 0;
+
+	puts ("POWER and EJECT after a crash: stored-log wait, logged and flagged presses, first press, pre-crash "
+	      "events and ring wrap checks passed");
+	/* Nothing is drawn while neither head shows root's splash, for the whole wait */
+	sleeps = log_draws = 0;
+	show_transition (&ring, ring.write_offset);
+	assert (log_draws == 0 && sleeps == TRANSITION_STEPS);
+
+	/* Both heads over the splash: one draw of each, then the title's buffers end it */
+	sleeps = log_draws = 0;
+	splash_heads = 3;
+	splash_until_sleeps = 40;
+	show_transition (&ring, ring.write_offset);
+	assert (log_draws == 2 && log_heights[0] == 720 && log_heights[1] == 480);
+	assert (sleeps == splash_until_sleeps);
+
+	/* New text is drawn again, but no sooner than REDRAW_STEPS after the last draw */
+	sleeps = log_draws = 0;
+	splash_heads = 1;
+	append_text = "MCP: Preparing cabinet-U.rpx\n";
+	append_at_sleep = 2;
+	show_transition (&ring, ring.write_offset);
+	assert (log_draws == 2 && sleeps == splash_until_sleeps);
+	append_text = 0;
+
+	/* A linear buffer outside root's splash, or one that runs past its end, is left alone */
+	sleeps = log_draws = 0;
+	splash_surface = 0x52dea000;
+	splash_until_sleeps = 3;
+	show_transition (&ring, ring.write_offset);
+	assert (log_draws == 0 && sleeps == TRANSITION_STEPS);
+	sleeps = 0;
+	splash_surface = SPLASH_END - 1280 * 720 * 4 + 4;
+	show_transition (&ring, ring.write_offset);
+	assert (log_draws == 0);
+	splash_surface = 0;
+
+	/* A crash ends it and the position stays before the marker */
+	sleeps = log_draws = 0;
+	splash_until_sleeps = TRANSITION_STEPS;
+	append_text = "COS encountered unrecoverable error\n";
+	append_at_sleep = 7;
+	uint32_t before_crash = ring.write_offset;
+	uint32_t at = show_transition (&ring, before_crash);
+	assert (sleeps == append_at_sleep && log_draws == 1);
+	assert (text_written (&ring, at, ring.write_offset, crash_marker, sizeof crash_marker - 1));
+	append_text = 0;
+	splash_heads = 0;
+
+	puts ("display trace: armed start, change records, early stop at a crash passed");
+	puts ("transition screen: splash-only drawing, redraws, title and crash endings passed");
 	return 0;
 }

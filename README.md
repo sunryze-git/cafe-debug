@@ -34,10 +34,12 @@ CafeOS goes down, but IOSU stays running allowing you to see what happened.
 ## Features
 
 - **Crash screen** on the TV and GamePad, with demangled stack traces and registers.
+- **Title switch log**: the newest system log lines on the TV and GamePad in place of the loading
+  splash.
 - **Live logs** from the system and your program in one searchable view, recorded per boot.
 - **Crash history**, including the console's own archive of its last 100 fatal errors.
 - **Memory viewer** with search, typed values and snapshots.
-- **SD card browser** with downloads.
+- **SD card browser** with downloads, uploads, renames and deletes.
 - **Run and wait**: upload a `.wuhb` or `.rpx`, capture its logs, and stop when a marker shows up.
   Handy for hardware tests in CI. Requires WIILOAD.
 - **CPU monitor**, hardware readings and LED control.
@@ -81,7 +83,8 @@ If it doesn't connect, see [troubleshooting](docs/install.md#troubleshooting).
 ## Status
 
 Cafe Debug is early software. The protocol, CLI and file formats may still
-change. Only Linux is supported for now. Windows and macOS support is [planned](docs/roadmap.md).
+change. Releases are for Linux. The PC programs also build on Windows from source
+([building.md](docs/building.md)). macOS support is [planned](docs/roadmap.md).
 
 ## Contributing
 

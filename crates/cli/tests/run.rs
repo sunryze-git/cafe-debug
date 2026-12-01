@@ -1,3 +1,6 @@
+// These tests use shell-script uploaders, process groups and /proc
+#![cfg(unix)]
+
 use std::fs;
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::fs::PermissionsExt;

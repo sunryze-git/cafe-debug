@@ -1,7 +1,9 @@
-/* Renders the crash screen on the PC: preview <fonts.bin> <syslog text> <width> <height> <out.ppm>.
- * Like the agent, it parses only the last REPORT_TEXT bytes of the text. */
+/* Renders the crash screen on the PC: preview [--log] <fonts.bin> <syslog text> <width> <height> <out.ppm>.
+ * Like the agent, it parses only the last REPORT_TEXT bytes of the text. --log renders the transition
+ * screen's log instead. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "block.h"
 
@@ -25,8 +27,13 @@ static void *read_file (const char *path, long *size)
 
 int main (int argc, char **argv)
 {
+	int log = argc == 7 && !strcmp (argv[1], "--log");
+	if (log) {
+		argv++;
+		argc--;
+	}
 	if (argc != 6) {
-		fprintf (stderr, "usage: %s fonts.bin syslog.txt width height out.ppm\n", argv[0]);
+		fprintf (stderr, "usage: %s [--log] fonts.bin syslog.txt width height out.ppm\n", argv[0]);
 		return 1;
 	}
 	long font_size, text_size;
@@ -42,9 +49,13 @@ int main (int argc, char **argv)
 	canvas.pitch = (canvas.width + PITCH_ALIGNMENT - 1) / PITCH_ALIGNMENT * PITCH_ALIGNMENT;
 	canvas.pixels = calloc (canvas.pitch * canvas.height, 4);
 
-	static CrashReport report;
-	parse_report (text, text_size, &report);
-	draw_crash_screen (&canvas, fonts, &report);
+	if (log) {
+		draw_log_screen (&canvas, fonts, text, text_size);
+	} else {
+		static CrashReport report;
+		parse_report (text, text_size, &report);
+		draw_crash_screen (&canvas, fonts, &report);
+	}
 
 	FILE *out = fopen (argv[5], "wb");
 	fprintf (out, "P6\n%u %u\n255\n", canvas.width, canvas.height);

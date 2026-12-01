@@ -80,7 +80,7 @@ Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readabl
 
 - **CPU:** how busy each PowerPC core is, over the last 60 seconds. Install the `cpu-flusher` plugin
   for accurate readings when the program is mostly idle.
-- **Hardware:** the bus clock and fan state from BSP, and a list of all 19 BSP values. Fan RPM and
+- **Hardware:** the bus clock and fan state from BSP, and a list of all 20 BSP values. Fan RPM and
   temperatures aren't available.
 - **LED:** set the notification LED to a color for a few seconds, or until you restore it.
 - **Frame captures:** per-frame timing from programs built to send it. **View demo** shows what it
@@ -90,8 +90,11 @@ Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readabl
 
 ![Files](images/files.png)
 
-Browse the SD card, internal storage, USB and system storage, and download files. It's read-only:
-no uploads, renames or deletes yet.
+Browse the SD card, internal storage, USB and system storage, and download files. On the SD card you
+can also upload files, create folders, and rename or delete entries; the other locations are
+read-only. Delete asks first and removes a file or an empty folder. Cancelling an upload leaves the
+part already written on the card. Older agents answer that they are too old; update them from
+Dashboard.
 
 ## History
 
@@ -123,7 +126,8 @@ from the console is bundled.
 
 ## Where data goes
 
-Everything lives in `~/.local/share/cafe-debug/` (or `$XDG_DATA_HOME/cafe-debug`):
+Everything lives in `~/.local/share/cafe-debug/` (or `$XDG_DATA_HOME/cafe-debug`; on Windows
+`%LOCALAPPDATA%\cafe-debug`):
 
 | Folder | Contents |
 |---|---|

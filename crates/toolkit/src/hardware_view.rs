@@ -175,6 +175,7 @@ fn label(attribute: BspAttribute) -> &'static str {
         17 => "System clock words",
         18 => "Fan mode",
         19 => "Fan power",
+        20 => "Power failure state",
         _ => "BSP value",
     }
 }
@@ -186,6 +187,12 @@ fn value_text(attribute: BspAttribute, bytes: &[u8]) -> String {
             1 => "Yes".into(),
             other => format!("0x{other:08x}"),
         };
+    }
+
+    if attribute.id() == 20
+        && let [state] = bytes
+    {
+        return power_failure_text(*state);
     }
 
     if attribute.id() == 12 && bytes.len() == 16 {
@@ -203,6 +210,30 @@ fn value_text(attribute: BspAttribute, bytes: &[u8]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The error bits MCP's event poller logs from `SMC/PowerFailureState`
+fn power_failure_text(state: u8) -> String {
+    const ERRORS: [&str; 4] = [
+        "front USB error",
+        "rear USB error",
+        "POWER button error",
+        "EJECT button error",
+    ];
+    let mut parts: Vec<String> = ERRORS
+        .iter()
+        .enumerate()
+        .filter(|(bit, _)| state & (1 << bit) != 0)
+        .map(|(_, error)| (*error).to_string())
+        .collect();
+    if state & 0xf0 != 0 {
+        parts.push(format!("other bits 0x{:02x}", state & 0xf0));
+    }
+    if parts.is_empty() {
+        "None".into()
+    } else {
+        parts.join(", ")
+    }
 }
 
 impl HardwareView {
@@ -834,6 +865,19 @@ impl Render for HardwareView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_failure_state_names_each_error_bit() {
+        assert_eq!(power_failure_text(0), "None");
+        assert_eq!(
+            power_failure_text(0x05),
+            "front USB error, POWER button error"
+        );
+        assert_eq!(
+            power_failure_text(0x1a),
+            "rear USB error, EJECT button error, other bits 0x10"
+        );
+    }
 
     #[test]
     fn led_choices_map_to_the_colour_and_blink_bits() {

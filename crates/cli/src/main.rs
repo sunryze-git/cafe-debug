@@ -2,6 +2,7 @@ mod archive;
 mod args;
 mod bsp;
 mod cpu;
+mod display;
 mod dump;
 mod memory;
 mod render;
@@ -135,6 +136,10 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         }
         Command::Sd(SdCommand::List { path }) => sd::list(&mut client, &path),
         Command::Sd(SdCommand::Get { remote, local }) => sd::get(&mut client, &remote, &local),
+        Command::Sd(SdCommand::Put { local, remote }) => sd::put(&mut client, &local, &remote),
+        Command::Sd(SdCommand::Remove { path }) => sd::remove(&mut client, &path),
+        Command::Sd(SdCommand::Rename { from, to }) => sd::rename(&mut client, &from, &to),
+        Command::Sd(SdCommand::MakeDirectory { path }) => sd::make_directory(&mut client, &path),
         Command::Bsp(BspCommand::List) => unreachable!("BSP catalog is printed offline"),
         Command::Bsp(BspCommand::Read { attribute }) => bsp::read(&mut client, attribute),
         Command::Bsp(BspCommand::LedPulse { color, duration_ms }) => {
@@ -143,6 +148,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Bsp(BspCommand::LedRestore { ticket }) => bsp::restore(&mut client, ticket),
         Command::Bsp(BspCommand::LedStatus) => bsp::status(&mut client),
         Command::Watch => watch(&mut client),
+        Command::DisplayTrace { arm } => display::trace(&mut client, arm),
         Command::Help => Ok(()),
         Command::Run(_) => unreachable!("run is handled before the agent connection"),
         Command::Launch { .. } => unreachable!("launch is handled before the agent connection"),

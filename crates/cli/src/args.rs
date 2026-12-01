@@ -39,6 +39,11 @@ commands:
                                  lifetime count of fatal errors from meta.bin
   sd list [path]                 list an SD card directory (default /vol/external01)
   sd get <path> <file>           read an SD card file into a new local file
+  sd put <file> <path>           upload a local file below /vol/external01 and verify it by reading
+                                 it back; replaces an existing file
+  sd rm <path>                   remove an SD card file or empty folder
+  sd mv <from> <to>              rename or move an SD card file or folder; fails if <to> exists
+  sd mkdir <path>                create an SD card folder; its parent must exist
   bsp list                       show the fixed BSP attribute catalog (offline)
   bsp read <name>                read one BSP attribute as raw bytes
   bsp led pulse <color> [ms|hold]
@@ -49,6 +54,8 @@ commands:
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
+  display trace [arm]            print the display controllers' changes recorded during the last title
+                                 switch; `arm` records the next switch (up to 64 changes in 8 s)
   run PROGRAM --until TEXT --out DIR [options]
                                 launch PROGRAM with the built-in uploader; --until matches literal program-log
                                 text (system and program logs are captured). Success means the
@@ -90,6 +97,9 @@ pub enum Command {
         timeout: Duration,
     },
     Watch,
+    DisplayTrace {
+        arm: bool,
+    },
     Run(RunOptions),
     Help,
 }
@@ -104,6 +114,10 @@ pub enum ArchiveCommand {
 pub enum SdCommand {
     List { path: String },
     Get { remote: String, local: PathBuf },
+    Put { local: PathBuf, remote: String },
+    Remove { path: String },
+    Rename { from: String, to: String },
+    MakeDirectory { path: String },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -257,6 +271,11 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("sd", rest) => parse_sd(rest),
         ("bsp", rest) => parse_bsp(rest),
         ("launch", rest) => parse_launch(rest),
+        ("display", [trace]) if trace == "trace" => Ok(Command::DisplayTrace { arm: false }),
+        ("display", [trace, arm]) if trace == "trace" && arm == "arm" => {
+            Ok(Command::DisplayTrace { arm: true })
+        }
+        ("display", _) => Err("`display` takes `trace` or `trace arm`".into()),
         ("run", rest) => parse_run(rest),
         ("info" | "regions" | "led" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
@@ -470,11 +489,25 @@ fn parse_sd(arguments: &[String]) -> Result<Command, String> {
             remote: remote.clone(),
             local: PathBuf::from(local),
         })),
-        [action, ..] if action == "list" || action == "get" => {
+        [action, local, remote] if action == "put" => Ok(Command::Sd(SdCommand::Put {
+            local: PathBuf::from(local),
+            remote: remote.clone(),
+        })),
+        [action, path] if action == "rm" => {
+            Ok(Command::Sd(SdCommand::Remove { path: path.clone() }))
+        }
+        [action, from, to] if action == "mv" => Ok(Command::Sd(SdCommand::Rename {
+            from: from.clone(),
+            to: to.clone(),
+        })),
+        [action, path] if action == "mkdir" => {
+            Ok(Command::Sd(SdCommand::MakeDirectory { path: path.clone() }))
+        }
+        [action, ..] if ["list", "get", "put", "rm", "mv", "mkdir"].contains(&action.as_str()) => {
             Err(format!("`sd {action}` has invalid arguments"))
         }
         [action, ..] => Err(format!("unknown sd command `{action}`")),
-        [] => Err("`sd` needs `list [path]` or `get <path> <file>`".into()),
+        [] => Err("`sd` needs `list`, `get`, `put`, `rm`, `mv` or `mkdir`".into()),
     }
 }
 
@@ -995,8 +1028,56 @@ mod tests {
                 local: "a.rpx".into()
             })
         );
-
-        for line in ["sd", "sd list a b", "sd get", "sd get remote", "sd other"] {
+        assert_eq!(
+            parse_words("sd put a.rpx /vol/external01/apps/a.rpx", Some("console"))
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::Put {
+                local: "a.rpx".into(),
+                remote: "/vol/external01/apps/a.rpx".into()
+            })
+        );
+        assert_eq!(
+            parse_words("sd rm /vol/external01/a", Some("console"))
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::Remove {
+                path: "/vol/external01/a".into()
+            })
+        );
+        assert_eq!(
+            parse_words("sd mv /vol/external01/a /vol/external01/b", Some("console"))
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::Rename {
+                from: "/vol/external01/a".into(),
+                to: "/vol/external01/b".into()
+            })
+        );
+        assert_eq!(
+            parse_words("sd mkdir /vol/external01/d", Some("console"))
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::MakeDirectory {
+                path: "/vol/external01/d".into()
+            })
+        );
+        for line in [
+            "sd",
+            "sd list a b",
+            "sd get",
+            "sd get remote",
+            "sd put",
+            "sd put local",
+            "sd put a b c",
+            "sd rm",
+            "sd rm a b",
+            "sd mv a",
+            "sd mv a b c",
+            "sd mkdir",
+            "sd mkdir a b",
+            "sd other",
+        ] {
             assert!(parse_words(line, Some("console")).is_err(), "{line}");
         }
     }
@@ -1159,6 +1240,30 @@ mod tests {
             "launch game.rpx --timeout 600.1",
             "launch game.rpx --timeout 2 --timeout 3",
             "launch game.rpx extra",
+        ] {
+            assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn display_trace_and_arm() {
+        assert_eq!(
+            parse_words("display trace", Some("console"))
+                .unwrap()
+                .command,
+            Command::DisplayTrace { arm: false }
+        );
+        assert_eq!(
+            parse_words("display trace arm", Some("console"))
+                .unwrap()
+                .command,
+            Command::DisplayTrace { arm: true }
+        );
+        for line in [
+            "display",
+            "display arm",
+            "display trace now",
+            "display trace arm extra",
         ] {
             assert!(parse_words(line, Some("console")).is_err(), "{line:?}");
         }

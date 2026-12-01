@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, LedStatus, LogFile, LogList,
-    LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS, MAX_SD_PATH, MAX_WRITE,
-    MIN_WRITE, MemoryRead, MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead,
-    ThreadScan, WriteResult,
+    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, LedStatus,
+    LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS,
+    MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE, MIN_WRITE, MemoryRead, MemoryRegion, Message, Request,
+    SD_LIST_LIMIT, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -328,6 +328,14 @@ impl Client {
         }
     }
 
+    /// Arms a trace of the next title switch (`arm`), or reads the last trace
+    pub fn display_trace(&mut self, arm: bool) -> Result<DisplayTrace, Error> {
+        match self.request(Request::DisplayTrace { arm })? {
+            Message::DisplayTrace(trace) => Ok(trace),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Lists one page of an allowed storage mount. Paths must be canonical.
     pub fn list_sd(&mut self, path: &str, offset: u32) -> Result<SdList, Error> {
         validate_sd_path(path)?;
@@ -388,6 +396,70 @@ impl Client {
                 length: bytes.len(),
             }),
             Message::SdRead(read) => Ok(read),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Writes one chunk of an SD card file below `/vol/external01`. Offset 0 creates or truncates
+    /// the file; a later offset must equal the file's current size. Older agents answer with an
+    /// unknown-request error.
+    pub fn write_sd(&mut self, path: &str, offset: u32, data: &[u8]) -> Result<SdWrite, Error> {
+        validate_sd_write_path(path)?;
+        if data.len() > MAX_SD_WRITE as usize {
+            return Err(Error::SdWriteTooLong(data.len()));
+        }
+        match self.request(Request::WriteSd {
+            path: path.to_owned(),
+            offset,
+            data: data.to_vec(),
+        })? {
+            Message::SdWrite(SdWrite::Written { size })
+                if offset.checked_add(data.len() as u32) != Some(size) =>
+            {
+                Err(Error::BadPayload {
+                    kind: crate::message::kind::WRITE_SD_REPLY,
+                    length: size as usize,
+                })
+            }
+            Message::SdWrite(write) => Ok(write),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Removes a file or an empty folder below `/vol/external01`. Older agents answer with an
+    /// unknown-request error.
+    pub fn remove_sd(&mut self, path: &str) -> Result<SdStatus, Error> {
+        validate_sd_write_path(path)?;
+        match self.request(Request::RemoveSd {
+            path: path.to_owned(),
+        })? {
+            Message::SdRemove(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Renames or moves a file or folder within `/vol/external01`; it fails if the target exists.
+    /// Older agents answer with an unknown-request error.
+    pub fn rename_sd(&mut self, from: &str, to: &str) -> Result<SdStatus, Error> {
+        validate_sd_write_path(from)?;
+        validate_sd_write_path(to)?;
+        match self.request(Request::RenameSd {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        })? {
+            Message::SdRename(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Creates one folder below `/vol/external01`; its parent must exist. Older agents answer with
+    /// an unknown-request error.
+    pub fn make_sd_directory(&mut self, path: &str) -> Result<SdStatus, Error> {
+        validate_sd_write_path(path)?;
+        match self.request(Request::MakeSdDirectory {
+            path: path.to_owned(),
+        })? {
+            Message::SdMakeDirectory(status) => Ok(status),
             other => Err(unexpected(&other)),
         }
     }
@@ -549,6 +621,15 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Writes are only allowed below the SD card, never on the card's root itself
+fn validate_sd_write_path(path: &str) -> Result<(), Error> {
+    validate_sd_path(path)?;
+    if !path.starts_with("/vol/external01/") {
+        return Err(Error::SdPathRefused(path.to_owned()));
+    }
+    Ok(())
+}
+
 struct DeadlineIo<'a> {
     stream: &'a mut TcpStream,
     deadline: Instant,
@@ -661,6 +742,26 @@ mod sd_path_tests {
             "/vol/external01/é",
         ] {
             assert!(validate_sd_path(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn sd_writes_are_confined_to_files_below_the_card() {
+        for path in ["/vol/external01/apps", "/vol/external01/a b/test.rpx"] {
+            assert!(validate_sd_write_path(path).is_ok(), "{path}");
+        }
+        for path in [
+            "/vol/external01",
+            "/vol/external01/",
+            "/vol/storage_mlc01/usr",
+            "/vol/system/logs",
+            "/vol/external010/x",
+            "/vol/external01/../system",
+            "/vol/external01/a//b",
+            "/vol/external01/a/",
+            "",
+        ] {
+            assert!(validate_sd_write_path(path).is_err(), "{path}");
         }
     }
 }

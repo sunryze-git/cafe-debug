@@ -1,3 +1,6 @@
+// These tests use the command FIFO and Unix file types
+#![cfg(unix)]
+
 //! The receiver against a console played by the test, on the loopback interface and free ports
 
 use std::fs;

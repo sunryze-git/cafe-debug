@@ -1,6 +1,7 @@
 //! Time of day, as the receiver writes it, and the console's uptime as its lines show it
 
 use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SECONDS_PER_DAY: u32 = 24 * 60 * 60;
 
@@ -40,16 +41,44 @@ impl Time {
 
     /// The local time now
     pub fn now() -> Time {
-        // SAFETY: `localtime_r` writes a `tm` for the time it is given and keeps no pointer
-        let seconds = unsafe {
-            let now = libc::time(std::ptr::null_mut());
-            let mut local: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&now, &mut local);
-            i64::from(local.tm_hour) * 3600 + i64::from(local.tm_min) * 60 + i64::from(local.tm_sec)
-        };
-
-        Time::from_seconds(seconds)
+        let utc = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64);
+        Time::from_seconds(utc + i64::from(local_offset_seconds()))
     }
+}
+
+/// Seconds the local time is ahead of UTC now
+#[cfg(unix)]
+pub fn local_offset_seconds() -> i32 {
+    // SAFETY: `localtime_r` writes a `tm` for the time it is given and keeps no pointer
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut local);
+        local.tm_gmtoff as i32
+    }
+}
+
+/// Seconds the local time is ahead of UTC now
+#[cfg(windows)]
+pub fn local_offset_seconds() -> i32 {
+    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+
+    const TIME_ZONE_ID_STANDARD: u32 = 1;
+    const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+
+    // SAFETY: the call only writes the structure it is given, which lives through the call
+    let (zone, info) = unsafe {
+        let mut info: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        (GetTimeZoneInformation(&mut info), info)
+    };
+    let bias = match zone {
+        TIME_ZONE_ID_DAYLIGHT => info.Bias + info.DaylightBias,
+        TIME_ZONE_ID_STANDARD => info.Bias + info.StandardBias,
+        _ => info.Bias,
+    };
+    -bias * 60
 }
 
 impl fmt::Display for Time {

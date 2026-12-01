@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- The command line, desktop app and MCP server build on Windows x86_64 from source, and CI runs
+  clippy and the tests there. Settings and data default to `%APPDATA%\cafe-debug` and
+  `%LOCALAPPDATA%\cafe-debug` on Windows. Release archives are still Linux only.
+- After a crash, a press of EJECT restarts the console once the system has stored the crash log.
+- While Cafe OS switches titles, the TV and the GamePad show the newest system log lines in place of
+  the loading splash.
+- `cafe-debug sd put`, `sd rm`, `sd mv` and `sd mkdir` change the SD card over new protocol requests
+  (`WriteSd`, `RemoveSd`, `RenameSd`, `MakeSdDirectory`). `sd put` reads the uploaded file back and
+  compares it. Only paths below `/vol/external01` can be changed.
+- The desktop app's Files area uploads files, creates folders, and renames and deletes entries on
+  the SD card, with a confirmation before a delete.
+- `cafe-debug display trace [arm]` records the TV's and the GamePad's display controller registers
+  through the next title switch, with the system log line before each change.
+- BSP attribute `power_failure_state` (`SMC/PowerFailureState`), shown decoded in the desktop app.
+
+### Changed
+
+- Memory writes may also target root's splash buffers for the TV and the GamePad.
+- The command FIFO (`commands.fifo`) and the external uploader's process group cleanup are Unix
+  only. On Windows, `run --wiiload PATH` stops only the uploader process itself.
+
 ## [0.2.0] - 2026-11-30
 
 ### Changed

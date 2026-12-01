@@ -5,8 +5,7 @@ crashes, with everything also available to scripts and AI agents. None of this h
 
 ## Platforms
 
-- Windows support. `crates/runner` and `crates/logs` use Unix-only APIs (process groups, FIFOs, socket
-  options) that need Windows equivalents.
+- Windows release packages. The PC programs build on Windows, but releases ship for Linux only.
 - Console discovery on the local network, showing which consoles answer.
 
 ## Crashes and hangs
@@ -18,7 +17,6 @@ crashes, with everything also available to scripts and AI agents. None of this h
 - A hang detector that notices a PowerPC that stops and an IOSU that stops, and says which.
 - An IOSU panic screen, and a report at the next boot of the panic line the system log keeps across the
   reset.
-- A restart countdown on the crash screen that a GamePad button cancels.
 - Restarting only the PowerPC side instead of the whole console.
 - Catching more kinds of failure: aborts and panics (`OSFatal`, `KeAppPanic`), system fatal errors with an
   error screen, and hard locks.
@@ -57,7 +55,7 @@ A PowerPC module reporting through the app, for what IOSU cannot see on its own:
 
 ## Files and storage
 
-- Uploads, renames and deletes on the SD card, and folder synchronization with the PC.
+- Folder synchronization between the SD card and the PC.
 - Title content and save data browsing and backup.
 
 ## Automation and safety

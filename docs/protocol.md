@@ -49,6 +49,11 @@ length followed by that many bytes, with no terminator.
 | `0x10` RestoreLed | `u32` ticket | `0x90` | `i32` status: 0 when the ticket's queued or active preview will restore the original byte, `-1004` otherwise |
 | `0x11` WriteMemory | `u32` address (4-byte aligned), `u32` length (4 to 64, a multiple of 4), then exactly that many bytes | `0x91` | `u32` status (0 written, 1 refused), then on status 0 the bytes read back after the write |
 | `0x12` FindThreads | `u32` start, `u32` end (exclusive), `u32` maximum count (1 to 256) | `0x92` | `u32` status (0 scanned, 1 refused), `u32` next, `u32` count, then `count` `u32` thread addresses in ascending order |
+| `0x13` WriteSd | `u32` offset, `u32` length (at most `0x8000`), path, then exactly `length` data bytes | `0x93` | `u32` status, `u32` file size after the request (0 unless status is 0) |
+| `0x14` RemoveSd | path | `0x94` | `u32` status |
+| `0x15` RenameSd | old path, new path | `0x95` | `u32` status |
+| `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
+| `0x17` DisplayTrace | `u32` action: 0 reads the last trace, any other value arms a trace of the next title switch | `0x97` | `u32` revision, `u32` count (0 when arming, at most 64), count records of 120 bytes, `u32` revision again (see [Display trace](#display-trace)) |
 
 Messages the agent sends without a request:
 
@@ -68,6 +73,7 @@ connects later reads `CrashReport` instead.
 | ReadMemory, WriteMemory, FindThreads | 0 success, 1 refused. A refused reply carries only the status (FindThreads may also send `next` = start and count 0) |
 | ListSystemLogs, ReadSystemLog | 0 success, 1 refused name, any other value is the console file system's (FSA) status |
 | ListSd, ReadSd | 0 success, 1 refused path, any other value is the FSA status. A failed list has next offset `0xffffffff` and count 0; a failed read carries only the status |
+| WriteSd, RemoveSd, RenameSd, MakeSdDirectory | 0 success, 1 refused (a path that is not below `/vol/external01`, or for WriteSd an offset that is not the file's current size), any other value is the FSA status. A WriteSd reply has size 0 unless the status is 0 |
 | ReadBsp | 0 success, `-1002` unknown attribute, other nonzero values are the BSP service's errors |
 | PulseLed, RestoreLed, BspLedStatus error | `-1003` busy (a preview is queued or active), `-1004` invalid value, duration or ticket, `-1005` unavailable after a crash or a failed LED worker |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
@@ -101,8 +107,10 @@ rejects truncated replies, wrong counts, empty or reversed ranges and unknown me
 
 ### Writable ranges
 
-`WriteMemory` has its own table, which holds only the PowerPC application area,
-`0x50000000..0x90000000`. The whole `[address, address + length)` must lie inside it, the address must
+`WriteMemory` has its own table: the PowerPC application area, `0x50000000..0x90000000`, and root's
+splash buffers, `0x17500000..0x17a64000` (TV at `0x17500000`, GamePad at `0x178c0000`, measured during a
+title switch; see [Display trace](#display-trace)). MCP's stores there were measured to work on
+2026-11-27. The whole `[address, address + length)` must lie inside it, the address must
 be 4-byte aligned and the length 4 to 64 bytes in whole words; anything else is answered with status 1.
 A payload whose size does not match its length field is answered with error 2.
 
@@ -111,6 +119,22 @@ then invalidates the lines and reads the range back into the reply. The PowerPC'
 touched, so a PowerPC core can keep using a stale cached copy of the line until it is evicted. The
 read-back shows what IOSU sees, not proof that the program sees the new bytes. The client refuses a
 write of the wrong shape before sending it.
+
+### Display trace
+
+`DisplayTrace` records what the display controllers do during a title switch. Once armed, the agent waits
+for the next `KiPrepareTitleAsync` line in the system log. Then for 8 s it reads these registers of the
+TV's (D1) and the GamePad's (D2) controller every 5 ms: GRPH enable (`0x6100`), control (`0x6104`), swap
+control (`0x610c`), primary surface address (`0x6110`), pitch (`0x6120`) and X/Y end (`0x6134`,
+`0x6138`). It keeps a record whenever one of them changed, at most 64, and stops early when a crash
+starts so that the crash screen follows as usual. One arm records one switch. When not armed it reads no
+display register.
+
+A record is `u32` step (5 ms each since the switch's first line), `u32` system log ring offset, 6 `u32`
+registers for the TV then 6 for the GamePad (enable, control, swap control, surface address, pitch, and
+X end << 16 | Y end), and the system log line written before the change, zero-padded to 64 bytes. The
+revision is odd while a trace records. The two revision words differ when a new trace started while the
+reply was sent.
 
 ### Finding threads
 
@@ -166,7 +190,25 @@ show duplicates or omissions. Size checks across chunks cannot detect a change t
 `/vol/external01` is mounted only for PowerPC processes. The agent reads the SD card through
 MochaPayload's own mount in MCP, `/vol/storage_iosu_homebrew`, and mounts it there itself if it is
 missing. Paths on the wire stay `/vol/external01`. Agents built before the other roots were added
-answer them with status 1. The agent never writes, renames or deletes files.
+answer them with status 1. The other roots are never written, renamed or deleted.
+
+### Changing the SD card
+
+`WriteSd`, `RemoveSd`, `RenameSd` and `MakeSdDirectory` change files below `/vol/external01` only.
+Their paths follow the rules above, and the card root itself is refused: it cannot be removed, renamed,
+replaced or created. Every other root is answered with status 1.
+
+- `WriteSd` at offset 0 creates the file, or truncates it if it exists (FSA mode `"w"`), then writes the
+  data; a length of 0 creates an empty file. At an offset above 0 the file must exist and its size must
+  equal the offset (append only), otherwise the answer is status 1 and nothing is written. An upload
+  sends consecutive chunks at offsets 0, then each chunk's end. The agent closes the file after each
+  request, and the reply's size is the file's size after the write.
+- `RemoveSd` removes a file or an empty folder.
+- `RenameSd` renames or moves a file or folder within the card; it fails if the target exists.
+- `MakeSdDirectory` creates one folder whose parent must exist.
+
+The data of one `WriteSd` is at most `0x8000` bytes, so the whole frame stays within the frame limit
+and an agent without SD writes can still answer with an unknown-type error.
 
 ## Hardware (BSP)
 
@@ -195,10 +237,12 @@ EEPROM or boot state.
 | 17 | `system_clock` | `Sys/ClockInfo` | 8 |
 | 18 | `fan_mode` | `GPIO/FanSpeed` | 4 |
 | 19 | `fan_power` | `GPIO/FanPower` | 4 |
+| 20 | `power_failure_state` | `SMC/PowerFailureState` | 1 |
 
 Values are raw bytes. `system_clock` is the `Sys/ClockInfo` result, not an Espresso CPU or GPU
 frequency. `fan_mode` and `fan_power` are GPIO control states, not measured fan speed. No temperature
-reading is exposed.
+reading is exposed. `power_failure_state` holds the error bits MCP's event poller logs: 0x01 front USB,
+0x02 rear USB, 0x04 POWER button and 0x08 EJECT button.
 
 ### Notification LED previews
 
@@ -233,8 +277,8 @@ foreground application changes.
 
 ## Bad requests
 
-- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog` or `ReadSd`
-  length above `0x10000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
+- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog`, `ReadSd` or
+  `WriteSd` length above `0x8000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
   `Error` and keeps the connection.
 - Bad magic or version: the agent answers `Error` code 3 and closes the connection. A payload length
   above `0x10010`: `Error` code 2, then it closes the connection, since it cannot find the next frame.

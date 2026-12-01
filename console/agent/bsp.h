@@ -25,6 +25,7 @@ typedef enum {
 	BSP_CLOCK_INFO = 17,
 	BSP_FAN_SPEED_MODE = 18,
 	BSP_FAN_POWER = 19,
+	BSP_POWER_FAILURE_STATE = 20,
 } BspAttribute;
 
 /* out has BSP_READ_MAX bytes. length is written only on success. */
@@ -32,6 +33,7 @@ int bsp_read (uint32_t id, uint8_t *out, uint32_t *length);
 
 /* SMC SystemEventFlag bits, as MCP's event poller (0x05028508) logs them */
 #define SMC_EVENT_POWER_BUTTON 0x40
+#define SMC_EVENT_EJECT_BUTTON 0x20
 
 /* Reads SMC SystemEventFlag, which MCP also reads when the SMC signals an event. A read appears to
  * clear the events, so only the crash screen reads it, once Cafe OS is gone. */

@@ -33,12 +33,13 @@ Numbers can be decimal or `0x` hex. `cafe-debug help` prints the usage.
 | [`write`](#write) | Write to the running program's memory |
 | [`threads`](#threads) | List the program's threads |
 | [`regions`](#regions) | Memory ranges the agent can read |
-| [`sd`](#sd) | Browse and download console storage |
+| [`sd`](#sd) | Browse, download and change console storage |
 | [`archive`](#archive) | The console's crash archive |
 | [`cpu`](#cpu) | Per-core CPU use |
 | [`bsp`](#bsp) | Hardware readings and LED control |
 | [`led`](#led) | Crash LED status |
 | [`restart`](#restart) | Restart the console |
+| [`display trace`](#display-trace) | Record the display controllers during a title switch |
 
 If a command fails with "this agent needs an updated toolkit MochaPayload", the agent on the console
 is too old. [Update it](install.md#updating-the-agent).
@@ -156,10 +157,19 @@ addresses.
 cafe-debug sd list
 cafe-debug sd list /vol/external01/wiiu/apps
 cafe-debug sd get /vol/external01/wiiu/apps/example.wuhb ./example.wuhb
+cafe-debug sd put ./example.wuhb /vol/external01/wiiu/apps/example.wuhb
+cafe-debug sd mkdir /vol/external01/backup
+cafe-debug sd mv /vol/external01/wiiu/apps/example.wuhb /vol/external01/backup/example.wuhb
+cafe-debug sd rm /vol/external01/backup/example.wuhb
 ```
 
-`list` defaults to the SD card (`/vol/external01`). `get` never overwrites a local file. Other storage
-roots work too ([protocol.md](protocol.md#storage)). Everything is read-only.
+`list` defaults to the SD card (`/vol/external01`). `get` never overwrites a local file. `list` and
+`get` work on other storage roots too ([protocol.md](protocol.md#storage)).
+
+`put`, `rm`, `mv` and `mkdir` work only below `/vol/external01`; the other roots are read-only. `put`
+replaces an existing file and reads it back to check it. `rm` removes a file or an empty folder, `mv`
+fails if the target exists, and `mkdir` needs the parent to exist. Older agents fail with "the
+console's agent is too old for SD writes; update it".
 
 ### archive
 
@@ -212,3 +222,15 @@ cafe-debug restart
 ```
 
 Restarts the console. Works after a crash too.
+
+### display trace
+
+```sh
+cafe-debug display trace arm
+cafe-debug display trace
+```
+
+`arm` asks the agent to record the display controllers through the next title switch
+([protocol.md](protocol.md#display-trace)). Switch titles, then `display trace` prints each change:
+its time after the switch began, the log line before it, and the TV's and GamePad's enable, control,
+swap control, surface address, pitch and size.

@@ -67,3 +67,6 @@ typedef struct {
 void parse_report (const char *text, uint32_t length, CrashReport *report);
 
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report);
+
+/* The newest syslog lines of text, wrapped, newest at the bottom, on a dark background */
+void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length);

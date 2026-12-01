@@ -46,12 +46,7 @@ pub fn data_directory() -> PathBuf {
 }
 
 fn path() -> PathBuf {
-    let root = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
+    let root = history::config_home();
     history::product_directory(&root).join("toolkit.json")
 }
 
