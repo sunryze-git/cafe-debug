@@ -47,7 +47,8 @@ fn wait_for(path: &std::path::Path, contains: &str) {
 #[test]
 fn conflict_aborts_and_releasing_capture_releases_both_ports() {
     let dir = temp();
-    let held = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    // Winsock can allow a wildcard bind alongside a loopback bind on the same port.
+    let held = UdpSocket::bind(("0.0.0.0", 0)).unwrap();
     let mut cfg = config(&dir);
     cfg.ports.program = held.local_addr().unwrap().port();
     assert!(capture(cfg, Arc::new(|_| {})).is_err());
@@ -57,8 +58,8 @@ fn conflict_aborts_and_releasing_capture_releases_both_ports() {
     let start = Instant::now();
     cap.stop();
     assert!(start.elapsed() < Duration::from_millis(300));
-    assert!(TcpListener::bind(("127.0.0.1", ports.syslog)).is_ok());
-    assert!(UdpSocket::bind(("127.0.0.1", ports.program)).is_ok());
+    assert!(TcpListener::bind(("0.0.0.0", ports.syslog)).is_ok());
+    assert!(UdpSocket::bind(("0.0.0.0", ports.program)).is_ok());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -131,8 +132,8 @@ fn stopping_during_udp_flood_is_prompt_and_releases_sockets() {
     cap.stop();
     sender.join().unwrap();
     assert!(start.elapsed() < Duration::from_millis(300));
-    assert!(TcpListener::bind(("127.0.0.1", ports.syslog)).is_ok());
-    assert!(UdpSocket::bind(("127.0.0.1", ports.program)).is_ok());
+    assert!(TcpListener::bind(("0.0.0.0", ports.syslog)).is_ok());
+    assert!(UdpSocket::bind(("0.0.0.0", ports.program)).is_ok());
     let _ = std::fs::remove_dir_all(dir);
 }
 
