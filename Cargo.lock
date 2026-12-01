@@ -2555,7 +2555,6 @@ dependencies = [
 name = "history"
 version = "0.2.0"
 dependencies = [
- "libc",
  "logs",
  "report",
  "serde",
@@ -3165,6 +3164,7 @@ name = "logs"
 version = "0.2.0"
 dependencies = [
  "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

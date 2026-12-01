@@ -83,7 +83,8 @@ If it doesn't connect, see [troubleshooting](docs/install.md#troubleshooting).
 ## Status
 
 Cafe Debug is early software. The protocol, CLI and file formats may still
-change. Only Linux is supported for now. Windows and macOS support is [planned](docs/roadmap.md).
+change. Releases are for Linux. The PC programs also build on Windows from source
+([building.md](docs/building.md)). macOS support is [planned](docs/roadmap.md).
 
 ## Contributing
 

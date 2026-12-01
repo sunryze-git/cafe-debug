@@ -1,6 +1,7 @@
 //! A local date and time to the millisecond, written in ISO 8601 as `2026-11-08T21:18:01.234+01:00`
 
 use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
@@ -82,19 +83,12 @@ impl Stamp {
     }
 
     pub fn now() -> Stamp {
-        // SAFETY: both calls write only the structures they are given, which live through the calls
-        unsafe {
-            let mut now = libc::timespec {
-                tv_sec: 0,
-                tv_nsec: 0,
-            };
-            libc::clock_gettime(libc::CLOCK_REALTIME, &mut now);
-            let mut local: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&now.tv_sec, &mut local);
-            Stamp {
-                epoch_millis: now.tv_sec * MILLIS_PER_SECOND + now.tv_nsec / 1_000_000,
-                offset_seconds: local.tm_gmtoff as i32,
-            }
+        let epoch_millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64);
+        Stamp {
+            epoch_millis,
+            offset_seconds: logs::local_offset_seconds(),
         }
     }
 

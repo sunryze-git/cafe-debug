@@ -126,7 +126,8 @@ from the console is bundled.
 
 ## Where data goes
 
-Everything lives in `~/.local/share/cafe-debug/` (or `$XDG_DATA_HOME/cafe-debug`):
+Everything lives in `~/.local/share/cafe-debug/` (or `$XDG_DATA_HOME/cafe-debug`; on Windows
+`%LOCALAPPDATA%\cafe-debug`):
 
 | Folder | Contents |
 |---|---|

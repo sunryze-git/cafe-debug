@@ -1,14 +1,11 @@
 //! Receives the console's logs and writes the two log files, as `console_logs.py` did.
 //!
 //! The console connects to the syslog port while it gets a beacon, ends each message with `\r` and expects a
-//! NUL byte every second. The program's log arrives over UDP. Lines written to the command FIFO go to the
+//! NUL byte every second. The program's log arrives over UDP. On Unix, lines written to the command FIFO go to the
 //! console's shell. When another receiver already holds the ports, the files it writes are followed instead.
 
-use std::ffi::{CString, c_uint, c_void};
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
-use std::os::fd::AsRawFd;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -28,7 +25,8 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 const TAIL_INTERVAL: Duration = Duration::from_millis(100);
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// A console that restarted never closes its old connection; this long without acknowledgements ends it
-const USER_TIMEOUT_MILLIS: c_uint = 30_000;
+#[cfg(target_os = "linux")]
+const USER_TIMEOUT_MILLIS: u32 = 30_000;
 /// The longest line the console's shell takes
 const MAX_COMMAND: usize = 253;
 /// Lines of each file shown when the receiver starts
@@ -160,8 +158,13 @@ fn resolve(console: &str) -> Option<IpAddr> {
     })
 }
 
+/// Linux only: elsewhere a dead connection is noticed by the missing heartbeat replies alone
+#[cfg(target_os = "linux")]
 fn set_user_timeout(stream: &TcpStream) {
-    let timeout = USER_TIMEOUT_MILLIS;
+    use std::ffi::{c_uint, c_void};
+    use std::os::fd::AsRawFd;
+
+    let timeout: c_uint = USER_TIMEOUT_MILLIS;
     // SAFETY: the descriptor is open for the call and the option value is a `c_uint` of the length given
     unsafe {
         libc::setsockopt(
@@ -174,7 +177,15 @@ fn set_user_timeout(stream: &TcpStream) {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn set_user_timeout(_stream: &TcpStream) {}
+
+/// The command FIFO exists only on Unix; on Windows lines reach the shell through `Receiver` alone
+#[cfg(unix)]
 fn make_fifo(path: &Path) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
     let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
         return;
     };
@@ -286,7 +297,10 @@ impl Shared {
         }
     }
 
+    #[cfg(unix)]
     fn commands(&self, fifo: &Path) {
+        use std::io::{BufRead, BufReader};
+
         loop {
             match std::fs::File::open(fifo) {
                 Ok(file) => {
@@ -433,6 +447,7 @@ fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
         &config.paths.program,
         config.raw.clone(),
     )?;
+    #[cfg(unix)]
     make_fifo(&config.paths.commands);
 
     let ports = Ports {
@@ -466,8 +481,11 @@ fn receive(config: &Config, sink: &Sink) -> std::io::Result<Receiver> {
     spawn(Box::new(move |shared| shared.beacon(ports.beacon)));
     spawn(Box::new(|shared| shared.heartbeat()));
     spawn(Box::new(move |shared| shared.program_log(bound.program)));
-    let fifo = config.paths.commands.clone();
-    spawn(Box::new(move |shared| shared.commands(&fifo)));
+    #[cfg(unix)]
+    {
+        let fifo = config.paths.commands.clone();
+        spawn(Box::new(move |shared| shared.commands(&fifo)));
+    }
     spawn(Box::new(move |shared| shared.serve(bound.syslog)));
     Ok(Receiver {
         shared: Some(shared),

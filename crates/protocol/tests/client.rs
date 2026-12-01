@@ -284,7 +284,11 @@ fn expired_deadline_does_not_send_a_request() {
         let mut byte = [0];
         let error = std::io::Read::read(&mut stream, &mut byte).unwrap_err();
 
-        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        // A read timeout is WouldBlock on Unix and TimedOut on Windows
+        assert!(matches!(
+            error.kind(),
+            ErrorKind::WouldBlock | ErrorKind::TimedOut
+        ));
     });
 
     let mut client = mock.client();

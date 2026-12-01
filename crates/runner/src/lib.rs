@@ -2,8 +2,6 @@ mod upload;
 
 use std::fs::{self, File, OpenOptions};
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::os::unix::process::CommandExt;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -148,10 +146,13 @@ impl ExternalUpload {
     fn start(options: &RunOptions, program: &Path, console: SocketAddr) -> Result<Self, Stop> {
         let stdout = new_file(&options.out.join("wiiload.stdout.log")).map_err(Stop::Failed)?;
         let stderr = new_file(&options.out.join("wiiload.stderr.log")).map_err(Stop::Failed)?;
-        let child = Command::new(&options.wiiload)
+        let mut command = Command::new(&options.wiiload);
+        command
             .arg(program)
-            .env("WIILOAD", format!("tcp:{}", console.ip()))
-            .process_group(0)
+            .env("WIILOAD", format!("tcp:{}", console.ip()));
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let child = command
             .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(stderr)
@@ -165,45 +166,61 @@ impl ExternalUpload {
 
     fn poll(&mut self) -> Result<Option<ExitStatus>, Stop> {
         if self.completed.is_none() {
-            let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
-            let result = unsafe {
-                libc::waitid(
-                    libc::P_PID,
-                    self.child.id() as libc::id_t,
-                    &mut info,
-                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-                )
-            };
-
-            if result != 0 {
-                let error = std::io::Error::last_os_error();
-                if error.kind() == std::io::ErrorKind::Interrupted {
-                    return Ok(None);
-                }
-
-                return Err(Stop::UploadFailed(error.to_string()));
-            }
-
-            let pid = unsafe { info.si_pid() };
-            if pid != 0 {
-                let status = unsafe { info.si_status() };
-
-                let raw_status = match info.si_code {
-                    libc::CLD_EXITED => status << 8,
-                    libc::CLD_KILLED => status,
-                    libc::CLD_DUMPED => status | 0x80,
-                    code => {
-                        return Err(Stop::UploadFailed(format!(
-                            "wiiload exited with unexpected wait status {code}"
-                        )));
-                    }
-                };
-
-                self.completed = Some(ExitStatus::from_raw(raw_status));
-            }
+            self.completed = self.exited()?;
         }
 
         Ok(self.completed)
+    }
+
+    /// Leaves the child unreaped, so its PID stays reserved for the group kill in `drop`
+    #[cfg(unix)]
+    fn exited(&mut self) -> Result<Option<ExitStatus>, Stop> {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+        let result = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                self.child.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+
+        if result != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                return Ok(None);
+            }
+
+            return Err(Stop::UploadFailed(error.to_string()));
+        }
+
+        let pid = unsafe { info.si_pid() };
+        if pid == 0 {
+            return Ok(None);
+        }
+
+        let status = unsafe { info.si_status() };
+        let raw_status = match info.si_code {
+            libc::CLD_EXITED => status << 8,
+            libc::CLD_KILLED => status,
+            libc::CLD_DUMPED => status | 0x80,
+            code => {
+                return Err(Stop::UploadFailed(format!(
+                    "wiiload exited with unexpected wait status {code}"
+                )));
+            }
+        };
+
+        Ok(Some(ExitStatus::from_raw(raw_status)))
+    }
+
+    #[cfg(not(unix))]
+    fn exited(&mut self) -> Result<Option<ExitStatus>, Stop> {
+        self.child
+            .try_wait()
+            .map_err(|error| Stop::UploadFailed(error.to_string()))
     }
 }
 
@@ -211,6 +228,7 @@ impl Drop for ExternalUpload {
     fn drop(&mut self) {
         // WNOWAIT keeps the group leader's PID reserved until this kill and reap.
         // SAFETY: process_group(0) made this child the leader of its own group.
+        #[cfg(unix)]
         unsafe {
             libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
         }
@@ -251,7 +269,7 @@ impl Upload {
             Self::External(upload) => upload.poll(),
             Self::Native(upload) => upload
                 .poll()
-                .map(|done| done.then(|| ExitStatus::from_raw(0)))
+                .map(|done| done.then(ExitStatus::default))
                 .map_err(|error| Stop::UploadFailed(format!("built-in uploader: {error}"))),
         }
     }
@@ -860,7 +878,8 @@ fn save_artifact(directory: &Path, name: &str, text: &str, record: &mut ResultRe
     }
 }
 
-#[cfg(test)]
+// The tests use shell-script uploaders and process groups
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use protocol::{Frame, Message, Request};

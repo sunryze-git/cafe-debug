@@ -5,8 +5,7 @@ crashes, with everything also available to scripts and AI agents. None of this h
 
 ## Platforms
 
-- Windows support. `crates/runner` and `crates/logs` use Unix-only APIs (process groups, FIFOs, socket
-  options) that need Windows equivalents.
+- Windows release packages. The PC programs build on Windows, but releases ship for Linux only.
 - Console discovery on the local network, showing which consoles answer.
 
 ## Crashes and hangs

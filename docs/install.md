@@ -118,4 +118,5 @@ are also refused after a crash. Restart the console first.
 | Settings | `~/.config/cafe-debug/toolkit.json` |
 | Sessions, logs, runs, crash archive | `~/.local/share/cafe-debug/` |
 
-Both follow `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
+Both follow `XDG_CONFIG_HOME` and `XDG_DATA_HOME`. On Windows they default to
+`%APPDATA%\cafe-debug\toolkit.json` and `%LOCALAPPDATA%\cafe-debug\`.

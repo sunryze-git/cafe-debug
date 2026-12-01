@@ -9,19 +9,32 @@ pub const PROGRAM_FILE: &str = "program.log";
 pub const SESSION_FILE: &str = "session.json";
 pub const CRASH_DIRECTORY: &str = "crashes";
 
-/// The directory sessions are kept in: `$XDG_DATA_HOME/cafe-debug/sessions`, else
-/// `~/.local/share/cafe-debug/sessions`
+/// The directory sessions are kept in: `<data home>/cafe-debug/sessions`
 pub fn default_root() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            home.join(".local/share")
-        });
-    product_directory(&data).join("sessions")
+    product_directory(&data_home()).join("sessions")
+}
+
+/// `$XDG_DATA_HOME`, else `%LOCALAPPDATA%` on Windows and `~/.local/share` elsewhere
+pub fn data_home() -> PathBuf {
+    base_directory("XDG_DATA_HOME", "LOCALAPPDATA", ".local/share")
+}
+
+/// `$XDG_CONFIG_HOME`, else `%APPDATA%` on Windows and `~/.config` elsewhere
+pub fn config_home() -> PathBuf {
+    base_directory("XDG_CONFIG_HOME", "APPDATA", ".config")
+}
+
+fn base_directory(xdg: &str, windows: &str, home_relative: &str) -> PathBuf {
+    let variable = |name| std::env::var_os(name).filter(|path| !path.is_empty());
+    if let Some(path) = variable(xdg) {
+        return PathBuf::from(path);
+    }
+    if cfg!(windows)
+        && let Some(path) = variable(windows)
+    {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(variable("HOME").unwrap_or_default()).join(home_relative)
 }
 
 /// `parent/cafe-debug`. A `parent/wiiu-debug` left by releases before the rename is moved there

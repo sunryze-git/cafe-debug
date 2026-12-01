@@ -3,8 +3,7 @@
 The repository has two halves that build with different toolchains:
 
 - The PC side, a Cargo workspace in `crates/`: the `cafe-debug` command line, the `cafe-debug-toolkit`
-  desktop app and the `cafe-debug-mcp` server. It builds on Linux x86_64. Windows is not
-  supported yet, because `crates/runner` and `crates/logs` use Unix-only APIs.
+  desktop app and the `cafe-debug-mcp` server. It builds on Linux x86_64 and Windows x86_64.
 - The console side in `console/`: the IOSU agent, the MochaPayload fork that installs it, and small Wii
   U programs. It builds on Linux with devkitPro.
 
@@ -20,6 +19,10 @@ sudo apt-get install libasound2-dev libfontconfig-dev libfreetype-dev libvulkan-
 cargo build --release
 cargo run -p toolkit
 ```
+
+On Windows, install Rust and run the same `cargo` commands; no extra libraries are needed. The
+command FIFO (`logs/<console>/commands.fifo`) exists only on Unix, and `run --wiiload PATH` stops only
+the uploader process itself on Windows, not programs it starts.
 
 The rest of this page covers the console side, which needs devkitPro.
 

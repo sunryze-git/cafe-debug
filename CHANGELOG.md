@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The command line, desktop app and MCP server build on Windows, and CI tests them there.
 - After a crash, a press of EJECT restarts the console once the system has stored the crash log.
 - `cafe-debug sd put`, `sd rm`, `sd mv` and `sd mkdir` change the SD card over new protocol requests
   (`WriteSd`, `RemoveSd`, `RenameSd`, `MakeSdDirectory`). `sd put` reads the uploaded file back and
