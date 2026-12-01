@@ -2,7 +2,8 @@
 # Usage: package-release.sh VERSION PLATFORM
 # PLATFORM linux-x86_64 packs the release binaries from target/release and the console
 # packages from build/ into build/release/cafe-debug-VERSION-PLATFORM.tar.gz; sd-card packs
-# build/release/cafe-debug-VERSION-sd-card.zip
+# build/release/cafe-debug-VERSION-sd-card.zip, and places the module and the agent installer beside
+# it as cafe-debug-VERSION-00_mocha.rpx and cafe-debug-VERSION-agent-installer.wuhb
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -56,15 +57,20 @@ case $platform in
         ;;
     sd-card)
         module=$build/mochapayload/00_mocha.rpx
+        installer=$build/agent-installer/agent-installer.wuhb
         plugin=$build/cpu-flusher/cpu-flusher.wps
         documents=("$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md")
-        require "$module" "$plugin" "${documents[@]}"
+        require "$module" "$installer" "$plugin" "${documents[@]}"
         rm -rf "$stage"
         for file in "${documents[@]}"; do
             place "$file" "$stage/$(basename "$file")"
         done
         place "$module" "$stage/wiiu/environments/aroma/modules/setup/00_mocha.rpx"
+        place "$installer" "$stage/wiiu/apps/cafe-debug-agent-installer.wuhb"
         place "$plugin" "$stage/optional/wiiu/environments/aroma/plugins/cpu-flusher.wps"
+        # The installer finds the module by this name in the latest release
+        place "$module" "$out/cafe-debug-$version-00_mocha.rpx"
+        place "$installer" "$out/cafe-debug-$version-agent-installer.wuhb"
         archive=$out/$name.zip
         rm -f "$archive"
         (cd "$stage" && zip -qrX "$archive" wiiu optional LICENSE THIRD_PARTY_NOTICES.md)

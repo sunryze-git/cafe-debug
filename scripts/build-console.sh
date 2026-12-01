@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds every console artifact into build/: the agent update package with 00_mocha.rpx,
-# vwii-launch.wuhb and cpu-flusher.wps
+# agent-installer.wuhb, vwii-launch.wuhb and cpu-flusher.wps. CA_BUNDLE is the PEM file of root
+# certificates the installer trusts, by default the system's.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,14 +18,19 @@ require() {
 
 bash "$root/scripts/build-agent-update.sh"
 
+ca_bundle=${CA_BUNDLE:-${NIX_SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}}
+powerpc-eabi-cmake -S "$root/console/agent-installer" -B "$root/build/agent-installer" -G Ninja \
+    -DCA_BUNDLE="$ca_bundle"
+cmake --build "$root/build/agent-installer"
+
 powerpc-eabi-cmake -S "$root/console/vwii-launch" -B "$root/build/vwii-launch" -G Ninja
 cmake --build "$root/build/vwii-launch"
 
 bash "$root/scripts/build-cpu-flusher.sh"
 
 for output in mochapayload/00_mocha.rpx agent-update/toolkit-install.wuhb agent-update/manifest.json \
-    vwii-launch/vwii-launch.wuhb cpu-flusher/cpu-flusher.wps; do
+    agent-installer/agent-installer.wuhb vwii-launch/vwii-launch.wuhb cpu-flusher/cpu-flusher.wps; do
     require "$root/build/$output"
 done
 sha256sum "$root/build/mochapayload/00_mocha.rpx" "$root/build/agent-update/toolkit-install.wuhb" \
-    "$root/build/vwii-launch/vwii-launch.wuhb" "$root/build/cpu-flusher/cpu-flusher.wps"
+    "$root/build/agent-installer/agent-installer.wuhb" "$root/build/vwii-launch/vwii-launch.wuhb" "$root/build/cpu-flusher/cpu-flusher.wps"

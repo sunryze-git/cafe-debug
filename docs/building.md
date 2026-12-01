@@ -181,6 +181,7 @@ cmake --build build/plugin-install
 
 | Program | Does |
 |---|---|
+| `console/agent-installer` | Downloads `00_mocha.rpx` from the latest stable GitHub release, checks it against `SHA256SUMS`, backs up and replaces the SD card's module, and restarts the console. Needs `wiiu-curl` and `CA_BUNDLE`, a PEM file of trusted root certificates (`scripts/build-console.sh` uses the system's) |
 | `console/vwii-launch` | Asks the system to start the vWii System Menu; used by Start Wii Mode |
 | `console/toolkit-maintenance` | `toolkit-install.wuhb` installs the embedded `00_mocha.rpx` into `SD:/wiiu/environments/aroma/modules/setup/` after a verified backup. `toolkit-maintenance.wuhb` runs a short notification LED test and restores the original byte. Neither reboots the console |
 | `console/plugin-install` | Copies an embedded plugin (`PLUGIN_FILE`) into `SD:/wiiu/environments/aroma/plugins/`, keeping a backup of an existing file |
