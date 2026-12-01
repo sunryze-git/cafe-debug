@@ -39,11 +39,24 @@ jobs:
 
   binaries:
     needs: [version, console]
-    # The oldest available image, so the binaries run on older glibc
-    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        include:
+          # The oldest available image, so the binaries run on older glibc
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+            archive: tar.gz
+          - os: windows-latest
+            platform: windows-x86_64
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - name: Install gpui build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig-dev libfreetype-dev \
@@ -58,11 +71,11 @@ jobs:
       - run: bash scripts/package-release.sh "$VERSION" "$PLATFORM"
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          PLATFORM: linux-x86_64
+          PLATFORM: ${{ matrix.platform }}
       - uses: actions/upload-artifact@v7
         with:
-          name: release-linux-x86_64
-          path: build/release/cafe-debug-*.tar.gz
+          name: release-${{ matrix.platform }}
+          path: build/release/cafe-debug-*.${{ matrix.archive }}
           if-no-files-found: error
 
   release:

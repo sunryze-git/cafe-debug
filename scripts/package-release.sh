@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Usage: package-release.sh VERSION PLATFORM
 # PLATFORM linux-x86_64 packs the release binaries from target/release and the console
-# packages from build/ into build/release/cafe-debug-VERSION-PLATFORM.tar.gz; sd-card packs
+# packages from build/ into build/release/cafe-debug-VERSION-PLATFORM.tar.gz, and windows-x86_64
+# into cafe-debug-VERSION-PLATFORM.zip; sd-card packs
 # build/release/cafe-debug-VERSION-sd-card.zip, and places the module and the agent installer beside
 # it as cafe-debug-VERSION-00_mocha.rpx and cafe-debug-VERSION-agent-installer.wuhb
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
-    echo "usage: $0 VERSION linux-x86_64|sd-card" >&2
+    echo "usage: $0 VERSION linux-x86_64|windows-x86_64|sd-card" >&2
     exit 2
 fi
 version=$1
@@ -36,8 +37,10 @@ place() {
 }
 
 case $platform in
-    linux-x86_64)
-        binaries=("$target/cafe-debug" "$target/cafe-debug-toolkit" "$target/cafe-debug-mcp")
+    linux-x86_64 | windows-x86_64)
+        suffix=
+        [[ $platform == windows-x86_64 ]] && suffix=.exe
+        binaries=("$target/cafe-debug$suffix" "$target/cafe-debug-toolkit$suffix" "$target/cafe-debug-mcp$suffix")
         documents=("$root/README.md" "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md")
         packages=("$build/agent-update/toolkit-install.wuhb" "$build/agent-update/manifest.json"
             "$build/vwii-launch/vwii-launch.wuhb")
@@ -47,13 +50,24 @@ case $platform in
         for file in "${binaries[@]}" "${documents[@]}"; do
             place "$file" "$stage/$(basename "$file")"
         done
-        chmod 755 "$stage/cafe-debug" "$stage/cafe-debug-toolkit" "$stage/cafe-debug-mcp"
         place "${packages[0]}" "$stage/agent-update/toolkit-install.wuhb"
         place "${packages[1]}" "$stage/agent-update/manifest.json"
         place "${packages[2]}" "$stage/wii-mode/vwii-launch.wuhb"
-        archive=$out/$name.tar.gz
-        rm -f "$archive"
-        tar -C "$out/stage" -czf "$archive" "$name"
+        if [[ $platform == linux-x86_64 ]]; then
+            chmod 755 "$stage/cafe-debug" "$stage/cafe-debug-toolkit" "$stage/cafe-debug-mcp"
+            archive=$out/$name.tar.gz
+            rm -f "$archive"
+            tar -C "$out/stage" -czf "$archive" "$name"
+        else
+            archive=$out/$name.zip
+            rm -f "$archive"
+            # GitHub's Windows runners have 7-Zip but no zip
+            if command -v zip >/dev/null; then
+                (cd "$out/stage" && zip -qrX "$archive" "$name")
+            else
+                (cd "$out/stage" && 7z a -tzip -bso0 "$archive" "$name")
+            fi
+        fi
         ;;
     sd-card)
         module=$build/mochapayload/00_mocha.rpx
