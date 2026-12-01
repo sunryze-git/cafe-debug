@@ -160,15 +160,23 @@ mod tests {
 
     #[test]
     fn empty_program_is_rejected_before_connecting() {
-        let path = Path::new("/dev/null");
-        let error = NativeUpload::start(
-            path,
+        let path = std::env::temp_dir().join(format!(
+            "native-upload-empty-{}-{}.wuhb",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        drop(File::create_new(&path).unwrap());
+        let result = NativeUpload::start(
+            &path,
             "127.0.0.1:1".parse().unwrap(),
             Duration::from_millis(1),
-        )
-        .err()
-        .expect("non-regular program must be rejected");
+        );
+        std::fs::remove_file(path).unwrap();
 
+        let error = result.err().expect("empty program must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 }
