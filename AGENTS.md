@@ -5,6 +5,7 @@ Follow the "Branches and pull requests", "Releases" and "Commits" sections of
 
 - Never commit or push to `main`. Work on a `<type>/<topic>` branch and open a pull request.
 - Update a branch with `git rebase origin/main`, never by merging `main` into it.
+- Set every pull request's milestone to the release it ships in.
 - Keep changelog entries in the commit of the change they describe.
 - Do not delete branches, worktrees or tags, force-push, or change repository settings unless the
   user asks.

@@ -1,0 +1,21 @@
+name: PR milestone
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, milestoned, demilestoned]
+
+permissions:
+  contents: read
+
+jobs:
+  milestone:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a release milestone
+        env:
+          MILESTONE: ${{ github.event.pull_request.milestone.title }}
+        run: |
+          if [ -z "$MILESTONE" ]; then
+            echo "::error::Set the milestone of this pull request to the release it ships in."
+            exit 1
+          fi

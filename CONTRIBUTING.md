@@ -66,6 +66,8 @@ format slightly differently.
   separate branch or pull request.
 - To pick up new work from `main`, run `git fetch` and `git rebase origin/main`. Do not merge `main`
   into a branch. Force-push a rebased branch only with `--force-with-lease`, and only your own.
+- Set the pull request's milestone to the release it ships in, and add its changelog entry under
+  `[Unreleased]`. A CI check fails pull requests without a milestone.
 - Pull requests are merged with a merge commit. Squash and rebase merges are disabled.
 - Pull requests need the `linux`, `windows`, `c-format` and `console` CI checks to pass.
 - GitHub deletes the branch when the pull request merges. Delete the local copy with
@@ -75,12 +77,19 @@ format slightly differently.
 
 ## Releases
 
-1. Branch `release/X.Y.Z` from `main`.
-2. In one commit titled `Release X.Y.Z`, set the version in `Cargo.toml`, update `Cargo.lock`, and
+Each release has a GitHub milestone named `X.Y.Z`. Create the milestone for the next release as soon
+as the current one ships. A feature that is not in the milestone does not ship in that release; move
+it to the next milestone on purpose instead of letting it slip.
+
+1. Run `scripts/release-check.sh X.Y.Z`. It fails while pull requests or issues in the milestone are
+   still open, or when pull requests merged since the last tag have no milestone.
+2. Branch `release/X.Y.Z` from `main`.
+3. In one commit titled `Release X.Y.Z`, set the version in `Cargo.toml`, update `Cargo.lock`, and
    rename `[Unreleased]` in `CHANGELOG.md` to `[X.Y.Z] - date`, with a new empty `[Unreleased]`
    above it.
-3. Open a pull request and merge it once CI passes.
-4. Tag the merge commit `vX.Y.Z` and push the tag. The release workflow builds and publishes it.
+4. Open a pull request and merge it once CI passes.
+5. Tag the merge commit `vX.Y.Z` and push the tag. The release workflow builds and publishes it.
+6. Close the milestone and create the next one.
 
 ## Commits
 
