@@ -69,7 +69,7 @@ format slightly differently.
 - Set the pull request's milestone to the release it ships in, and add its changelog entry under
   `[Unreleased]`. A CI check fails pull requests without a milestone.
 - Pull requests are merged with a merge commit. Squash and rebase merges are disabled.
-- Pull requests need the `linux`, `windows`, `c-format` and `console` CI checks to pass.
+- Pull requests need the `linux`, `windows`, `c-format`, `console` and `milestone` CI checks to pass.
 - GitHub deletes the branch when the pull request merges. Delete the local copy with
   `git fetch --prune` and `git branch -d <branch>`.
 - Keep one checkout of `main` and use `git worktree` for extra checkouts. Remove a worktree with
