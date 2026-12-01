@@ -56,6 +56,41 @@ format slightly differently.
   in `console/mochapayload/TOOLKIT.md`.
 - Keep comments short. Explain constraints and workarounds the code cannot show.
 
+## Branches and pull requests
+
+- Branch from an up-to-date `main`. Never commit or push to `main` directly; every change goes
+  through a pull request.
+- Name branches `<type>/<short-topic>` in lowercase with hyphens. The types are `feat`, `fix`,
+  `docs`, `ci`, `refactor` and `release`, for example `feat/agent-installer` or `release/0.3.0`.
+- One topic per branch. Put a changelog entry in the commit of the change it describes, not in a
+  separate branch or pull request.
+- To pick up new work from `main`, run `git fetch` and `git rebase origin/main`. Do not merge `main`
+  into a branch. Force-push a rebased branch only with `--force-with-lease`, and only your own.
+- Set the pull request's milestone to the release it ships in, and add its changelog entry under
+  `[Unreleased]`. A CI check fails pull requests without a milestone.
+- Pull requests are merged with a merge commit. Squash and rebase merges are disabled.
+- Pull requests need the `linux`, `windows`, `c-format`, `console` and `milestone` CI checks to pass.
+- GitHub deletes the branch when the pull request merges. Delete the local copy with
+  `git fetch --prune` and `git branch -d <branch>`.
+- Keep one checkout of `main` and use `git worktree` for extra checkouts. Remove a worktree with
+  `git worktree remove` when you are done with it.
+
+## Releases
+
+Each release has a GitHub milestone named `X.Y.Z`. Create the milestone for the next release as soon
+as the current one ships. A feature that is not in the milestone does not ship in that release; move
+it to the next milestone on purpose instead of letting it slip.
+
+1. Run `scripts/release-check.sh X.Y.Z`. It fails while pull requests or issues in the milestone are
+   still open, or when pull requests merged since the last tag have no milestone.
+2. Branch `release/X.Y.Z` from `main`.
+3. In one commit titled `Release X.Y.Z`, set the version in `Cargo.toml`, update `Cargo.lock`, and
+   rename `[Unreleased]` in `CHANGELOG.md` to `[X.Y.Z] - date`, with a new empty `[Unreleased]`
+   above it.
+4. Open a pull request and merge it once CI passes.
+5. Tag the merge commit `vX.Y.Z` and push the tag. The release workflow builds and publishes it.
+6. Close the milestone and create the next one.
+
 ## Commits
 
 Write one commit per logical change. Subject lines are short, imperative and capitalized, with no
