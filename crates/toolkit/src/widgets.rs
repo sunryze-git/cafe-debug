@@ -95,7 +95,7 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                 .rounded(px(theme::CONTROL_RADIUS - 2.))
                 .bg(gpui::linear_gradient(
                     180.,
-                    gpui::linear_color_stop(gpui::rgba(0xffffff9a), 0.),
+                    gpui::linear_color_stop(theme::gloss(), 0.),
                     gpui::linear_color_stop(gpui::rgba(0xffffff00), 1.),
                 )),
         )

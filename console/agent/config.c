@@ -1,0 +1,115 @@
+#include "config.h"
+#include "fsa.h"
+#include "mcp.h"
+#include "shared.h"
+
+/* /dev/fsa may not answer yet early in boot */
+#define OPEN_ATTEMPTS 10
+#define OPEN_RETRY_US 1000000
+
+volatile uint32_t config_disabled;
+
+static char lower (char c)
+{
+	return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+}
+
+static int is_space (char c)
+{
+	return c == ' ' || c == '\t' || c == '\r';
+}
+
+static int equals (const char *text, uint32_t length, const char *word)
+{
+	uint32_t i = 0;
+	while (i < length && word[i] && lower (text[i]) == word[i])
+		i++;
+	return i == length && !word[i];
+}
+
+/* 1 for on, 0 for off, -1 for anything else */
+static int switch_value (const char *text, uint32_t length)
+{
+	if (equals (text, length, "on") || equals (text, length, "true") || equals (text, length, "1"))
+		return 1;
+	if (equals (text, length, "off") || equals (text, length, "false") || equals (text, length, "0"))
+		return 0;
+	return -1;
+}
+
+static uint32_t parse_line (const char *line, uint32_t length, uint32_t disabled)
+{
+	uint32_t start = 0;
+	while (start < length && is_space (line[start]))
+		start++;
+	if (start == length || line[start] == '#' || line[start] == ';')
+		return disabled;
+	uint32_t equal = start;
+	while (equal < length && line[equal] != '=')
+		equal++;
+	if (equal == length)
+		return disabled;
+	uint32_t key_end = equal;
+	while (key_end > start && is_space (line[key_end - 1]))
+		key_end--;
+	uint32_t value = equal + 1;
+	while (value < length && is_space (line[value]))
+		value++;
+	uint32_t end = length;
+	while (end > value && is_space (line[end - 1]))
+		end--;
+
+	int on = switch_value (line + value, end - value);
+	const char *key = line + start;
+	uint32_t key_length = key_end - start;
+	uint32_t feature = equals (key, key_length, "crash_screen")       ? CONFIG_CRASH_SCREEN
+			   : equals (key, key_length, "crash_led")        ? CONFIG_CRASH_LED
+			   : equals (key, key_length, "title_switch_log") ? CONFIG_TITLE_SWITCH_LOG
+									  : 0;
+	if (!feature || on < 0)
+		return disabled;
+	return on ? disabled & ~feature : disabled | feature;
+}
+
+uint32_t config_parse (const char *text, uint32_t length, uint32_t disabled)
+{
+	uint32_t start = 0;
+	while (start < length) {
+		uint32_t end = start;
+		while (end < length && text[end] != '\n')
+			end++;
+		disabled = parse_line (text + start, end - start, disabled);
+		start = end + 1;
+	}
+	return disabled;
+}
+
+static void read_config (Fsa *fsa)
+{
+	int handle;
+	if (fsa_open_file (fsa, FSA_SD_VOLUME CONFIG_PATH, "r", &handle))
+		return;
+	char *text = shared_alloc (CONFIG_MAX);
+	int length = text ? fsa_read_file (fsa, text, CONFIG_MAX, handle) : 0;
+	if (length > 0)
+		config_disabled = config_parse (text, (uint32_t) length, config_disabled);
+	if (text)
+		shared_free (text);
+	fsa_close_file (fsa, handle);
+}
+
+void config_load (void)
+{
+	Fsa fsa;
+	int status = fsa_open (&fsa);
+	for (uint32_t attempt = 1; status && attempt < OPEN_ATTEMPTS; attempt++) {
+		mcp_usleep (OPEN_RETRY_US);
+		status = fsa_open (&fsa);
+	}
+	if (status)
+		return;
+	/* Fails when MochaPayload has already mounted the card, which is the usual case */
+	fsa_mount_sd (&fsa);
+	read_config (&fsa);
+	fsa_close (&fsa);
+}

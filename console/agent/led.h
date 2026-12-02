@@ -12,6 +12,8 @@ typedef enum {
 	LED_STARTING = 1,
 	LED_ALTERNATING = 2,
 	LED_FAILED = 3,
+	/* crash_led is off in agent.cfg */
+	LED_DISABLED = 4,
 } LedState;
 
 /* Last worker error; -1001 means an LED readback mismatch. */

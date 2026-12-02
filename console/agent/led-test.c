@@ -26,6 +26,7 @@ void led_test_usleep (uint32_t duration);
 #include "led.c"
 
 volatile uint32_t crash_number;
+volatile uint32_t config_disabled;
 
 static jmp_buf stopped;
 static uint8_t registers[256];
@@ -131,7 +132,7 @@ void led_test_usleep (uint32_t duration)
 		pulse_revision++;
 		return;
 	}
-	if (duration == ERROR_SLEEP_US)
+	if (duration == ERROR_SLEEP_US || led_state == LED_DISABLED)
 		longjmp (stopped, 1);
 	if (in_manual_test && led_state == LED_WAITING) {
 		if (pulse_status.state == LED_PULSE_RESTORED)
@@ -507,6 +508,15 @@ int main (void)
 	assert (alloc_count == free_count && close_count == 1);
 
 	manual_checks ();
+	/* With crash_led off, a crash leaves the LED alone and reports it disabled */
+	reset ();
+	config_disabled = CONFIG_CRASH_LED;
+	in_crash_test = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (led_state == LED_DISABLED && write_count == 0 && read_count == 0 && alloc_count == 0);
+	config_disabled = 0;
+
 	puts ("BSP NotificationLED protocol, timed, held and restored pulse and recovery checks passed");
 	return 0;
 }

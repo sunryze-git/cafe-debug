@@ -48,6 +48,9 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
+                window
+                    .observe_window_appearance(|window, _| window.refresh())
+                    .detach();
                 let view = cx.new(app::Toolkit::new);
                 view.read(cx).focus_handle(cx).focus(window);
 

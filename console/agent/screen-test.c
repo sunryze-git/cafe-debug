@@ -30,6 +30,9 @@ uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, u
 
 #include "screen.c"
 
+volatile uint32_t config_disabled;
+static uint32_t crash_draws;
+
 static uint32_t shutdowns, shutdown_type, bsp_reads;
 /* A fake GPU: the register selected through LT_GPUINDADDR reads as gpu_base + its offset, and the TV's
  * surface address becomes surface_after once the trace has slept change_after_sleeps times */
@@ -148,6 +151,7 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashRep
 	(void) canvas;
 	(void) fonts;
 	(void) report;
+	crash_draws++;
 }
 
 #define CAPACITY 96
@@ -371,6 +375,16 @@ int main (void)
 	assert (text_written (&ring, at, ring.write_offset, crash_marker, sizeof crash_marker - 1));
 	append_text = 0;
 	splash_heads = 0;
+
+	/* With crash_screen off the report is still copied for the PC, but nothing is drawn */
+	crash_draws = 0;
+	uint32_t revision_before = text_revision;
+	show_report (&ring);
+	assert (crash_draws == 2 && text_revision == revision_before + 2);
+	config_disabled = CONFIG_CRASH_SCREEN;
+	show_report (&ring);
+	assert (crash_draws == 2 && text_revision == revision_before + 4 && block.text_length > 0);
+	config_disabled = 0;
 
 	puts ("display trace: armed start, change records, early stop at a crash passed");
 	puts ("transition screen: splash-only drawing, redraws, title and crash endings passed");

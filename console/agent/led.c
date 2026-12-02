@@ -1,3 +1,4 @@
+#include "config.h"
 #include "led.h"
 #include "mcp.h"
 #include "server.h"
@@ -302,6 +303,11 @@ int led_run (void *argument)
 	if (status.state == LED_PULSE_QUEUED) {
 		status.state = LED_PULSE_CANCELLED;
 		publish_pulse (&status);
+	}
+	if (!config_enabled (CONFIG_CRASH_LED)) {
+		led_state = LED_DISABLED;
+		for (;;)
+			mcp_usleep (POLL_US);
 	}
 
 	Led led = { -1, 0 };
