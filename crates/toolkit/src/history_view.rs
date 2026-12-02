@@ -477,7 +477,7 @@ impl HistoryView {
             .flex()
             .gap_3()
             .px_2()
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::INNER_RADIUS))
             .cursor_pointer()
             .font_family(theme::data_font())
             .text_size(theme::data_size())

@@ -741,7 +741,7 @@ impl RunView {
             .gap(px(3.))
             .h(px(ROW_HEIGHT))
             .px_3()
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::INNER_RADIUS))
             .bg(if selected {
                 theme::panel_hover()
             } else {
@@ -1009,7 +1009,7 @@ impl RunView {
             .when_some(record.error.as_ref(), |detail, error| {
                 detail.child(
                     div()
-                        .rounded(px(theme::CONTROL_RADIUS))
+                        .rounded(px(theme::INNER_RADIUS))
                         .bg(theme::panel_sunken())
                         .p_2()
                         .text_color(theme::nose())
@@ -1062,7 +1062,7 @@ impl RunView {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .rounded(px(theme::CONTROL_RADIUS))
+                    .rounded(px(theme::PANEL_RADIUS))
                     .bg(theme::panel_sunken())
                     .child(
                         div()
@@ -1191,7 +1191,7 @@ impl Render for RunView {
             .when_some(self.root_error.as_ref(), |view, error| {
                 view.child(
                     div()
-                        .rounded(px(theme::CONTROL_RADIUS))
+                        .rounded(px(theme::PANEL_RADIUS))
                         .bg(theme::panel())
                         .px_3()
                         .py_2()

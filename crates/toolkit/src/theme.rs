@@ -305,8 +305,11 @@ pub const TITLE_SIZE: f32 = 22.;
 pub const BODY_SIZE: f32 = 14.;
 pub const SMALL_SIZE: f32 = 12.;
 
+/// Rows and boxes inside a panel. Buttons, fields and segments are pills (`rounded_full`).
+pub const INNER_RADIUS: f32 = 8.;
 pub const PANEL_RADIUS: f32 = 12.;
-pub const CONTROL_RADIUS: f32 = 18.;
+/// Dialogs, the header and launcher tiles
+pub const LARGE_RADIUS: f32 = 24.;
 
 /// Height of a row of data
 pub const ROW_HEIGHT: f32 = 20.;
