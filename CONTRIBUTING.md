@@ -29,7 +29,7 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast \
 build/agent-checks/server-test
 ```
 
-`bsp-test.c` and `led-test.c` build the same way. `screen-test.c` also needs `-Ibuild/agent`, for the
+`bsp-test.c`, `led-test.c` and `config-test.c` build the same way. `screen-test.c` also needs `-Ibuild/agent`, for the
 font data that `scripts/build-mochapayload.sh` generates. Run the checks for the parts you changed,
 and say in the pull request which ones you ran.
 

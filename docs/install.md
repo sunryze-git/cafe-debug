@@ -67,6 +67,24 @@ restart. Once the console is back at its menu, confirm "The installer has finish
 If the console runs stock Mocha, or an agent the app doesn't recognize, run the agent installer on the
 console ([step 2](#2-set-up-the-sd-card)) or install from the SD card zip.
 
+## Agent settings
+
+The agent reads `wiiu/cafe-debug/agent.cfg` on the SD card when the console boots. Without the file,
+every feature is on. To turn one off, create the file with any of these lines:
+
+```ini
+# Draw the crash report on the TV and the GamePad after a crash
+crash_screen = off
+# Flash the power LED blue and red after a crash
+crash_led = off
+# Show the system log during title switches
+title_switch_log = off
+```
+
+Each value is `on` or `off`. Lines starting with `#` are comments, and the agent skips keys and values
+it doesn't know. Changes take effect at the next boot. With `crash_screen = off` the crash report still
+reaches the PC, and POWER and EJECT still turn the console off and restart it.
+
 ## Aroma updates
 
 An Aroma update can put the stock `00_mocha.rpx` back, which removes the agent. Run the agent
@@ -77,7 +95,8 @@ fork and will roll those back.
 
 1. Put your backed-up `00_mocha.rpx` back in `wiiu/environments/aroma/modules/setup/`. If you lost
    it, take the one from your Aroma release.
-2. Delete any `00_mocha.rpx.*.bak` files next to it, and `cpu-flusher.wps` if you installed it.
+2. Delete any `00_mocha.rpx.*.bak` files next to it, `cpu-flusher.wps` if you installed it, and
+   `wiiu/cafe-debug/` if you created `agent.cfg`.
 3. On the PC, delete the program folder, `~/.local/share/cafe-debug` and `~/.config/cafe-debug`.
 
 ## Troubleshooting

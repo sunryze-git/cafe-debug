@@ -8,6 +8,7 @@
  * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
  * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
 #include "bsp.h"
+#include "config.h"
 #include "fonts_blob.h"
 #include "mcp.h"
 #include "server.h"
@@ -237,8 +238,10 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	compiler_barrier ();
 	text_revision++;
 	parse_report (block.text, block.text_length, &block.report);
-	show (0);
-	show (D2_OFFSET);
+	if (config_enabled (CONFIG_CRASH_SCREEN)) {
+		show (0);
+		show (D2_OFFSET);
+	}
 	return end;
 }
 
@@ -437,7 +440,8 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		if (now == seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
-		if (!crashed && switch_started (ring, seen, now)) {
+		if (!crashed && (trace_armed || config_enabled (CONFIG_TITLE_SWITCH_LOG))
+		    && switch_started (ring, seen, now)) {
 			if (trace_armed) {
 				trace_armed = 0;
 				seen = trace_display (ring, now);

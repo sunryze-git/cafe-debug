@@ -209,7 +209,8 @@ gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
 gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
 gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/demangle.c" -o "$out/render-test"
 gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
-for test in server bsp led screen render demangle; do "$out/$test-test"; done
+gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
+for test in server bsp led screen render demangle config; do "$out/$test-test"; done
 ```
 
 `screen-test.c` includes `screen.c`, which needs `build/agent/fonts_blob.h`, so run
@@ -224,6 +225,7 @@ checks it as an invalid memory access report.
 | `screen-test.c` | POWER and EJECT handling after a crash |
 | `render-test.c` | Crash cause classification |
 | `demangle-test.c` | The C demangler |
+| `config-test.c` | Parsing `agent.cfg`, defaults without it, and the retries of `/dev/fsa` |
 
 `scripts/test-memory-target.py` is a test against a real console: it uploads `memory-target.wuhb` with
 the external `wiiload` tool, then compares agent reads with the known pattern. It needs a console and is

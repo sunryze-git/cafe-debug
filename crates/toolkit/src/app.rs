@@ -2846,6 +2846,7 @@ impl Toolkit {
                     LedState::Starting => "Starting",
                     LedState::Alternating => "Alternating blue and red",
                     LedState::Failed => "Stopped after an error",
+                    LedState::Disabled => "Off in agent.cfg",
                 };
                 diagnostics
                     .child(Self::fact("Crash LED", label))

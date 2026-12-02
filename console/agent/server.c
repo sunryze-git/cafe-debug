@@ -2,6 +2,7 @@
  * that it keeps answering after the PowerPC crashed. */
 #include "server.h"
 #include "bsp.h"
+#include "config.h"
 #include "fsa.h"
 #include "mcp.h"
 #include "net.h"
@@ -1274,6 +1275,7 @@ static int prepare_client (int client)
 int server_run (void *argument)
 {
 	(void) argument;
+	config_load ();
 	net_open ();
 	for (;;) {
 		listener = open_listener ();
