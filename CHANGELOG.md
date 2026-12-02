@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### Added
 
 - `wiiu/cafe-debug/agent.cfg` on the SD card turns off the agent's crash screen, crash LED or system log
