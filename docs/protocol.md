@@ -38,7 +38,7 @@ length followed by that many bytes, with no terminator.
 | `0x05` ListSystemLogs | none | `0x85` | `u32` status, `u32` count, then per file: `u32` size, the 8-byte created and 8-byte modified words of the directory entry, and the name. At most 256 files |
 | `0x06` ReadSystemLog | `u32` offset, `u32` length (at most `0x10000`), name | `0x86` | `u32` status, then on status 0 the bytes read, fewer than asked at the end of the file |
 | `0x07` MemoryRegions | none | `0x87` | `u32` count, then per range: `u32` start, `u32` end (exclusive), `u32` read method (0 kernel read32, 1 MCP loads) |
-| `0x08` LedStatus | none | `0x88` | `u32` state (0 waiting, 1 starting, 2 alternating, 3 failed), `i32` last error, `u32` verified transitions, `u32` last verified LED byte (0 to 255) |
+| `0x08` LedStatus | none | `0x88` | `u32` state (0 waiting, 1 starting, 2 alternating, 3 failed, 4 disabled by `crash_led = off`), `i32` last error, `u32` verified transitions, `u32` last verified LED byte (0 to 255) |
 | `0x09` ListSd | `u32` offset, `u16` limit (must be 16), path | `0x89` | `u32` status, `u32` next offset (`0xffffffff` at the end), `u32` count (at most 16), then per entry: `u32` size, `u32` directory flag (0 or 1), name |
 | `0x0a` ReadSd | `u32` offset, `u32` length (at most `0x10000`), path | `0x8a` | `u32` status; on status 0, `u32` size of the whole file, then the bytes read, fewer at the end of the file |
 | `0x0b` ReadBsp | `u32` attribute ID | `0x8b` | `i32` BSP status; on status 0, the attribute's bytes (exactly its catalog size) |

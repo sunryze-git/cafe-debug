@@ -75,7 +75,7 @@ build_agent() {
         -Wall -Wextra -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -nostartfiles \
         -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" \
         "-DAGENT_BUILD_ID=\"$agent_build_id\"" -o "$agent_work/agent.elf" \
-        "$agent/screen.c" "$agent/server.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/bsp.c" "$agent/led.c" "$agent/render.c" \
+        "$agent/screen.c" "$agent/server.c" "$agent/config.c" "$agent/net.c" "$agent/shared.c" "$agent/fsa.c" "$agent/bsp.c" "$agent/led.c" "$agent/render.c" \
         "$agent_work/rust/armebv5te-mcp/release/libagent_rust.a" -Wl,--gc-sections,-u,rust_demangle,--defsym=demangle=rust_demangle
     arm-none-eabi-objcopy -O binary "$agent_work/agent.elf" "$agent_work/agent.bin"
     bin2h "$agent_work/agent.bin" "$agent_work/agent_blob.h" agent_blob

@@ -29,6 +29,10 @@ static int fake_read_error, fake_open_error, fake_close_directory;
 static int fake_allocation_error, fake_sd_mounts;
 Block block;
 volatile uint32_t crash_number, text_revision;
+
+void config_load (void)
+{
+}
 DisplayTrace display_trace;
 volatile uint32_t trace_revision, trace_armed;
 static const uint8_t fake_file_data[] = "abcdef";

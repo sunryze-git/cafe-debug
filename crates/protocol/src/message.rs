@@ -263,6 +263,8 @@ pub enum LedState {
     Starting,
     Alternating,
     Failed,
+    /// `crash_led` is off in the agent's `agent.cfg`
+    Disabled,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1081,6 +1083,7 @@ impl Message {
                     LedState::Starting => 1,
                     LedState::Alternating => 2,
                     LedState::Failed => 3,
+                    LedState::Disabled => 4,
                 }
                 .to_be_bytes()
                 .to_vec();
@@ -1299,6 +1302,7 @@ impl Message {
                     1 => LedState::Starting,
                     2 => LedState::Alternating,
                     3 => LedState::Failed,
+                    4 => LedState::Disabled,
                     _ => return Err(bad_payload(frame)),
                 };
 
@@ -1782,11 +1786,22 @@ mod tests {
             Message::LedStatus(status)
         );
 
+        let disabled = [vec![0, 0, 0, 4], vec![0; 12]].concat();
+        assert_eq!(
+            Message::from_frame(&Frame::new(0x88, disabled)).unwrap(),
+            Message::LedStatus(LedStatus {
+                state: LedState::Disabled,
+                last_error: 0,
+                transitions: 0,
+                value: 0,
+            })
+        );
+
         for payload in [
             vec![],
             vec![0; 15],
             vec![0; 17],
-            [vec![0, 0, 0, 4], vec![0; 12]].concat(),
+            [vec![0, 0, 0, 5], vec![0; 12]].concat(),
             [vec![0, 0, 0, 0], vec![0; 8], vec![0, 0, 1, 0]].concat(),
         ] {
             assert!(Message::from_frame(&Frame::new(0x88, payload)).is_err());

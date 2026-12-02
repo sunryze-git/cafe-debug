@@ -192,6 +192,7 @@ fn led(client: &mut Client) -> Result<(), String> {
         protocol::LedState::Starting => "starting",
         protocol::LedState::Alternating => "alternating",
         protocol::LedState::Failed => "failed",
+        protocol::LedState::Disabled => "disabled",
     };
 
     println!("state: {state}");

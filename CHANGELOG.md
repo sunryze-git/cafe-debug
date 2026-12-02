@@ -8,10 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `wiiu/cafe-debug/agent.cfg` on the SD card turns off the agent's crash screen, crash LED or system log
+  during title switches (`crash_screen`, `crash_led`, `title_switch_log`). Without it, all three stay
+  on. `LedStatus` reports state 4 when the crash LED is off.
+
 - `cafe-debug-<version>-agent-installer.wuhb`, also in the SD card zip under `wiiu/apps/`: run on the
   console, it downloads `00_mocha.rpx` from the latest stable release over HTTPS, checks it against
   `SHA256SUMS`, backs up the installed module, installs the new one and restarts the console.
 - Releases attach `cafe-debug-<version>-00_mocha.rpx` on its own.
+- A dark theme for the desktop app. Settings chooses Light, Dark or System, which follows the
+  desktop.
+- An accent colour picker in the desktop app's Settings, with eight colours in place of the default
+  cyan.
 
 ### Changed
 
