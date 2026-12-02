@@ -11,7 +11,8 @@
 
 From [Releases](https://github.com/sunryze-git/cafe-debug/releases), get:
 
-- `cafe-debug-<version>-linux-x86_64.tar.gz`: the PC programs
+- `cafe-debug-<version>-linux-x86_64.tar.gz` or `cafe-debug-<version>-windows-x86_64.zip`: the PC
+  programs
 - `cafe-debug-<version>-sd-card.zip`: the files for the SD card
 - `SHA256SUMS`
 
@@ -22,7 +23,10 @@ sha256sum --check SHA256SUMS
 tar xf cafe-debug-*-linux-x86_64.tar.gz
 ```
 
-Keep the `agent-update/` and `wii-mode/` folders next to `cafe-debug-toolkit`. The app needs them.
+On Windows, check the zip with `certutil -hashfile <file> SHA256` against `SHA256SUMS` and extract it.
+
+Keep the `agent-update/` and `wii-mode/` folders next to `cafe-debug-toolkit` (`cafe-debug-toolkit.exe`
+on Windows). The app needs them.
 
 ## 2. Set up the SD card
 

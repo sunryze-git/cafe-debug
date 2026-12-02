@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   console, it downloads `00_mocha.rpx` from the latest stable release over HTTPS, checks it against
   `SHA256SUMS`, backs up the installed module, installs the new one and restarts the console.
 - Releases attach `cafe-debug-<version>-00_mocha.rpx` on its own.
+- Releases include `cafe-debug-<version>-windows-x86_64.zip` with the PC programs for Windows. The
+  desktop app opens without a console window there.
 - A dark theme for the desktop app. Settings chooses Light, Dark or System, which follows the
   desktop.
 - An accent colour picker in the desktop app's Settings, with eight colours in place of the default
