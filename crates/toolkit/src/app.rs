@@ -2081,13 +2081,8 @@ impl Toolkit {
                                         .hover(|style| {
                                             style
                                                 .text_color(theme::heading())
-<<<<<<< HEAD
-                                                .bg(gpui::rgb(0xe0f5fc))
-                                                .rounded(px(theme::LARGE_RADIUS))
-=======
                                                 .bg(theme::panel_hover())
-                                                .rounded(px(22.))
->>>>>>> origin/main
+                                                .rounded(px(theme::LARGE_RADIUS))
                                         })
                                         .tooltip(crate::widgets::tooltip(*description))
                                         .on_hover(|hovered, _, _| {
