@@ -15,6 +15,8 @@ pub struct Settings {
     pub auto_connect: bool,
     pub ui_sounds: bool,
     pub reduced_motion: bool,
+    pub appearance: crate::theme::Appearance,
+    pub accent: crate::theme::Accent,
     pub agent_installation: Option<String>,
     pub launch: crate::launch_view::LaunchPreferences,
     pub memory: crate::memory_view::MemoryPreferences,
@@ -31,6 +33,8 @@ impl Default for Settings {
             auto_connect: true,
             ui_sounds: true,
             reduced_motion: false,
+            appearance: Default::default(),
+            accent: Default::default(),
             agent_installation: None,
             launch: Default::default(),
             memory: Default::default(),
@@ -124,6 +128,8 @@ mod tests {
         assert!(settings.elf.is_empty());
         assert!(settings.ui_sounds);
         assert!(!settings.reduced_motion);
+        assert_eq!(settings.appearance, crate::theme::Appearance::System);
+        assert_eq!(settings.accent, crate::theme::Accent::Cyan);
     }
 
     #[test]
