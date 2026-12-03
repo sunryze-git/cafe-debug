@@ -28,7 +28,9 @@ use crate::run_view::{RunEvent, RunView};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::settings::{Settings, data_directory};
 use crate::text_field::{TextField, TextFieldEvent};
-use crate::widgets::{button, button_with, destructive, dimmed, primary_button, segment, segments};
+use crate::widgets::{
+    Pressed, button, button_with, destructive, dimmed, primary_button, segment, segments,
+};
 use crate::{sound, system_assets, system_ui, theme};
 
 /// The narrowest a dashboard panel gets before the panels stack
@@ -1922,6 +1924,7 @@ impl Toolkit {
                                             .child(self.settings.console.clone()),
                                     ),
                             )
+                            .pressed(self.console_menu_open)
                             .max_w(px(360.))
                             .overflow_hidden()
                             .on_mouse_down(
@@ -2231,9 +2234,7 @@ impl Toolkit {
             .bg(gpui::Hsla::from(theme::panel()).opacity(0.96))
             .child(
                 button("system-home", "Home")
-                    .when(self.menu_open, |button| {
-                        button.border_color(theme::heading())
-                    })
+                    .pressed(self.menu_open)
                     .on_click(cx.listener(|view, _, _, cx| view.show_menu(cx))),
             )
             .child(
@@ -2246,6 +2247,7 @@ impl Toolkit {
                             .enumerate()
                             .map(|(index, (tab, label, description))| {
                                 let tab = *tab;
+                                let selected = !self.menu_open && self.tab.area() == tab;
                                 div()
                                     .id(("system-shortcut", index))
                                     .cursor_pointer()
@@ -2258,14 +2260,19 @@ impl Toolkit {
                                     .gap_1()
                                     .rounded(px(theme::PANEL_RADIUS))
                                     .border_2()
-                                    .border_color(if !self.menu_open && self.tab.area() == tab {
+                                    .border_color(if selected {
                                         theme::heading()
                                     } else {
                                         gpui::rgba(0x00000000)
                                     })
+                                    .when(selected, |tile| tile.bg(theme::panel_hover()))
                                     .hover(|style| style.bg(theme::panel_hover()))
                                     .text_size(px(12.))
-                                    .text_color(theme::text())
+                                    .text_color(if selected {
+                                        theme::heading()
+                                    } else {
+                                        theme::text()
+                                    })
                                     .tooltip(crate::widgets::tooltip(format!(
                                         "{description} (Ctrl+{})",
                                         index + 1
@@ -2287,9 +2294,7 @@ impl Toolkit {
             )
             .child(
                 button("system-settings", "Settings")
-                    .when(!self.menu_open && self.tab == Tab::Settings, |button| {
-                        button.border_color(theme::heading())
-                    })
+                    .pressed(!self.menu_open && self.tab == Tab::Settings)
                     .tooltip(crate::widgets::tooltip(
                         "Appearance, audio and folders (Ctrl+,)",
                     ))
