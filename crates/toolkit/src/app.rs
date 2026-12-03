@@ -289,6 +289,10 @@ pub struct Toolkit {
     agent_update_target: Option<String>,
     view_generation: u64,
     overview_scroll: ScrollHandle,
+    preferences_scrollbar: Scrollbar,
+    preferences_scroll: ScrollHandle,
+    picker_scrollbar: Scrollbar,
+    picker_scroll: ScrollHandle,
     overview_scrollbar: Scrollbar,
     address: Entity<TextField>,
     elf: Entity<TextField>,
@@ -1030,10 +1034,16 @@ impl Toolkit {
         .detach();
 
         let overview_scroll = ScrollHandle::new();
+        let preferences_scroll = ScrollHandle::new();
+        let picker_scroll = ScrollHandle::new();
 
         Toolkit {
             overview_scrollbar: Scrollbar::new(Scrolled::Area(overview_scroll.clone())),
             overview_scroll,
+            preferences_scrollbar: Scrollbar::new(Scrolled::Area(preferences_scroll.clone())),
+            preferences_scroll,
+            picker_scrollbar: Scrollbar::new(Scrolled::Area(picker_scroll.clone())),
+            picker_scroll,
             backdrop: cx.new(|_| system_ui::Backdrop::default()),
             focus: cx.focus_handle(),
             connection,
@@ -1392,9 +1402,10 @@ impl Toolkit {
         let intro = "Connect to a console to open the toolkit. Your Wii U must be on with the agent running.";
         let empty = "Consoles you have connected to are listed here.";
 
-        div()
+        let content = div()
             .id("console-picker")
             .size_full()
+            .track_scroll(&self.picker_scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1469,7 +1480,13 @@ impl Toolkit {
                                 },
                             )),
                     ),
-            )
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .child(self.picker_scrollbar.element())
     }
 
     fn picker_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2555,10 +2572,12 @@ impl Toolkit {
         let no_audio = "No audio output is available. Check your system sound settings.";
         let assets_hint = "Choose a folder that holds CafeStd.ttf or Wii U menu sounds. An imported font takes effect after you restart the toolkit.";
 
-        div()
+        let content = div()
             .id("toolkit-preferences")
             .size_full()
+            .track_scroll(&self.preferences_scroll)
             .overflow_y_scroll()
+            .pr_4()
             .flex()
             .flex_col()
             .gap_4()
@@ -2632,7 +2651,13 @@ impl Toolkit {
                             cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root())),
                         ),
                     )),
-            )
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .child(self.preferences_scrollbar.element())
     }
 
     fn fact(label: &str, value: impl Into<String>) -> Div {
