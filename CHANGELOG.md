@@ -30,6 +30,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   has the same edge and shadow, text fields match the button height, and dimmed buttons no longer react
   to the pointer. Connect is the Dashboard's main action while disconnected, Monitor has one main action,
   and the reset dialog eases in like the other dialogs.
+- Desktop app controls have a hard lower edge instead of a blurred shadow, dimmed buttons sit flat,
+  secondary text and panel edges are darker, the dotted backdrop is fainter and large values use a medium
+  weight.
+- Small text in the desktop app is sharper: it raises GPUI's text contrast to 2.5, and
+  `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST` still overrides it.
+- Settings has a Text size choice, Standard, Large or Larger, for body text, labels and descriptions.
+  Large, the new default, is 1 px larger than before.
+- Settings opened from the console picker is the same page as in the app, with **Back** where **Home**
+  sits, and spans the window in both.
+- Off/On switches in Settings slide their thumb to the new side instead of snapping.
 - **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
   or fetching.
 - Memory's results, such as a find or a saved snapshot, no longer show in the error colour.

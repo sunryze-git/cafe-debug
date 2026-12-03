@@ -1048,7 +1048,7 @@ impl Render for MemoryView {
                 div()
                     .flex()
                     .gap_3()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(state),
             );
@@ -1061,7 +1061,7 @@ impl Render for MemoryView {
             };
             content = content.child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(tint)
                     .child(text.clone()),
             );
@@ -1077,7 +1077,7 @@ impl Render for MemoryView {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child("Saved addresses"),
                         )
@@ -1123,7 +1123,7 @@ impl Render for MemoryView {
             );
             content = content.child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(description),
             );
@@ -1131,7 +1131,7 @@ impl Render for MemoryView {
             let tools_note = "Enter IOSU addresses only. Which ranges can be read depends on the agent and on the console's state.";
             content = content.child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(tools_note),
             );
@@ -1192,7 +1192,7 @@ impl Render for MemoryView {
         } else if self.dump.is_some() {
             content = content.child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child("Click a byte in the dump to inspect its values."),
             );

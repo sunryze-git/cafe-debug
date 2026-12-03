@@ -22,7 +22,7 @@ panels, tooltips, fields, empty states) and `scrollbar.rs`.
 | Panels and controls | `#ffffff` | `#232d32` |
 | Hover surface | `#e4f6fb` | `#1e3e48` |
 | Primary text | `#34434a` | `#cbd7db` |
-| Secondary text | `#697b82` | `#8d9fa6` |
+| Secondary text | `#586a71` | `#9cafb6` |
 | Selection outline | `#35b6d1` | `#3fc0db` |
 | Active text | `#0089aa` | `#4fcbe6` |
 | Primary action fill | `#1e9dbb` to `#0a7896` | `#1e9dbb` to `#0a7896` |
@@ -43,6 +43,10 @@ prints a diagnostic on stderr. A user-supplied `CafeStd.ttf` can replace the int
 ([toolkit.md](toolkit.md#settings)); it does not change the data font or the console crash
 screen's Spleen fonts.
 
+Body text is 15 px and secondary text 13 px at the default Large text size. Settings' Text size moves
+both 1 px down (Standard) or up (Larger). Titles, dialogs, the dock and the fixed-width data font keep
+their sizes, since lists of data rows have fixed heights.
+
 ## Navigation and motion
 
 Home uses a three-column grid for Dashboard, Launch, Terminal, Inspect, Files and History. The same six
@@ -59,6 +63,7 @@ confirms. The dialog fades and moves in over 180 ms while its backdrop fades in.
 
 Workspace transitions fade and move 12 px over 180 ms with cubic easing. Panels that open, the console
 menu, notices and the compact switch between a list and its detail fade and move 6 px over the same time.
+An Off/On switch's thumb slides to its new side over the same time.
 Turning Animations off in Settings skips them all and replaces the connection ring with a static
 indicator. There is no continuous
 decorative animation.
@@ -67,13 +72,14 @@ decorative animation.
 
 Each view has at most one primary action, drawn with a filled cyan face and white text, such as Connect,
 Launch a program, Run and wait, Read, Browse SD card, Open crash log or Jump to latest. Other actions keep
-the white beveled face.
+the white beveled face. A control's raised edge is a hard 2 px lower edge, not a blurred shadow, and a
+dimmed control loses it and sits flat. Hover and press change colour without changing the edge.
 
 Choices between pages or subviews use a segmented control: a sunken track whose selected item is a
 raised white segment. It is used for the Launch and Inspect subviews, History pages, Files storage
 locations, Monitor graph metrics, performance pages and frame budgets, Crash's parsed and raw
-views, Run results' artifacts and the Terminal's time column. Off/On settings use the same control with
-two segments. Filter chips stay chips.
+views, Run results' artifacts and the Terminal's time column. Off/On settings use a switch with the same
+track, whose raised thumb slides to the chosen side. Filter chips stay chips.
 
 A button that opens a panel or switches a mode on, such as Filters, Run options or Compare, is drawn
 pressed in while it is on. The selected row of a list keeps an accent outline, so it stays distinct from
@@ -88,7 +94,9 @@ Dashboard shows its Console, Console controls, Agent details and Capture activit
 which stack when a column would be narrower than 360 pixels. Run results and History switch from
 side-by-side lists and details to a list first, with a back button in the detail view, at compact
 widths. Launch keeps its actions outside the scrolling form, and at widths of 1000 pixels or less its
-status panel stacks below the form. Home and the dock fit an 800 by 600 window.
+status panel stacks below the form. Home and the dock fit an 800 by 600 window. Settings spans the window like the other
+workspaces. Opened from the console picker, it is the same page, with Back in place of Home and no dock in the
+bottom bar.
 
 Notices have a Dismiss action. Controls that need a connection, captured bytes or a saved snapshot are
 dimmed until they can act, and a dimmed button does not react to the pointer. Files has no write controls, since storage access is read-only.
@@ -121,6 +129,9 @@ and at a compact window size. Fix what fails, or say in the pull request why it 
    instead of abrupt snaps or linear fades, and turning Animations off in Settings skips them.
 
 ## Rendering
+
+GPUI does not hint glyphs on Linux, so the app raises its grayscale text contrast from 1.0 to 2.5, which
+sharpens small dark text on light surfaces. Setting `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST` overrides it.
 
 The dotted backdrop is rasterized into a cache rounded up to 256 physical pixels in each dimension.
 Small resizes reuse the same image without stretching the pattern; growing past the cache or changing the

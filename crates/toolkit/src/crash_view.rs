@@ -455,7 +455,7 @@ fn header_text(shown: &Shown) -> Div {
     if !detail.is_empty() {
         block = block.child(
             data()
-                .text_size(px(theme::BODY_SIZE + 4.))
+                .text_size(px(theme::body_size() + 4.))
                 .text_color(theme::value())
                 .child(detail),
         );
@@ -662,7 +662,7 @@ impl Render for CrashView {
             let status = self.action_status.as_ref().map(|(text, failed)| {
                 div()
                     .id("crash-action-status")
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(if *failed {
                         theme::nose()
                     } else {
@@ -768,7 +768,7 @@ impl Render for CrashView {
         let status = self.action_status.as_ref().map(|(text, failed)| {
             div()
                 .id("crash-action-status")
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(if *failed {
                     theme::nose()
                 } else {

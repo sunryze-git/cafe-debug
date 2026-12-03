@@ -761,7 +761,7 @@ impl RunView {
             )
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::text())
                     .overflow_hidden()
                     .child(if record.program.is_empty() {
@@ -966,7 +966,7 @@ impl RunView {
                     .flex_wrap()
                     .gap_x_5()
                     .gap_y_1()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .child(fact("Console", record.console.clone()))
                     .child(fact("Wait for", record.until.clone()))
                     .child(fact("Elapsed", format_duration(record.elapsed_ms)))
@@ -989,7 +989,7 @@ impl RunView {
                     div()
                         .id("run-match-line")
                         .text_color(theme::mint())
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .tooltip(tooltip(line.clone()))
                         .child(format!("Matched: {}", middle_truncate(line, 100))),
                 )
@@ -1203,7 +1203,7 @@ impl Render for RunView {
             .when(self.errors > 0 || self.truncated, |view| {
                 view.child(
                     div()
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .text_color(theme::value())
                         .child(message),
                 )

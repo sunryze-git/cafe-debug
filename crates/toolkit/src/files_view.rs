@@ -714,13 +714,13 @@ impl Render for FilesView {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(theme::BODY_SIZE + 2.))
+                        .text_size(px(theme::body_size() + 2.))
                         .text_color(theme::text())
                         .child(heading),
                 )
                 .child(
                     div()
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .text_color(theme::muted())
                         .child(detail),
                 )
@@ -748,7 +748,7 @@ impl Render for FilesView {
                         .gap_3()
                         .px_3()
                         .h(px(36.))
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .text_color(theme::muted())
                         .child(div().flex_none().w(px(TYPE_WIDTH)).child("Type"))
                         .child(div().flex_1().child("Name"))
@@ -767,7 +767,7 @@ impl Render for FilesView {
             .child(div().flex().child(mounts))
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(storage_note),
             )
@@ -850,7 +850,7 @@ impl Render for FilesView {
             })
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(if self.changeable() {
                         "Changes on the SD card cannot be undone. Downloads are saved on your computer."
