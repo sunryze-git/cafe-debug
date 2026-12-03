@@ -274,6 +274,8 @@ pub struct Toolkit {
     console_picker_open: bool,
     /// Settings opened from the console picker, before any connection
     picker_settings_open: bool,
+    /// Set while the picker was opened from the app: whether Back reconnects to the console it left
+    picker_return: Option<bool>,
     console_menu_open: bool,
     /// Where the press that last closed the console menu was, so the same press on its button does
     /// not open it again
@@ -435,6 +437,7 @@ impl Toolkit {
         self.state = State::Connecting;
         self.console_picker_open = false;
         self.picker_settings_open = false;
+        self.picker_return = None;
         self.connection_dialog_open = true;
         sound::set_waiting(true);
         sound::play(sound::Cue::Dialog);
@@ -483,12 +486,34 @@ impl Toolkit {
         }
 
         self.activity = None;
+        self.picker_return = Some(self.state != State::Paused);
         self.pause_connection(cx);
         self.console_picker_open = true;
         self.menu_open = true;
         self.focus_workspace = true;
         self.sync_monitor(cx);
         cx.notify();
+    }
+
+    /// Leaves the picker for the app it was opened from, reconnecting if it was connected
+    fn leave_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(reconnect) = self.picker_return.take() else {
+            return;
+        };
+
+        sound::play(sound::Cue::Back);
+        if reconnect {
+            let console = self.settings.console.clone();
+            self.address
+                .update(cx, |field, cx| field.set_text(&console, cx));
+            self.connect(cx);
+        } else {
+            self.console_picker_open = false;
+            self.view_generation = self.view_generation.wrapping_add(1);
+            self.focus_workspace = true;
+            self.sync_monitor(cx);
+            cx.notify();
+        }
     }
 
     fn pause_connection(&mut self, cx: &mut Context<Self>) {
@@ -1027,6 +1052,7 @@ impl Toolkit {
             connection_dialog_open: false,
             console_picker_open: true,
             picker_settings_open: false,
+            picker_return: None,
             console_menu_open: false,
             console_menu_dismissed: None,
             activity: None,
@@ -1380,9 +1406,20 @@ impl Toolkit {
                             .gap_4()
                             .child(
                                 div()
-                                    .text_size(px(30.))
-                                    .text_color(theme::heading())
-                                    .child("Choose your Wii U"),
+                                    .flex()
+                                    .items_center()
+                                    .gap_4()
+                                    .when(self.picker_return.is_some(), |row| {
+                                        row.child(button("console-picker-back", "Back").on_click(
+                                            cx.listener(|view, _, _, cx| view.leave_picker(cx)),
+                                        ))
+                                    })
+                                    .child(
+                                        div()
+                                            .text_size(px(30.))
+                                            .text_color(theme::heading())
+                                            .child("Choose your Wii U"),
+                                    ),
                             )
                             .child(button("console-picker-settings", "Settings").on_click(
                                 cx.listener(|view, _, _, cx| view.set_picker_settings(true, cx)),
@@ -3117,6 +3154,7 @@ impl Render for Toolkit {
                             view.set_picker_settings(false, cx)
                         }
                         "enter" if !view.picker_settings_open => view.connect(cx),
+                        "escape" => view.leave_picker(cx),
                         _ => {}
                     }
                     return;

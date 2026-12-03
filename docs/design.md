@@ -50,7 +50,8 @@ areas stay visible in a labeled dock. Launch groups New run and Run results; Ins
 Monitor; History groups Crash report, Crashes, Sessions and Console archive. The selected subview is
 remembered while switching areas. Escape returns to the grid, Ctrl+1 through Ctrl+6 select an area,
 Ctrl+Tab cycles its subviews, and Ctrl+, opens Settings. The header's connection button opens a menu with
-recent consoles, Change console, Disconnect and Open dashboard.
+recent consoles, Change console, Disconnect and Open dashboard. Change console opens the console picker
+with a Back button, which Escape also triggers, that returns to the console it left.
 
 Confirmations use a rounded white dialog above a dimmed backdrop. Pointer input and workspace shortcuts
 below it are blocked while it is open. Escape or Enter cancels; only the dialog's explicit action button

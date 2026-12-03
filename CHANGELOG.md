@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   controller's performance counters (`ddr_counters`, `ddrperf/ctr_val`).
 - The desktop app's Settings opens from the console picker, before connecting to a console, with its
   **Settings** button or Ctrl+,.
+- The console picker has a **Back** button, also Esc, when opened from the app: it reconnects to the
+  console it left, or returns to the app if that console was disconnected.
+
 ### Changed
 
 - Desktop app controls follow the UI self-review checklist: Off/On settings are two-segment switches,
