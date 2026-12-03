@@ -52,6 +52,12 @@ struct Dump {
     bytes: Vec<u8>,
 }
 
+/// The line under the controls: what the last action did, or why it failed
+enum Message {
+    Info(String),
+    Error(String),
+}
+
 pub struct MemoryView {
     connection: Connection,
     address: Entity<TextField>,
@@ -70,7 +76,7 @@ pub struct MemoryView {
     tools_expanded: bool,
     request_id: u64,
     pending_id: Option<u64>,
-    message: Option<String>,
+    message: Option<Message>,
     find_match: Option<Range<usize>>,
     scroll: UniformListScrollHandle,
     scrollbar: Scrollbar,
@@ -420,7 +426,7 @@ impl MemoryView {
             match parse_range(self.address.read(cx).text(), self.length.read(cx).text()) {
                 Ok(range) => range,
                 Err(error) => {
-                    self.message = Some(error);
+                    self.message = Some(Message::Error(error));
                     cx.notify();
                     return;
                 }
@@ -433,9 +439,9 @@ impl MemoryView {
         };
 
         if !valid_bookmark(&bookmark) {
-            self.message = Some(format!(
+            self.message = Some(Message::Error(format!(
                 "Use a bookmark name of 1 to {MAX_BOOKMARK_LABEL_CHARS} printable characters"
-            ));
+            )));
             cx.notify();
             return;
         }
@@ -449,12 +455,14 @@ impl MemoryView {
         } else if self.bookmarks.len() < MAX_BOOKMARKS {
             self.bookmarks.push(bookmark);
         } else {
-            self.message = Some(format!("You can save up to {MAX_BOOKMARKS} addresses"));
+            self.message = Some(Message::Error(format!(
+                "You can save up to {MAX_BOOKMARKS} addresses"
+            )));
             cx.notify();
             return;
         }
 
-        self.message = Some("Address saved".into());
+        self.message = Some(Message::Info("Address saved".into()));
         self.emit_preferences_changed(cx);
         cx.notify();
     }
@@ -469,7 +477,9 @@ impl MemoryView {
         });
 
         self.inspect_offset = None;
-        self.message = Some("Bookmark address filled in. Choose Read to fetch its bytes.".into());
+        self.message = Some(Message::Info(
+            "Bookmark address filled in. Choose Read to fetch its bytes.".into(),
+        ));
         cx.notify();
     }
 
@@ -521,7 +531,9 @@ impl MemoryView {
                     .as_ref()
                     .is_some_and(|regions| !range_in_regions(address, length, regions))
                 {
-                    self.message = Some("The agent does not allow reads from that range".into());
+                    self.message = Some(Message::Error(
+                        "The agent does not allow reads from that range".into(),
+                    ));
                 } else {
                     self.request_id = self.request_id.wrapping_add(1);
                     self.pending_id = Some(self.request_id);
@@ -533,7 +545,7 @@ impl MemoryView {
                     self.message = None;
                 }
             }
-            Err(message) => self.message = Some(message),
+            Err(message) => self.message = Some(Message::Error(message)),
         }
 
         cx.notify();
@@ -566,7 +578,7 @@ impl MemoryView {
                 self.inspect_offset = None;
                 self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
             }
-            Err(message) => self.message = Some(message),
+            Err(message) => self.message = Some(Message::Error(message)),
         }
         cx.notify();
     }
@@ -579,14 +591,14 @@ impl MemoryView {
         } {
             Ok(pattern) => pattern,
             Err(message) => {
-                self.message = Some(message);
+                self.message = Some(Message::Error(message));
                 cx.notify();
                 return;
             }
         };
 
         let Some(dump) = &self.dump else {
-            self.message = Some("Read a range before searching".into());
+            self.message = Some(Message::Error("Read a range before searching".into()));
             cx.notify();
             return;
         };
@@ -597,12 +609,12 @@ impl MemoryView {
         if let Some(found) = &self.find_match {
             self.scroll
                 .scroll_to_item(found.start / BYTES_PER_ROW, gpui::ScrollStrategy::Center);
-            self.message = Some(format!(
+            self.message = Some(Message::Info(format!(
                 "Found at 0x{:08x}",
                 u64::from(dump.address) + found.start as u64
-            ));
+            )));
         } else {
-            self.message = Some("No match in this read range".into());
+            self.message = Some(Message::Info("No match in this read range".into()));
         }
 
         cx.notify();
@@ -621,7 +633,9 @@ impl MemoryView {
 
         let next = i64::from(address) + direction * i64::from(length);
         if !(0..=i64::from(u32::MAX)).contains(&next) {
-            self.message = Some("This is the last page of the readable region".into());
+            self.message = Some(Message::Info(
+                "This is the last page of the readable region".into(),
+            ));
             cx.notify();
             return;
         }
@@ -638,7 +652,9 @@ impl MemoryView {
                 next >= region.start
                     && u64::from(next) + u64::from(length) <= u64::from(region.end_exclusive)
             }) {
-                self.message = Some("This is the last page of the readable region".into());
+                self.message = Some(Message::Info(
+                    "This is the last page of the readable region".into(),
+                ));
                 cx.notify();
                 return;
             }
@@ -656,7 +672,9 @@ impl MemoryView {
                 bytes: dump.bytes.clone(),
             });
             self.compare_enabled = true;
-            self.message = Some("Snapshot saved. Read again to compare changes.".into());
+            self.message = Some(Message::Info(
+                "Snapshot saved. Read again to compare changes.".into(),
+            ));
             cx.notify();
         }
     }
@@ -689,9 +707,12 @@ impl MemoryView {
                     .background_executor()
                     .spawn(async move { write_new_file(&path_for_write, &bytes) })
                     .await;
-                let message = result
-                    .map(|()| format!("Exported {length} bytes to {}", path.display()))
-                    .unwrap_or_else(|error| error);
+                let message = match result {
+                    Ok(()) => {
+                        Message::Info(format!("Exported {length} bytes to {}", path.display()))
+                    }
+                    Err(error) => Message::Error(error),
+                };
 
                 let _ = this.update(cx, |view, cx| {
                     view.message = Some(message);
@@ -700,7 +721,7 @@ impl MemoryView {
             }
             Ok(Ok(None)) => {}
             Ok(Err(error)) => {
-                let message = format!("Could not open save dialog: {error}");
+                let message = Message::Error(format!("Could not open save dialog: {error}"));
                 let _ = this.update(cx, |view, cx| {
                     view.message = Some(message);
                     cx.notify();
@@ -1021,11 +1042,15 @@ impl Render for MemoryView {
         }
 
         if let Some(message) = &self.message {
+            let (text, tint) = match message {
+                Message::Info(text) => (text, theme::muted()),
+                Message::Error(text) => (text, theme::nose()),
+            };
             content = content.child(
                 div()
                     .text_size(px(theme::SMALL_SIZE))
-                    .text_color(theme::nose())
-                    .child(message.clone()),
+                    .text_color(tint)
+                    .child(text.clone()),
             );
         }
 

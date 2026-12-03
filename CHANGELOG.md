@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the reset dialog eases in like the other dialogs.
 - **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
   or fetching.
+- Memory's results, such as a find or a saved snapshot, no longer show in the error colour.
 
 ## [0.4.0] - 2026-12-02
 
