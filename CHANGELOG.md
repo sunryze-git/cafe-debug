@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `bsp read` reads the RTC's power-on and power-off timers and their flags (`wake_timer`,
   `wake_timer_enabled`, `woke_by_timer`, `off_timer`, `off_timer_enabled`) and the memory
   controller's performance counters (`ddr_counters`, `ddrperf/ctr_val`).
+- The desktop app's Settings opens from the console picker, before connecting to a console, with its
+  **Settings** button or Ctrl+,.
 
 ## [0.4.0] - 2026-12-02
 
