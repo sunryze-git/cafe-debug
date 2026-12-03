@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   firmware-update mode.
 - `cafe-debug bsp fan 0|1` sets `GPIO/FanSpeed`, the fan control `bsp read fan_mode` reports
   (`SetFanMode` request). Which value is fast is not established yet.
+- `bsp read` reads `rtc_sram` (`RTC/RTC_SRAM`), `system_error` (`SMC/SystemError`) and
+  `drh_reset_support` (`CCRH/Summary`). The desktop app and the MCP server list them too.
+- `bsp read` reads the RTC's power-on and power-off timers and their flags (`wake_timer`,
+  `wake_timer_enabled`, `woke_by_timer`, `off_timer`, `off_timer_enabled`) and the memory
+  controller's performance counters (`ddr_counters`, `ddrperf/ctr_val`).
 
 ## [0.4.0] - 2026-12-02
 

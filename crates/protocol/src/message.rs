@@ -153,10 +153,19 @@ pub enum BspAttribute {
     FanMode = 18,
     FanPower = 19,
     PowerFailureState = 20,
+    RtcSram = 21,
+    SystemError = 22,
+    DrhResetSupport = 23,
+    WakeTimer = 24,
+    WakeTimerEnabled = 25,
+    WokeByTimer = 26,
+    OffTimer = 27,
+    OffTimerEnabled = 28,
+    DdrCounters = 29,
 }
 
 impl BspAttribute {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 29] = [
         Self::BoardRevision,
         Self::AsicRevision,
         Self::DevicePresence,
@@ -177,6 +186,15 @@ impl BspAttribute {
         Self::FanMode,
         Self::FanPower,
         Self::PowerFailureState,
+        Self::RtcSram,
+        Self::SystemError,
+        Self::DrhResetSupport,
+        Self::WakeTimer,
+        Self::WakeTimerEnabled,
+        Self::WokeByTimer,
+        Self::OffTimer,
+        Self::OffTimerEnabled,
+        Self::DdrCounters,
     ];
 
     pub const fn id(self) -> u32 {
@@ -205,6 +223,15 @@ impl BspAttribute {
             Self::FanMode => "fan_mode",
             Self::FanPower => "fan_power",
             Self::PowerFailureState => "power_failure_state",
+            Self::RtcSram => "rtc_sram",
+            Self::SystemError => "system_error",
+            Self::DrhResetSupport => "drh_reset_support",
+            Self::WakeTimer => "wake_timer",
+            Self::WakeTimerEnabled => "wake_timer_enabled",
+            Self::WokeByTimer => "woke_by_timer",
+            Self::OffTimer => "off_timer",
+            Self::OffTimerEnabled => "off_timer_enabled",
+            Self::DdrCounters => "ddr_counters",
         }
     }
 
@@ -230,6 +257,15 @@ impl BspAttribute {
             Self::FanMode => "GPIO/FanSpeed",
             Self::FanPower => "GPIO/FanPower",
             Self::PowerFailureState => "SMC/PowerFailureState",
+            Self::RtcSram => "RTC/RTC_SRAM",
+            Self::SystemError => "SMC/SystemError",
+            Self::DrhResetSupport => "CCRH/Summary",
+            Self::WakeTimer => "RTC/ONTMR_SET",
+            Self::WakeTimerEnabled => "RTC/ONTMR_EN",
+            Self::WokeByTimer => "RTC/PONTMR_DTCT",
+            Self::OffTimer => "RTC/OFFTMR_SET",
+            Self::OffTimerEnabled => "RTC/OFFTMR_EN",
+            Self::DdrCounters => "ddrperf/ctr_val",
         }
     }
 
@@ -242,7 +278,13 @@ impl BspAttribute {
             | Self::CpuUtil
             | Self::RtcRevision
             | Self::RtcCounter
-            | Self::RtcLowBattery => 4,
+            | Self::RtcLowBattery
+            | Self::DrhResetSupport
+            | Self::WakeTimer
+            | Self::WakeTimerEnabled
+            | Self::WokeByTimer
+            | Self::OffTimer
+            | Self::OffTimerEnabled => 4,
             Self::IopClock => 8,
             Self::SmcRevision | Self::NotificationLed | Self::PowerFailureState => 1,
             Self::PpcSummary => 16,
@@ -250,6 +292,8 @@ impl BspAttribute {
             Self::OsVersion => 148,
             Self::SystemClock => 8,
             Self::FanMode | Self::FanPower => 4,
+            Self::RtcSram | Self::DdrCounters => 64,
+            Self::SystemError => 8,
         }
     }
 
@@ -2211,9 +2255,18 @@ mod tests {
             (18, "fan_mode", "GPIO/FanSpeed", 4),
             (19, "fan_power", "GPIO/FanPower", 4),
             (20, "power_failure_state", "SMC/PowerFailureState", 1),
+            (21, "rtc_sram", "RTC/RTC_SRAM", 64),
+            (22, "system_error", "SMC/SystemError", 8),
+            (23, "drh_reset_support", "CCRH/Summary", 4),
+            (24, "wake_timer", "RTC/ONTMR_SET", 4),
+            (25, "wake_timer_enabled", "RTC/ONTMR_EN", 4),
+            (26, "woke_by_timer", "RTC/PONTMR_DTCT", 4),
+            (27, "off_timer", "RTC/OFFTMR_SET", 4),
+            (28, "off_timer_enabled", "RTC/OFFTMR_EN", 4),
+            (29, "ddr_counters", "ddrperf/ctr_val", 64),
         ];
 
-        assert_eq!(BspAttribute::ALL.len(), 20);
+        assert_eq!(BspAttribute::ALL.len(), 29);
 
         for (id, name, entity, size) in expected {
             let attribute = BspAttribute::from_name(name).unwrap();
