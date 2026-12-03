@@ -11,7 +11,7 @@ use history::{ArchiveCrash, SessionInfo, Stamp, Store, StoredCrash};
 use crate::connection::ArchiveUpdate;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::theme;
-use crate::widgets::{Card, button, chip, empty_state, tooltip};
+use crate::widgets::{Card, button, chip, dimmed, empty_state, primary_button, tooltip};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 const SESSION_ROW_HEIGHT: f32 = 52.;
@@ -203,7 +203,7 @@ impl HistoryView {
         }
     }
 
-    /// The fetch needs a connection, so the button is there only while there is one
+    /// The fetch needs a connection, so the button is dimmed without one
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         if self.connected != connected {
             self.connected = connected;
@@ -717,11 +717,15 @@ impl HistoryView {
             .flex_none()
             .items_center()
             .gap_3()
-            .when(self.connected && !fetching, |bar| {
-                bar.child(
-                    button("fetch-archive", label)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::FetchArchive))),
-                )
+            .child({
+                let fetch = primary_button("fetch-archive", label);
+                if !self.connected {
+                    dimmed(fetch).tooltip(tooltip("Connect to a console to fetch its archive."))
+                } else if fetching {
+                    dimmed(fetch)
+                } else {
+                    fetch.on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::FetchArchive)))
+                }
             })
             .children(self.fetch_status())
             .child(div().flex_1())

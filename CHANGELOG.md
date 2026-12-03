@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   has the same edge and shadow, text fields match the button height, and dimmed buttons no longer react
   to the pointer. Connect is the Dashboard's main action while disconnected, Monitor has one main action,
   and the reset dialog eases in like the other dialogs.
+- **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
+  or fetching.
 
 ## [0.4.0] - 2026-12-02
 
