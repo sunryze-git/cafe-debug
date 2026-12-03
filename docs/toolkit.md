@@ -30,7 +30,7 @@ Esc goes back to Home, Ctrl+Tab switches between tabs, and Ctrl+, opens Settings
 
 ![Dashboard](images/dashboard.png)
 
-Shows the connection, the agent's version and crash count, and whether logs are arriving.
+The Dashboard shows the connection, the agent's version and crash count, and whether logs are arriving.
 
 The console controls are **Reset**, **Power off**, **Start Wii Mode** and **Update agent**. Each one
 asks you to confirm first. Power off cuts power from IOSU and does not ask the running program to
@@ -68,9 +68,9 @@ Logs need TCP 7965 and UDP 4405 open on your PC (see [troubleshooting](install.m
 
 ![Memory viewer](images/memory.png)
 
-Reads up to 64 KiB of IOSU memory at a time. Click a byte to see it as different integer and float
-types. You can also search for hex or text, take a snapshot to highlight changed bytes, export to a
-file, and save up to 32 addresses.
+The viewer reads up to 64 KiB of IOSU memory at a time. Click a byte to see it as different integer
+and float types. You can also search for hex or text, take a snapshot to highlight changed bytes,
+export to a file, and save up to 32 addresses.
 
 Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readable.
 

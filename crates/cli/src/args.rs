@@ -22,15 +22,15 @@ commands:
                                  hex dump of console memory, or the raw bytes into FILE
   write <address> <hex bytes> [--yes]
                                  write 4 to 64 bytes (8 to 128 hex digits, whole words) into the
-                                 PowerPC application area, physical 0x50000000..0x90000000; prints
+                                 PowerPC application area, physical 0x50000000..0x90000000. Prints
                                  what it would write unless --yes is given, then the read-back
   threads [--start ADDR --end ADDR] [--context]
                                  find OSThreads (default range 0x50000000..0x90000000) and print
-                                 state, priority, entry point, stack and name; --context adds the
+                                 state, priority, entry point, stack and name. --context adds the
                                  saved srr0, lr and r1
   crash [--raw] [--elf FILE] [--file FILE]
-                                 the last crash: title, where, stack and registers; --raw prints the
-                                 syslog text, --elf adds source lines from the program's ELF, --file
+                                 the last crash: title, where, stack and registers. --raw prints the
+                                 syslog text. --elf adds source lines from the program's ELF. --file
                                  reads the text from FILE instead of the console
   restart                       restart the console
   archive list                   the files of the console's fatal log archive: name, size and the time
@@ -40,10 +40,10 @@ commands:
   sd list [path]                 list an SD card directory (default /vol/external01)
   sd get <path> <file>           read an SD card file into a new local file
   sd put <file> <path>           upload a local file below /vol/external01 and verify it by reading
-                                 it back; replaces an existing file
+                                 it back. It replaces an existing file
   sd rm <path>                   remove an SD card file or empty folder
-  sd mv <from> <to>              rename or move an SD card file or folder; fails if <to> exists
-  sd mkdir <path>                create an SD card folder; its parent must exist
+  sd mv <from> <to>              rename or move an SD card file or folder. It fails if <to> exists
+  sd mkdir <path>                create an SD card folder. Its parent must exist
   bsp list                       show the fixed BSP attribute catalog (offline)
   bsp read <name>                read one BSP attribute as raw bytes
   bsp led pulse <color> [ms|hold]
@@ -52,15 +52,15 @@ commands:
   bsp led restore <ticket>       restore the original LED byte of a queued or active pulse now
   bsp led status                 show the last LED pulse state
   bsp drh reset|hold|release     reset the GamePad radio host (DRH), hold it in reset, or release it
-  bsp fan 0|1                    set the fan control (`fan_mode`); which value is fast is not known
+  bsp fan 0|1                    set the fan control (`fan_mode`). Which value is fast is not known
   launch PROGRAM [--timeout SECONDS]
-                                 upload PROGRAM and report upload completion; execution is not confirmed
+                                 upload PROGRAM and report upload completion. Execution is not confirmed
   watch                         stay connected and print each crash as it happens
   display trace [arm]            print the display controllers' changes recorded during the last title
-                                 switch; `arm` records the next switch (up to 64 changes in 8 s)
+                                 switch. `arm` records the next switch (up to 64 changes in 8 s)
   run PROGRAM --until TEXT --out DIR [options]
                                 launch PROGRAM with the built-in uploader; --until matches literal program-log
-                                text (system and program logs are captured). Success means the
+                                text. System and program logs are captured. Success means the
                                 marker appeared and the settle window had no crash. Timeout does
                                 not stop the program. Options: --timeout SECONDS --settle SECONDS
                                          --wiiload PATH selects an external uploader; --elf FILE

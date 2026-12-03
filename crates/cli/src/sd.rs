@@ -9,7 +9,7 @@ use protocol::{
 fn write_error(what: &str, error: Error) -> String {
     match error {
         Error::Agent(ErrorCode::UnknownType) => {
-            format!("{what}: the console's agent is too old for SD writes; update it")
+            format!("{what}: the console's agent is too old for SD writes. Update it")
         }
         error => format!("{what}: {error}"),
     }

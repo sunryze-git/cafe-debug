@@ -11,9 +11,9 @@
 
 </div>
 
-Cafe Debug is a debugging agent for the Wii U that runs inside of IOSU, allowing you to have
-low level system access, as well as persistence during PowerPC crashes. When PowerPC dies,
-CafeOS goes down, but IOSU stays running allowing you to see what happened.
+Cafe Debug is a debugging agent for the Wii U that runs inside of IOSU. It gives you low-level
+system access and keeps working through PowerPC crashes. When the PowerPC dies, CafeOS goes down, but
+IOSU stays running, so you can see what happened.
 
 
 <p align="center">
@@ -37,11 +37,11 @@ CafeOS goes down, but IOSU stays running allowing you to see what happened.
 - **Title switch log**: the newest system log lines on the TV and GamePad in place of the loading
   splash.
 - **Live logs** from the system and your program in one searchable view, recorded per boot.
-- **Crash history**, including the console's own archive of its last 100 fatal errors.
+- **Crash history**, plus the console's own archive of its last 100 fatal errors.
 - **Memory viewer** with search, typed values and snapshots.
 - **SD card browser** with downloads, uploads, renames and deletes.
 - **Run and wait**: upload a `.wuhb` or `.rpx`, capture its logs, and stop when a marker shows up.
-  Handy for hardware tests in CI. Requires WIILOAD.
+  It requires WIILOAD and suits hardware tests in CI.
 - **CPU monitor**, hardware readings and LED control.
 - **Restart** the console, even after a crash.
 
@@ -106,4 +106,4 @@ those binaries are GPL-3.0. Third-party notices are in
 - [Geist](https://github.com/vercel/geist-font), the desktop app's font.
 
 ## Disclosures
-- Use of AI tools were involved in development.
+- AI tools were used in development.

@@ -296,8 +296,8 @@ tested.
 
 `SetFanMode` writes 0 or 1 to `GPIO/FanSpeed`, the value `fan_mode` reads. It is a binary fan control;
 which value is fast and which is slow has not been established, and the pin's polarity depends on the
-board. The value stays until the next write or restart. MCP does not name the attribute, but whether another
-process rewrites it is not known.
+board. The value stays until the next write or restart. MCP does not name the attribute, and it is not
+known whether another process rewrites it.
 
 ## CPU times
 
