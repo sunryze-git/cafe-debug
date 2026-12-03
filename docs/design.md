@@ -67,7 +67,8 @@ decorative animation.
 
 Each view has at most one primary action, drawn with a filled cyan face and white text, such as Connect,
 Launch a program, Run and wait, Read, Browse SD card, Open crash log or Jump to latest. Other actions keep
-the white beveled face.
+the white beveled face. A control's raised edge is a hard 2 px lower edge, not a blurred shadow, and a
+dimmed control loses it and sits flat. Hover and press change colour without changing the edge.
 
 Choices between pages or subviews use a segmented control: a sunken track whose selected item is a
 raised white segment. It is used for the Launch and Inspect subviews, History pages, Files storage

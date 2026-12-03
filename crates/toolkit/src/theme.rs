@@ -248,16 +248,11 @@ pub fn control_shadow() -> Vec<BoxShadow> {
             blur_radius: px(0.),
             spread_radius: px(0.),
         },
+        // A hard lower edge, like the console's bevel, instead of a blurred drop shadow
         BoxShadow {
-            color: pick_alpha(0x83959b73, 0x00000080).into(),
+            color: pick_alpha(0x8a9ca2b3, 0x000000a0).into(),
             offset: point(px(0.), px(2.)),
-            blur_radius: px(1.),
-            spread_radius: px(0.),
-        },
-        BoxShadow {
-            color: pick_alpha(0x62767d24, 0x00000040).into(),
-            offset: point(px(0.), px(3.)),
-            blur_radius: px(4.),
+            blur_radius: px(0.),
             spread_radius: px(0.),
         },
     ]
@@ -277,7 +272,7 @@ pub fn panel_sunken() -> Rgba {
 }
 
 pub fn border() -> Rgba {
-    pick(0xd8e3e6, 0x36454b)
+    pick(0xccd9dd, 0x3e4e55)
 }
 
 /// The readable text colour used on cyan controls.
@@ -309,7 +304,7 @@ pub fn text() -> Rgba {
 }
 
 pub fn muted() -> Rgba {
-    pick(0x697b82, 0x8d9fa6)
+    pick(0x586a71, 0x9cafb6)
 }
 
 pub fn heading() -> Rgba {

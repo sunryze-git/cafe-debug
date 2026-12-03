@@ -69,10 +69,8 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                 .text_color(gpui::white())
                 .font_weight(FontWeight::MEDIUM),
             face_layer()
-                .group_hover(FACE, |style| {
-                    style.bg(theme::primary_hover_surface()).shadow_sm()
-                })
-                .group_active(FACE, |style| style.bg(theme::primary_edge()).shadow_2xs()),
+                .group_hover(FACE, |style| style.bg(theme::primary_hover_surface()))
+                .group_active(FACE, |style| style.bg(theme::primary_edge())),
             div().relative().child(content),
         )
     } else {
@@ -85,13 +83,11 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                     style
                         .bg(theme::control_hover_surface())
                         .border_color(theme::cat())
-                        .shadow_sm()
                 })
                 .group_active(FACE, |style| {
                     style
                         .bg(theme::panel_sunken())
                         .border_color(theme::heading())
-                        .shadow_2xs()
                 }),
             div()
                 .relative()
@@ -136,7 +132,12 @@ fn face_layer() -> Stateful<Div> {
 
 /// A button that cannot be pressed now; the caller leaves its click handler off
 pub fn dimmed(button: Stateful<Div>) -> Stateful<Div> {
-    button.group("dimmed").opacity(0.45).cursor_default()
+    // Flat, without the raised edge, so it reads as switched off rather than out of focus
+    button
+        .group("dimmed")
+        .opacity(0.5)
+        .shadow(Vec::new())
+        .cursor_default()
 }
 
 pub trait Pressed {

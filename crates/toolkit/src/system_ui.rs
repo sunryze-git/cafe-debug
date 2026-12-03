@@ -54,7 +54,7 @@ impl gpui::Render for Backdrop {
                             pixels.put_pixel(
                                 x,
                                 y,
-                                image::Rgba([0xe0, 0xdd, 0xcb, (102. * coverage).round() as u8]),
+                                image::Rgba([0xe0, 0xdd, 0xcb, (60. * coverage).round() as u8]),
                             );
                         }
                     }

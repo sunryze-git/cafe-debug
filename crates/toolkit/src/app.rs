@@ -2704,6 +2704,7 @@ impl Toolkit {
                     .child(
                         div()
                             .text_size(px(theme::BODY_SIZE + 6.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::title())
                             .child(self.settings.console.clone()),
                     )
@@ -2751,6 +2752,7 @@ impl Toolkit {
             .child(
                 div()
                     .text_size(px(theme::BODY_SIZE + 4.))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::title())
                     .child(value.into()),
             )
