@@ -28,7 +28,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
   come from the heap the IOSU processes share (`shared.c`), not from the agent's own data.
 - **Nothing persistent.** The agent never writes files or boot state. File access opens files read-only;
   the only other FSA command mounts the SD card at `/vol/storage_iosu_homebrew` when MochaPayload has not. Memory writes are limited to the PowerPC application area. BSP access is a fixed
-  allowlist of reads plus the notification LED and the DRH reset line.
+  allowlist of reads plus the notification LED, the DRH reset line and the fan control.
 - **Never fault IOSU.** A read of unmapped memory panics IOSU, so every memory access is checked against
   the range tables in `server.c` before it happens.
 
@@ -48,7 +48,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `protocol.h` | Frame layout, message types and status codes shared with `crates/protocol` |
 | `net.c`, `net.h` | Sockets through the ioctls of `/dev/socket` |
 | `fsa.c`, `fsa.h` | Read-only files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
-| `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp`, and the DRH reset write |
+| `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp`, and the DRH reset and fan writes |
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
 | `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash screen, crash LED and title switch log are off |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |

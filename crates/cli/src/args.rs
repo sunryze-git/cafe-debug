@@ -52,6 +52,7 @@ commands:
   bsp led restore <ticket>       restore the original LED byte of a queued or active pulse now
   bsp led status                 show the last LED pulse state
   bsp drh reset|hold|release     reset the GamePad radio host (DRH), hold it in reset, or release it
+  bsp fan 0|1                    set the fan control (`fan_mode`); which value is fast is not known
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
@@ -138,6 +139,9 @@ pub enum BspCommand {
     LedStatus,
     Drh {
         mode: DrhReset,
+    },
+    Fan {
+        mode: u32,
     },
 }
 
@@ -334,9 +338,14 @@ fn parse_bsp(arguments: &[String]) -> Result<Command, String> {
             };
             Ok(Command::Bsp(BspCommand::Drh { mode }))
         }
+        [fan, mode] if fan == "fan" => match mode.as_str() {
+            "0" => Ok(Command::Bsp(BspCommand::Fan { mode: 0 })),
+            "1" => Ok(Command::Bsp(BspCommand::Fan { mode: 1 })),
+            _ => Err("expected `bsp fan 0` or `bsp fan 1`".into()),
+        },
         _ => Err(
             "expected `bsp list`, `bsp read NAME`, `bsp led pulse COLOR [MS|hold]`, \
-`bsp led restore TICKET`, `bsp led status`, or `bsp drh reset|hold|release`"
+`bsp led restore TICKET`, `bsp led status`, `bsp drh reset|hold|release`, or `bsp fan 0|1`"
                 .into(),
         ),
     }
@@ -1216,12 +1225,19 @@ mod tests {
                 Command::Bsp(BspCommand::Drh { mode })
             );
         }
+        assert_eq!(
+            parse_words("bsp fan 1", Some("console")).unwrap().command,
+            Command::Bsp(BspCommand::Fan { mode: 1 })
+        );
 
         for line in [
             "bsp read unknown",
             "bsp drh",
             "bsp drh update",
             "bsp drh reset 4",
+            "bsp fan",
+            "bsp fan 2",
+            "bsp fan fast",
             "bsp led pulse green",
             "bsp led pulse 0x40",
             "bsp led pulse 64",

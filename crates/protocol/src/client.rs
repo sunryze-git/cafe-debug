@@ -251,6 +251,15 @@ impl Client {
         }
     }
 
+    /// Writes `GPIO/FanSpeed` (0 or 1). Older agents answer with an unknown-request error.
+    pub fn set_fan_mode(&mut self, mode: u32) -> Result<(), Error> {
+        match self.request(Request::SetFanMode { mode })? {
+            Message::FanMode { status: 0 } => Ok(()),
+            Message::FanMode { status } => Err(Error::BspStatus { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     pub fn bsp_led_status(&mut self) -> Result<BspLedStatus, Error> {
         match self.request(Request::BspLedStatus)? {
             Message::BspLedStatus(status) => Ok(status),

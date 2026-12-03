@@ -203,6 +203,7 @@ cafe-debug bsp led status
 cafe-debug bsp drh reset                # reset the GamePad radio
 cafe-debug bsp drh hold                 # hold it in reset
 cafe-debug bsp drh release
+cafe-debug bsp fan 1                    # set the fan control; `bsp read fan_mode` shows it
 ```
 
 `bsp read` prints raw bytes. `system_clock` isn't the CPU speed, and `fan_mode` isn't the fan speed.
@@ -212,6 +213,9 @@ normal color, so it often looks like nothing changed.
 
 `bsp drh` drives the reset line of the DRH, the console's GamePad radio (see
 [DRH reset](protocol.md#drh-reset)).
+
+`bsp fan` sets the fan control to 0 or 1 until the next change or restart. Which value is fast is not
+known yet, so check the fan's sound and the console's temperature after changing it.
 
 ### led
 

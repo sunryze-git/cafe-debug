@@ -65,6 +65,14 @@ pub fn drh(client: &mut Client, mode: DrhReset) -> Result<(), String> {
     Ok(())
 }
 
+pub fn fan(client: &mut Client, mode: u32) -> Result<(), String> {
+    client
+        .set_fan_mode(mode)
+        .map_err(|error| format!("fan mode: {error}"))?;
+    println!("Fan control set to {mode} until the next change or restart.");
+    Ok(())
+}
+
 pub fn status(client: &mut Client) -> Result<(), String> {
     let status = client
         .bsp_led_status()

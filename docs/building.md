@@ -220,7 +220,7 @@ checks it as an invalid memory access report.
 | Test | Checks |
 |---|---|
 | `server-test.c` | The readable and writable range tables, reply frames, memory writes, thread scans and storage requests, with memory mapped at its physical address |
-| `bsp-test.c` | The fixed BSP read allowlist, the DRH reset write and the shared-buffer layout |
+| `bsp-test.c` | The fixed BSP read allowlist, the DRH reset and fan writes and the shared-buffer layout |
 | `led-test.c` | The named-attribute requests, crash LED error handling and LED previews |
 | `screen-test.c` | POWER and EJECT handling after a crash |
 | `render-test.c` | Crash cause classification |
