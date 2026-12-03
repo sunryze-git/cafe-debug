@@ -216,8 +216,8 @@ and an agent without SD writes can still answer with an unknown-type error.
 ## Hardware (BSP)
 
 `ReadBsp` reads one attribute of a fixed catalog through `/dev/bsp` (`console/agent/bsp.c`,
-`protocol::BspAttribute`). There is no generic BSP access, and no request sets fans, clocks, power,
-EEPROM or boot state. The only BSP writes are the notification LED, the DRH reset line and the fan control.
+`protocol::BspAttribute`). There is no generic BSP access, and no request sets clocks, power, EEPROM
+or boot state. The only BSP writes are the notification LED, the DRH reset line and the fan control.
 
 | ID | Name | BSP attribute | Bytes |
 |---|---|---|---|
@@ -317,8 +317,8 @@ foreground application changes.
 
 ## Bad requests
 
-- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog`, `ReadSd` or
-  `WriteSd` length above `0x8000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
+- A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog` or `ReadSd`
+  length above `0x10000`, a `WriteSd` length above `0x8000`, a `ListSd` limit other than 16, or an unknown type: the agent answers with
   `Error` and keeps the connection.
 - Bad magic or version: the agent answers `Error` code 3 and closes the connection. A payload length
   above `0x10010`: `Error` code 2, then it closes the connection, since it cannot find the next frame.
