@@ -272,7 +272,7 @@ impl PerformanceView {
                 latest.map_or_else(|| "—".into(), |busy| format!("{:.0}%", busy[core])),
                 "Busy · 0–100% · last 60 s".into(),
                 &self.cpu.series(core, now),
-                [theme::cat(), rgb(0x5e86c6), rgb(0x9b71c3)][core],
+                core_colour(core),
                 compact,
             ));
         }
@@ -950,7 +950,7 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
             percent.map_or_else(|| "Unavailable".into(), |value| format!("{value:.0}%")),
             "Utilization · 0–100%".into(),
             &graphs.series[core],
-            [theme::cat(), rgb(0x5e86c6), rgb(0x9b71c3)][core],
+            core_colour(core),
             compact,
         ));
     }
@@ -1057,13 +1057,18 @@ fn frame_exceeds_target(frame: &Frame, tick_hz: u64, target_fps: f64) -> bool {
     frame.end.saturating_sub(frame.start) as f64 > (tick_hz as f64 / target_fps).ceil()
 }
 
+/// Fixed rather than accent colours, so the cores stay apart whichever accent is chosen
+fn core_colour(core: usize) -> gpui::Rgba {
+    rgb([0x35b6d1, 0x5e86c6, 0x9b71c3][core])
+}
+
 fn zone_color(name: &str) -> gpui::Rgba {
     let hash = name.bytes().fold(2_166_136_261u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
     });
 
     match hash % 5 {
-        0 => theme::cat(),
+        0 => rgb(0x35b6d1),
         1 => rgb(0x43a77b),
         2 => rgb(0x9b71c3),
         3 => rgb(0xd7893c),
