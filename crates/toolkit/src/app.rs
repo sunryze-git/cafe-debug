@@ -790,7 +790,14 @@ impl Toolkit {
         let crash = cx.new(|_| CrashView::default());
         let history = cx.new({
             let (store, console) = (store.clone(), console.clone());
-            |cx| HistoryView::new(store, console, cx)
+            let page = Tab::from_key(&settings.tab).history_page();
+            move |cx| {
+                let mut view = HistoryView::new(store, console, cx);
+                if let Some(page) = page {
+                    view.set_page(page, cx);
+                }
+                view
+            }
         });
         let memory = cx.new({
             let connection = connection.clone();

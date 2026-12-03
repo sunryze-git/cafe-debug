@@ -39,6 +39,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The LED lamps show each lit colour in its own slice, blinking colours faded, and an unread value
   as a hollow face.
 
+### Fixed
+
+- The desktop app opened History on Sessions when it was last closed on Crashes or Console archive,
+  while the page switch showed the saved page.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added
