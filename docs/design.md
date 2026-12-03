@@ -22,7 +22,7 @@ panels, tooltips, fields, empty states) and `scrollbar.rs`.
 | Panels and controls | `#ffffff` | `#232d32` |
 | Hover surface | `#e4f6fb` | `#1e3e48` |
 | Primary text | `#34434a` | `#cbd7db` |
-| Secondary text | `#697b82` | `#8d9fa6` |
+| Secondary text | `#586a71` | `#9cafb6` |
 | Selection outline | `#35b6d1` | `#3fc0db` |
 | Active text | `#0089aa` | `#4fcbe6` |
 | Primary action fill | `#1e9dbb` to `#0a7896` | `#1e9dbb` to `#0a7896` |
