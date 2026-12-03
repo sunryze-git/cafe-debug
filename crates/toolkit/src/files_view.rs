@@ -19,6 +19,8 @@ use crate::widgets::{
 };
 
 pub const SD_ROOT: &str = "/vol/external01";
+const TYPE_WIDTH: f32 = 52.;
+const SIZE_WIDTH: f32 = 92.;
 
 const MOUNTS: &[(&str, &str)] = &[
     ("SD card", SD_ROOT),
@@ -168,6 +170,11 @@ impl FilesView {
     /// Whether the buttons that change the SD card are shown
     fn changeable(&self) -> bool {
         self.connected && self.listed && writable(&self.directory)
+    }
+
+    /// The Action column fits Download, or Download, Rename and Delete where files can change
+    fn action_width(&self) -> f32 {
+        if self.changeable() { 260. } else { 100. }
     }
 
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
@@ -506,7 +513,8 @@ impl FilesView {
             .hover(|style| style.bg(theme::panel_hover()))
             .child(
                 div()
-                    .w(px(52.))
+                    .flex_none()
+                    .w(px(TYPE_WIDTH))
                     .text_color(theme::muted())
                     .child(if entry.directory { "Folder" } else { "File" }),
             )
@@ -522,6 +530,8 @@ impl FilesView {
             )
             .child(
                 div()
+                    .flex_none()
+                    .w(px(SIZE_WIDTH))
                     .font_family(theme::data_font())
                     .text_size(theme::data_small_size())
                     .text_color(theme::muted())
@@ -547,7 +557,13 @@ impl FilesView {
         } else {
             dimmed(action)
         };
-        let mut actions = div().flex().items_center().gap_2().child(action);
+        let mut actions = div()
+            .flex_none()
+            .w(px(self.action_width()))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(action);
         if self.changeable() {
             let renamed = entry.name.clone();
             let removed = entry.clone();
@@ -734,14 +750,10 @@ impl Render for FilesView {
                         .h(px(36.))
                         .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted())
-                        .child(div().w(px(52.)).child("Type"))
+                        .child(div().flex_none().w(px(TYPE_WIDTH)).child("Type"))
                         .child(div().flex_1().child("Name"))
-                        .child(div().w(px(92.)).child("Size"))
-                        .child(
-                            div()
-                                .w(px(if self.changeable() { 260. } else { 80. }))
-                                .child("Action"),
-                        ),
+                        .child(div().flex_none().w(px(SIZE_WIDTH)).child("Size"))
+                        .child(div().flex_none().w(px(self.action_width())).child("Action")),
                 )
                 .child(rows)
         };
