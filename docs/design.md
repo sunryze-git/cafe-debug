@@ -92,6 +92,24 @@ Log rows show the time, the origin tag, the subsystem (as wide as its text) and 
 console's ANSI colors, ending in an ellipsis where it does not fit, with the full text on hover. Warnings
 use the value tint and errors the error color.
 
+## Self-review checklist
+
+Check every change to the desktop app against this list before opening a pull request, in both themes
+and at a compact window size. Fix what fails, or say in the pull request why it stays.
+
+1. **Surface and depth.** Borders, shadows, bevels, gloss and corner radii match across every
+   interactive element: buttons, toggles, segmented controls, chips and panels. Use the shared widgets in
+   `widgets.rs` instead of styling a control by hand, and do not mix flat controls with beveled ones.
+2. **Layout rhythm.** Sibling panels and sections share alignment, padding and column structure, such as
+   labels and descriptions on the left and controls on the right. Workspaces start at the same left edge.
+3. **State clarity.** Active, selected, hover and disabled states are obvious without reading the
+   label: toggles show a clear thumb and accent fill, selected segments and tabs carry clear visual
+   weight, and controls that cannot act are dimmed.
+4. **Navigation.** Back, close and primary actions sit where users expect them: back and close at the
+   top of the view, one primary action per view, and Escape doing the same as Back.
+5. **Motion.** State changes use the app's eased transitions ([Navigation and motion](#navigation-and-motion))
+   instead of abrupt snaps or linear fades, and turning Animations off in Settings skips them.
+
 ## Rendering
 
 The dotted backdrop is rasterized into a cache rounded up to 256 physical pixels in each dimension.
