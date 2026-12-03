@@ -465,6 +465,7 @@ impl Toolkit {
         }
 
         self.picker_settings_open = open;
+        self.view_generation = self.view_generation.wrapping_add(1);
         self.focus_workspace = true;
         sound::play(if open {
             sound::Cue::Confirm
