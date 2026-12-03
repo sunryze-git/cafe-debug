@@ -49,6 +49,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are tinted instead of sharing the address colour.
 - The CPU and zone chart colours no longer follow the accent, so Core 0 and Core 1 stay apart with a
   blue accent.
+- Selecting a frame bar dims the others instead of drawing a thin border over the selected bar's
+  colour.
 
 ### Fixed
 

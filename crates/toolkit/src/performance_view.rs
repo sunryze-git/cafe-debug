@@ -1112,9 +1112,9 @@ fn chart(
             } else {
                 theme::cat()
             })
-            .when(is_selected, |bar| {
-                bar.border_1().border_color(theme::title())
-            })
+            // The selected bar keeps its full colour while the others dim
+            .when(selected.is_some() && !is_selected, |bar| bar.opacity(0.45))
+            .hover(|style| style.opacity(1.))
             .cursor_pointer()
             .tooltip(crate::widgets::tooltip(format!(
                 "Frame {}: {duration:.2} ms",
