@@ -1,7 +1,7 @@
 use protocol::{BspAttribute, BspLedState, BspLedStatus, Client, DrhReset};
 
 pub fn list() -> Result<(), String> {
-    println!("BSP attributes (fixed catalog; values are raw bytes):");
+    println!("BSP attributes (fixed catalog, values are raw bytes):");
 
     for attribute in BspAttribute::ALL {
         println!(
@@ -33,7 +33,7 @@ pub fn pulse(client: &mut Client, color: u32, duration_ms: u32) -> Result<(), St
     let ticket = client
         .pulse_led(color, duration_ms)
         .map_err(|error| format!("LED pulse: {error}"))?;
-    println!("LED pulse queued with ticket {ticket}; check `bsp led status` for progress.");
+    println!("LED pulse queued with ticket {ticket}. Check `bsp led status` for progress.");
 
     if duration_ms == 0 {
         println!("It holds until `bsp led restore {ticket}` or a crash.");
@@ -46,7 +46,7 @@ pub fn restore(client: &mut Client, ticket: u32) -> Result<(), String> {
     client
         .restore_led(ticket)
         .map_err(|error| format!("LED restore: {error}"))?;
-    println!("LED restore requested for ticket {ticket}; check `bsp led status` for progress.");
+    println!("LED restore requested for ticket {ticket}. Check `bsp led status` for progress.");
     Ok(())
 }
 

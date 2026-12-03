@@ -21,9 +21,9 @@ pub fn trace(client: &mut Client, arm: bool) -> Result<(), String> {
 fn format_trace(trace: &DisplayTrace) -> String {
     let mut text = String::new();
     if trace.revision_before != trace.revision_after {
-        text.push_str("a new trace started while this one was read; read it again\n");
+        text.push_str("a new trace started while this one was read. Read it again\n");
     } else if trace.revision_before % 2 == 1 {
-        text.push_str("recording; the trace is not complete yet\n");
+        text.push_str("recording. The trace is not complete yet\n");
     } else if trace.revision_before == 0 {
         text.push_str("no trace recorded since the agent started\n");
         return text;

@@ -35,11 +35,12 @@ use crate::{sound, system_assets, system_ui, theme};
 
 /// The narrowest a dashboard panel gets before the panels stack
 const DASHBOARD_COLUMN: f32 = 360.;
-const CLOSE_TIMED_OUT: &str = "The toolkit could not close its connection to the console in time. Try again when the agent responds.";
+const CLOSE_TIMED_OUT: &str =
+    "Could not close the console connection in time. Try again when the agent responds.";
 const AGENT_UPDATE_UNCONFIRMED: &str = "Agent update was not confirmed. Check the installer result below before retrying or resetting.";
 const WII_MODE_FAILED: &str = "Wii Mode did not start. The launcher's result is below.";
 const POWER_CONTROLS_UNLOCKED: &str =
-    "Power controls unlocked. The toolkit has not checked that the new agent runs after a reset.";
+    "Power controls unlocked. Check that the new agent starts after a reset.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -219,16 +220,16 @@ impl Confirmation {
                 "This resets the entire Wii U and interrupts running software. Save your work first."
             }
             Self::PowerOff => {
-                "This is a low-level power off, not a graceful shutdown. Save your work and make sure nothing is writing to storage first. Afterwards, turn the console back on with its power button."
+                "This powers off the console without a clean shutdown. Save your work and make sure nothing is writing to storage first. Afterwards, turn the console back on with its power button."
             }
             Self::InstallerFinished => {
-                "Continue only after you have checked that the installer has stopped and the Wii U is back at its menu. This unlocks the power controls; it does not confirm that the update worked."
+                "Continue only after you have checked that the installer has stopped and the Wii U is back at its menu. This unlocks the power controls. It does not confirm that the update worked."
             }
             Self::WiiMode => {
-                "This needs Aroma's network loader and a TV that the console has detected. It uploads a small launcher that starts the vWii System Menu and interrupts any running software. The agent does not run in Wii Mode, so the toolkit stays disconnected. To leave Wii Mode, open the Wii U Menu channel in the vWii menu; the console reboots."
+                "This needs Aroma's network loader and a TV that the console has detected. It uploads a small launcher that starts the vWii System Menu and interrupts any running software. The agent does not run in Wii Mode, so the connection stays closed. To leave Wii Mode, open the Wii U Menu channel in the vWii menu. The console then reboots."
             }
             Self::UpdateAgent => {
-                "The installer interrupts running software and replaces the Aroma setup module on the SD card. It backs up the old module and checks both the backup and the new copy. Do not power off during installation. When the installer reports success, the toolkit resets the console to start the new agent. Aroma's network loader must be available."
+                "The installer interrupts running software and replaces the Aroma setup module on the SD card. It backs up the old module and checks both the backup and the new copy. Do not power off during installation. When the installer reports success, the console is reset to start the new agent. Aroma's network loader must be available."
             }
         }
     }
@@ -637,7 +638,7 @@ impl Toolkit {
                 self.agent_update_target = None;
                 self.launch.update(cx, |view, cx| {
                     view.preparation_failed(
-                        "The agent update did not start because the toolkit could not save its settings, which it needs to recover from an interrupted install."
+                        "The agent update did not start because settings could not be saved. They are needed to recover from an interrupted install."
                             .into(),
                         cx,
                     )
@@ -1539,7 +1540,7 @@ impl Toolkit {
             ),
             Some(Activity::AwaitingReset) => (
                 "Updating the agent",
-                "Installed. Reconnecting so the toolkit can reset your Wii U…",
+                "Installed. Reconnecting to reset your Wii U…",
                 "The reset starts the new agent. Do not power off your Wii U.",
             ),
             Some(Activity::Resetting { update: true, .. }) => (
@@ -1550,22 +1551,22 @@ impl Toolkit {
             Some(Activity::Resetting { update: false, .. }) => (
                 "Resetting the console",
                 "Resetting your Wii U…",
-                "The toolkit reconnects once the agent is running again.",
+                "Reconnecting once the agent is running again.",
             ),
             Some(Activity::StartingWiiMode) => (
                 "Starting Wii Mode",
                 "Sending the launcher…",
-                "The vWii System Menu opens on the TV. The toolkit loses its connection, because the agent does not run in Wii Mode.",
+                "The vWii System Menu opens on the TV. The connection drops because the agent does not run in Wii Mode.",
             ),
             None if retrying => (
                 "Connecting to the console",
                 "Waiting for your Wii U…",
-                "Check that your Wii U is on, the agent is running, and both devices are on the same network. The toolkit keeps trying in the meantime.",
+                "Check that your Wii U is on, the agent is running, and both devices are on the same network. Still trying to connect.",
             ),
             None => (
                 "Connecting to the console",
                 "Connecting to your Wii U…",
-                "Keep your Wii U on with the agent running. The toolkit keeps trying until it connects.",
+                "Keep your Wii U on with the agent running. Retrying until connected.",
             ),
         }
     }
@@ -1846,7 +1847,7 @@ impl Toolkit {
                 view.notice = Some(match result {
                     Ok(report) => format!(
                         "Imported {} files ({} were already there). \
-                         New sounds play from now on; restart the toolkit to use an imported font.",
+                         New sounds play now. Restart the toolkit to use an imported font.",
                         report.imported.len(),
                         report.unchanged.len()
                     ),
@@ -2841,7 +2842,7 @@ impl Toolkit {
             },
         );
 
-        let uncertain = "The toolkit could not confirm that the installer finished. Check the console before you reset or power it off.";
+        let uncertain = "Could not confirm that the installer finished. Check the console before you reset or power it off.";
 
         crate::widgets::panel("Console controls")
             .flex_1()
@@ -2892,7 +2893,7 @@ impl Toolkit {
             State::Connecting => (
                 "Connecting to your console",
                 theme::value(),
-                "The toolkit is waiting for the IOSU agent.",
+                "Waiting for the IOSU agent.",
             ),
             State::Paused => (
                 "Disconnected",
@@ -2902,7 +2903,7 @@ impl Toolkit {
             State::Disconnected => (
                 "Connection lost",
                 theme::muted(),
-                "The toolkit will reconnect when the agent is available.",
+                "Reconnecting when the agent is available.",
             ),
         };
 

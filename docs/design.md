@@ -60,8 +60,7 @@ confirms. The dialog fades and moves in over 180 ms while its backdrop fades in.
 Workspace transitions fade and move 12 px over 180 ms with cubic easing. Panels that open, the console
 menu, notices and the compact switch between a list and its detail fade and move 6 px over the same time.
 Turning Animations off in Settings skips them all and replaces the connection ring with a static
-indicator. There is no continuous
-decorative animation.
+indicator. There is no continuous decorative animation.
 
 ## Controls
 
@@ -91,7 +90,7 @@ widths. Launch keeps its actions outside the scrolling form, and at widths of 10
 status panel stacks below the form. Home and the dock fit an 800 by 600 window.
 
 Notices have a Dismiss action. Controls that need a connection, captured bytes or a saved snapshot are
-dimmed until they can act, and a dimmed button does not react to the pointer. Files has no write controls, since storage access is read-only.
+dimmed until they can act, and a dimmed button does not react to the pointer. Files has write controls only on the SD card, the one location the agent writes to.
 
 The empty state of a view is one sentence over the middle of the whole tab, so it sits in the same place
 on every tab, and the controls under it keep working. GPUI has no scrollbar, so `scrollbar.rs` draws one
@@ -99,8 +98,8 @@ over the right edge of every scrollable area whose content is taller than it: a 
 wider on hover, that can be dragged, with a click in the track moving it there.
 
 Log rows show the time, the origin tag, the subsystem (as wide as its text) and the message, in the
-console's ANSI colors, ending in an ellipsis where it does not fit, with the full text on hover. Warnings
-use the value tint and errors the error color.
+console's ANSI colors. A row that does not fit ends in an ellipsis, and the full text shows on hover.
+Warnings use the value tint and errors the error color.
 
 ## Self-review checklist
 
@@ -119,6 +118,19 @@ and at a compact window size. Fix what fails, or say in the pull request why it 
    top of the view, one primary action per view, and Escape doing the same as Back.
 5. **Motion.** State changes use the app's eased transitions ([Navigation and motion](#navigation-and-motion))
    instead of abrupt snaps or linear fades, and turning Animations off in Settings skips them.
+6. **Text.** Labels, messages and descriptions follow [Writing](#writing).
+
+## Writing
+
+Interface text states what happened or what to do, in plain sentences.
+
+- The app does not talk about itself in the third person. Write "Waiting for the IOSU agent", not "The
+  toolkit is waiting for the IOSU agent".
+- One sentence per idea. Split two clauses joined by a semicolon into two sentences.
+- Contrast a value with what it is not ("elapsed time, not CPU use") only when a reader would otherwise
+  take it for that. Do not add reassurance or explain why the app works the way it does.
+- Keep the subject of a sentence. "Reconnecting once the agent is running again" reads better than
+  "Reconnects once the agent is running again", and a short sentence beats a stack of nouns.
 
 ## Rendering
 
@@ -148,7 +160,7 @@ it plays those; missing short cues use quiet generated tones, and the waiting lo
 | Connected | `SE_CMN_FINISH_2.wav` |
 | Waiting for connection | `SE_CMN_WAITING.wav` |
 
-The theme cannot be called pixel-exact or sound-exact. Matching the original font metrics, artwork,
+The theme is not pixel-exact or sound-exact, because matching the original font metrics, artwork,
 recordings and timings would need the original assets and a direct comparison against captures.
 
 ## Console crash screen

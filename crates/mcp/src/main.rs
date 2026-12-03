@@ -237,7 +237,7 @@ fn tools() -> Value {
         },
         {
             "name": "read_memory",
-            "description": "Read up to 16384 bytes from one agent-permitted IOSU memory range. Check memory_regions first; inaccessible mappings can panic IOSU.",
+            "description": "Read up to 16384 bytes from one agent-permitted IOSU memory range. Check memory_regions first. Inaccessible mappings can panic IOSU.",
             "inputSchema": {"type": "object", "properties": {
                 "address": {"type": "string", "minLength": 1, "maxLength": 10, "description": "IOSU address in decimal or 0x-prefixed hexadecimal"},
                 "length": {"type": "integer", "minimum": 0, "maximum": 16384}
@@ -287,7 +287,7 @@ fn tools() -> Value {
         },
         {
             "name": "bsp_read",
-            "description": "Read one supported IOS-BSP attribute and return its raw bytes as hex. Values are not decoded or assigned units. system_clock is the raw Sys/ClockInfo result, not an Espresso CPU or GPU frequency. fan_mode is a GPIO fast/slow control state, not measured fan RPM; no temperature reading is exposed.",
+            "description": "Read one supported IOS-BSP attribute and return its raw bytes as hex. Values are not decoded or assigned units. system_clock is the raw Sys/ClockInfo result, not an Espresso CPU or GPU frequency. fan_mode is a GPIO fast/slow control state, not measured fan RPM. No temperature reading is exposed.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "properties": {
                 "attribute": {"type": "string", "enum": ["board_revision", "asic_revision", "device_presence", "power_mode", "iop_clock", "cpu_util", "smc_revision", "notification_led", "rtc_revision", "rtc_counter", "rtc_low_battery", "ppc_summary", "ppc_core0_properties", "ppc_core1_properties", "ppc_core2_properties", "os_version", "system_clock", "fan_mode", "fan_power", "power_failure_state", "rtc_sram", "system_error", "drh_reset_support", "wake_timer", "wake_timer_enabled", "woke_by_timer", "off_timer", "off_timer_enabled", "ddr_counters"]}
@@ -295,7 +295,7 @@ fn tools() -> Value {
         },
         {
             "name": "bsp_pulse_led",
-            "description": "Physically changes the Wii U notification LED, then restores the value captured before the change when the duration ends or on bsp_restore_led. Give either a named color or a raw value: bits 0x20 blue, 0x10 blue blink, 0x08 red, 0x04 red blink, 0x02 orange, 0x01 orange blink (wiiubrew layout, not verified on hardware). duration_ms 0 holds until restored. Agents built before hold support accept only blue, red and purple for 100 to 5000 ms. This affects the console hardware; it does not reset or power-cycle the console.",
+            "description": "Physically changes the Wii U notification LED, then restores the value captured before the change when the duration ends or on bsp_restore_led. Give either a named color or a raw value: bits 0x20 blue, 0x10 blue blink, 0x08 red, 0x04 red blink, 0x02 orange, 0x01 orange blink (wiiubrew layout, not verified on hardware). duration_ms 0 holds until restored. Agents built before hold support accept only blue, red and purple for 100 to 5000 ms. It does not reset or power-cycle the console.",
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
             "inputSchema": {"type": "object", "properties": {
                 "color": {"type": "string", "enum": ["blue", "red", "purple", "orange"]},

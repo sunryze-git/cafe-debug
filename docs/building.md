@@ -20,7 +20,7 @@ cargo build --release
 cargo run -p toolkit
 ```
 
-On Windows, install Rust and run the same `cargo` commands; no extra libraries are needed. The
+On Windows, install Rust and run the same `cargo` commands; you need no extra libraries. The
 command FIFO (`logs/<console>/commands.fifo`) exists only on Unix, and `run --wiiload PATH` stops only
 the uploader process itself on Windows, not programs it starts.
 
@@ -122,7 +122,7 @@ It then copies `console/mochapayload` into `build/mochapayload`, adds the two he
 Makefile. The upstream build runs in `/project`, and that path ends up in assert messages and shifts
 every address, so the script builds there too: in a `bwrap` sandbox when `bwrap` is available, otherwise
 in an existing writable `/project` (as in the devkitPro container). Finally it writes the agent's build ID
-to `build/agent/build-id.txt`, and refuses to if the sources changed during the build.
+to `build/agent/build-id.txt`, unless the sources changed during the build.
 
 ### scripts/agent-build-id.py
 
@@ -237,7 +237,8 @@ not part of the host tests.
 bash scripts/preview-crash-screen.sh saved-syslog.txt
 ```
 
-Runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host, and renders the
-crash screen for each saved system log text file into `build/preview/<name>-1080.png`, `-720.png` and
-`-480.png`. It needs `build/agent/fonts.bin` from `scripts/build-mochapayload.sh`. Like the agent, the
-preview parses only the last 12 KiB of the text. These are host renders, not captures of the console.
+The script runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host,
+and renders the crash screen for each saved system log text file into
+`build/preview/<name>-1080.png`, `-720.png` and `-480.png`. It needs `build/agent/fonts.bin` from
+`scripts/build-mochapayload.sh`. Like the agent, the preview parses only the last 12 KiB of the
+text. These are host renders, not captures of the console.

@@ -36,7 +36,7 @@ stock module does still works.
 1. Put the console's SD card in your PC.
 2. Copy `wiiu/environments/aroma/modules/setup/00_mocha.rpx` somewhere safe. You need it to
    uninstall.
-3. Copy the zip's `wiiu` folder to the root of the card, replacing `00_mocha.rpx`.
+3. Copy the zip's `wiiu` folder to the root of the card. This replaces `00_mocha.rpx`.
 4. Optional: copy `optional/wiiu/environments/aroma/plugins/cpu-flusher.wps` to
    `wiiu/environments/aroma/plugins/`. Without it, CPU readings can be wrong when the running program
    is mostly idle.
@@ -126,8 +126,8 @@ Only one program can hold those ports at a time. Close any other log receiver.
 
 ### Uploads fail
 
-Launching programs, updating the agent and Wii Mode need Aroma's WIILOAD plugin (TCP 4299). Uploads
-are also refused after a crash. Restart the console first.
+Launching programs, updating the agent and starting Wii Mode need Aroma's WIILOAD plugin (TCP 4299).
+Uploads are also refused after a crash. Restart the console first.
 
 ## Ports
 
