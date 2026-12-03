@@ -810,25 +810,24 @@ impl LogView {
                     )),
             )
             .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        chip("time-wall", "Time", !self.show_uptime, theme::text()).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.show_uptime = false;
+                crate::widgets::segments().children([(false, "Time"), (true, "Uptime")].map(
+                    |(uptime, label)| {
+                        let selected = self.show_uptime == uptime;
+                        let item = crate::widgets::segment(
+                            ("time-column", uptime as usize),
+                            label,
+                            selected,
+                        );
+                        if selected {
+                            item
+                        } else {
+                            item.on_click(cx.listener(move |view, _, _, cx| {
+                                view.show_uptime = uptime;
                                 cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        chip("time-uptime", "Uptime", self.show_uptime, theme::text()).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.show_uptime = true;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                            }))
+                        }
+                    },
+                )),
             )
             .child(self.origin_bar(cx))
     }
