@@ -691,7 +691,7 @@ impl LogView {
                 div()
                     .flex_none()
                     .font_family(theme::interface_font())
-                    .text_size(px(theme::BODY_SIZE))
+                    .text_size(px(theme::body_size()))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::nose())
                     .child(title),
@@ -1124,13 +1124,13 @@ impl Render for LogView {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(theme::BODY_SIZE + 2.))
+                                .text_size(px(theme::body_size() + 2.))
                                 .text_color(theme::text())
                                 .child(empty_heading),
                         )
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child(empty_detail),
                         ),
@@ -1183,7 +1183,7 @@ impl Render for LogView {
                         row.child(
                             div()
                                 .flex_none()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child(self.status_text()),
                         )

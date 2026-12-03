@@ -757,6 +757,7 @@ impl Toolkit {
     pub fn new(cx: &mut Context<Self>) -> Toolkit {
         let (settings, notice) = Settings::load();
         theme::set_reduced_motion(settings.reduced_motion);
+        theme::set_text_size(settings.text_size);
 
         sound::set_enabled(settings.ui_sounds);
         sound::start();
@@ -1867,7 +1868,7 @@ impl Toolkit {
             .min_w_0()
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child("Program ELF"),
             )
@@ -2066,7 +2067,7 @@ impl Toolkit {
                             )
                             .child(
                                 div()
-                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_size(px(theme::small_size()))
                                     .text_color(theme::muted())
                                     .child(state),
                             ),
@@ -2189,7 +2190,7 @@ impl Toolkit {
                                                     tile_size * 0.56,
                                                 )),
                                         )
-                                        .child(div().text_size(px(theme::BODY_SIZE)).child(*name))
+                                        .child(div().text_size(px(theme::body_size())).child(*name))
                                         .hover(|style| {
                                             style
                                                 .text_color(theme::heading())
@@ -2393,7 +2394,7 @@ impl Toolkit {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .tooltip(crate::widgets::tooltip(path.clone()))
                             .child(path),
@@ -2418,7 +2419,7 @@ impl Toolkit {
                         .child("Theme")
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child("System follows your desktop's light or dark setting."),
                         ),
@@ -2443,6 +2444,42 @@ impl Toolkit {
                     }),
                 ));
 
+        let text_size_row = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child("Text size")
+                    .child(
+                        div()
+                            .text_size(px(theme::small_size()))
+                            .text_color(theme::muted())
+                            .child("Body text, labels and descriptions. Titles and data keep their size."),
+                    ),
+            )
+            .child(crate::widgets::segments().children(
+                theme::TextSize::ALL.into_iter().map(|size| {
+                    let selected = self.settings.text_size == size;
+                    crate::widgets::segment(("system-text-size", size as usize), size.label(), selected)
+                        .when(!selected, |segment| {
+                            segment.on_click(cx.listener(move |view, _, window, cx| {
+                                view.settings.text_size = size;
+                                theme::set_text_size(size);
+                                sound::play(sound::Cue::Confirm);
+                                view.save_settings();
+                                window.refresh();
+                                cx.notify();
+                            }))
+                        })
+                }),
+            ));
+
         let accent_row = div()
             .flex()
             .items_center()
@@ -2457,7 +2494,7 @@ impl Toolkit {
                     .child("Accent colour")
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child(
                                 "Used for selection, headings and the main action of each view.",
@@ -2521,7 +2558,7 @@ impl Toolkit {
                     .child("Interface sounds")
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child("Sounds for navigation, actions and connection status."),
                     ),
@@ -2552,7 +2589,7 @@ impl Toolkit {
                     .child("Animations")
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child("Turn off movement and use a static connection indicator."),
                     ),
@@ -2586,6 +2623,7 @@ impl Toolkit {
                 crate::widgets::panel("Appearance")
                     .gap_4()
                     .child(appearance_row)
+                    .child(text_size_row)
                     .child(accent_row),
             )
             .child(
@@ -2608,7 +2646,7 @@ impl Toolkit {
                     )
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child(if sound::playback_available() {
                                 sound::source_status()
@@ -2624,7 +2662,7 @@ impl Toolkit {
                     )
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child(assets_hint),
                     ),
@@ -2703,7 +2741,7 @@ impl Toolkit {
                     .child(div().flex_none().size(px(12.)).rounded_full().bg(tint))
                     .child(
                         div()
-                            .text_size(px(theme::BODY_SIZE + 6.))
+                            .text_size(px(theme::body_size() + 6.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::title())
                             .child(self.settings.console.clone()),
@@ -2745,13 +2783,13 @@ impl Toolkit {
             .bg(theme::panel_sunken())
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(label.to_string()),
             )
             .child(
                 div()
-                    .text_size(px(theme::BODY_SIZE + 4.))
+                    .text_size(px(theme::body_size() + 4.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::title())
                     .child(value.into()),
@@ -2873,7 +2911,7 @@ impl Toolkit {
             )
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(status),
             )
@@ -3172,7 +3210,7 @@ impl Render for Toolkit {
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::interface_font())
-            .text_size(px(theme::BODY_SIZE))
+            .text_size(px(theme::body_size()))
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 if view.connection_dialog_open || view.activity.is_some() {
                     let running = matches!(

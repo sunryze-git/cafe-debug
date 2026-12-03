@@ -57,6 +57,44 @@ impl Appearance {
     }
 }
 
+/// The interface text size chosen in Settings, as a step above the standard size
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSize {
+    Standard,
+    #[default]
+    Large,
+    Larger,
+}
+
+impl TextSize {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Large, Self::Larger];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Large => "Large",
+            Self::Larger => "Larger",
+        }
+    }
+}
+
+static TEXT_STEP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+pub fn set_text_size(size: TextSize) {
+    TEXT_STEP.store(size as u8, Ordering::Relaxed);
+}
+
+/// Body text, which every view inherits
+pub fn body_size() -> f32 {
+    14. + TEXT_STEP.load(Ordering::Relaxed) as f32
+}
+
+/// Descriptions, labels and captions
+pub fn small_size() -> f32 {
+    12. + TEXT_STEP.load(Ordering::Relaxed) as f32
+}
+
 /// The hue of the selection, headings and primary actions chosen in Settings
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -324,8 +362,6 @@ pub fn mint() -> Rgba {
 pub const PAGE_TITLE_SIZE: f32 = 30.;
 /// The heading of a view or a detail pane
 pub const TITLE_SIZE: f32 = 22.;
-pub const BODY_SIZE: f32 = 14.;
-pub const SMALL_SIZE: f32 = 12.;
 
 /// Rows and boxes inside a panel. Buttons, fields and segments are pills (`rounded_full`).
 pub const INNER_RADIUS: f32 = 8.;

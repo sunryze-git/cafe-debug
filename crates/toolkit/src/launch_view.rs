@@ -912,7 +912,7 @@ impl LaunchView {
             ))
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(marker_note),
             )
@@ -932,7 +932,7 @@ impl LaunchView {
                     )
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child(limits),
                     ),
@@ -1055,7 +1055,7 @@ impl LaunchView {
                     .when_some(summary.matched_line.as_ref(), |panel, line| {
                         panel.child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::mint())
                                 .child(bounded_text(line, PROGRESS_TEXT_LIMIT)),
                         )
@@ -1086,7 +1086,7 @@ impl LaunchView {
             .when(!running && !preparing && self.summary.is_none(), |panel| {
                 panel.child(
                     div()
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .text_color(theme::muted())
                         .child(
                             "Run and wait stops recording when the marker has appeared and the capture time has passed, when the program crashes, or when the timeout runs out. Cancel stops the recording and the upload, but the program on the console may keep running.",

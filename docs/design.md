@@ -43,6 +43,10 @@ prints a diagnostic on stderr. A user-supplied `CafeStd.ttf` can replace the int
 ([toolkit.md](toolkit.md#settings)); it does not change the data font or the console crash
 screen's Spleen fonts.
 
+Body text is 15 px and secondary text 13 px at the default Large text size. Settings' Text size moves
+both 1 px down (Standard) or up (Larger). Titles, dialogs, the dock and the fixed-width data font keep
+their sizes, since lists of data rows have fixed heights.
+
 ## Navigation and motion
 
 Home uses a three-column grid for Dashboard, Launch, Terminal, Inspect, Files and History. The same six
