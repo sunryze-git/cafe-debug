@@ -112,6 +112,9 @@ Choose a light or dark theme, or follow the desktop with **System**, and an acce
 selection, headings and primary actions. Turn interface sounds and
 animations on or off, and pick the folders for run results.
 
+Settings also opens before you connect: click **Settings** on the console picker, or press Ctrl+,.
+**Back** or Esc returns to the picker.
+
 The app uses the Geist font and generated tones. If you have the console's own font (`CafeStd.ttf`)
 or menu sounds (`SE_CMN_*.wav`, `SE_MEN_*.wav`), **Import font and sounds** uses them instead. Nothing
 from the console is bundled.

@@ -272,6 +272,8 @@ pub struct Toolkit {
     confirmation: Option<Confirmation>,
     connection_dialog_open: bool,
     console_picker_open: bool,
+    /// Settings opened from the console picker, before any connection
+    picker_settings_open: bool,
     console_menu_open: bool,
     /// Where the press that last closed the console menu was, so the same press on its button does
     /// not open it again
@@ -432,6 +434,7 @@ impl Toolkit {
 
         self.state = State::Connecting;
         self.console_picker_open = false;
+        self.picker_settings_open = false;
         self.connection_dialog_open = true;
         sound::set_waiting(true);
         sound::play(sound::Cue::Dialog);
@@ -453,6 +456,21 @@ impl Toolkit {
         });
 
         self.save_settings();
+        cx.notify();
+    }
+
+    fn set_picker_settings(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.picker_settings_open == open {
+            return;
+        }
+
+        self.picker_settings_open = open;
+        self.focus_workspace = true;
+        sound::play(if open {
+            sound::Cue::Confirm
+        } else {
+            sound::Cue::Back
+        });
         cx.notify();
     }
 
@@ -1007,6 +1025,7 @@ impl Toolkit {
             confirmation: None,
             connection_dialog_open: false,
             console_picker_open: true,
+            picker_settings_open: false,
             console_menu_open: false,
             console_menu_dismissed: None,
             activity: None,
@@ -1354,9 +1373,19 @@ impl Toolkit {
                     .gap_4()
                     .child(
                         div()
-                            .text_size(px(30.))
-                            .text_color(theme::heading())
-                            .child("Choose your Wii U"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .text_size(px(30.))
+                                    .text_color(theme::heading())
+                                    .child("Choose your Wii U"),
+                            )
+                            .child(button("console-picker-settings", "Settings").on_click(
+                                cx.listener(|view, _, _, cx| view.set_picker_settings(true, cx)),
+                            )),
                     )
                     .child(div().text_color(theme::muted()).child(intro))
                     .child(
@@ -1392,6 +1421,42 @@ impl Toolkit {
                                 },
                             )),
                     ),
+            )
+    }
+
+    fn picker_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_4()
+            .pt_6()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(640.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .text_color(theme::heading())
+                            .child("Settings"),
+                    )
+                    .child(button("picker-settings-back", "Back").on_click(
+                        cx.listener(|view, _, _, cx| view.set_picker_settings(false, cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(640.))
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.preferences(cx)),
             )
     }
 
@@ -2975,7 +3040,9 @@ impl Render for Toolkit {
 
         let compact = f32::from(window.viewport_size().width) < 1120.
             || f32::from(window.viewport_size().height) < 780.;
-        let content = if self.console_picker_open {
+        let content = if self.console_picker_open && self.picker_settings_open {
+            self.picker_settings(cx).into_any_element()
+        } else if self.console_picker_open {
             self.console_picker(cx).into_any_element()
         } else if self.menu_open {
             self.system_menu(compact, cx).into_any_element()
@@ -3027,6 +3094,9 @@ impl Render for Toolkit {
                         "1" | "2" | "3" | "4" | "5" | "6" | "tab" | ","
                     )
                 {
+                    if event.keystroke.key == "," {
+                        view.set_picker_settings(true, cx);
+                    }
                     cx.stop_propagation();
                 } else if view.confirmation.is_some() {
                     if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
@@ -3039,8 +3109,12 @@ impl Render for Toolkit {
             }))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 if view.console_picker_open {
-                    if event.keystroke.key == "enter" {
-                        view.connect(cx);
+                    match event.keystroke.key.as_str() {
+                        "escape" if view.picker_settings_open => {
+                            view.set_picker_settings(false, cx)
+                        }
+                        "enter" if !view.picker_settings_open => view.connect(cx),
+                        _ => {}
                     }
                     return;
                 }
