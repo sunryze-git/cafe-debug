@@ -45,6 +45,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pressed look under the pointer, and the selected dock area is filled with an accent label.
 - The reset and power dialogs give their action and Cancel the same size, since Enter cancels.
 - Settings and the console picker show a scrollbar when their content is taller than the window.
+- Memory bytes react to the pointer, the inspected byte is filled with the accent, and find matches
+  are tinted instead of sharing the address colour.
 
 ### Fixed
 
