@@ -407,7 +407,7 @@ impl Render for TextField {
                     .text_size(theme::data_size())
             })
             .when(!self.monospace, |field| {
-                field.text_size(px(theme::BODY_SIZE))
+                field.text_size(px(theme::body_size()))
             })
             .child(TextFieldText { field: cx.entity() })
     }
@@ -623,7 +623,7 @@ fn visible_line(
     let char_width = if monospace {
         theme::data_char_width()
     } else {
-        theme::BODY_SIZE * 0.55
+        theme::body_size() * 0.55
     };
 
     let capacity = (available_width / px(char_width)).floor() as usize;

@@ -341,7 +341,7 @@ pub fn chip(
         .px_3()
         .py(px(2.))
         .rounded_full()
-        .text_size(px(theme::SMALL_SIZE))
+        .text_size(px(theme::small_size()))
         .bg(if on {
             theme::panel_hover()
         } else {
@@ -409,7 +409,7 @@ pub fn empty_state(sentence: impl Into<SharedString>) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(theme::BODY_SIZE + 2.))
+        .text_size(px(theme::body_size() + 2.))
         .text_color(theme::muted())
         .child(sentence.into())
 }
@@ -422,7 +422,7 @@ pub fn labelled(label: &'static str, field: impl IntoElement) -> Div {
         .gap_1()
         .child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(label),
         )
