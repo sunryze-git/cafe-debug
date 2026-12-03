@@ -55,6 +55,7 @@ format slightly differently.
 - `console/mochapayload` is a fork of an upstream project. Keep changes there small and list each one
   in `console/mochapayload/TOOLKIT.md`.
 - Keep comments short. Explain constraints and workarounds the code cannot show.
+- Check desktop app changes against the [UI self-review checklist](docs/design.md#self-review-checklist).
 
 ## Branches and pull requests
 

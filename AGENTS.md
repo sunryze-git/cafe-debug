@@ -10,3 +10,5 @@ Follow the "Branches and pull requests", "Releases" and "Commits" sections of
 - Do not delete branches, worktrees or tags, force-push, or change repository settings unless the
   user asks.
 - Do not create a branch or pull request for something that belongs in the current one.
+- Before finishing a change to the desktop app, go through the
+  [UI self-review checklist](docs/design.md#self-review-checklist) and fix what fails.
