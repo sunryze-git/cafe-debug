@@ -43,6 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   looks pressed while its tools are open.
 - Home, Settings, the console button while its menu is open, and other pressed buttons keep their
   pressed look under the pointer, and the selected dock area is filled with an accent label.
+- The reset and power dialogs give their action and Cancel the same size, since Enter cancels.
 
 ### Fixed
 

@@ -1700,7 +1700,7 @@ impl Toolkit {
                     .gap_5()
                     .child(
                         destructive(button("confirm-restart", action.button()))
-                            .h(px(62.))
+                            .h(px(58.))
                             .flex()
                             .items_center()
                             .justify_center()
