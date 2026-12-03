@@ -938,7 +938,8 @@ impl LaunchView {
                     ),
             )
             .when(self.options_open, |form| {
-                form.child(
+                form.child(crate::widgets::reveal(
+                    "launch-options-panel",
                     div()
                         .flex()
                         .flex_col()
@@ -974,7 +975,7 @@ impl LaunchView {
                                 )),
                         )
                         .child(labelled(uploader_label, self.wiiload.clone())),
-                )
+                ))
             })
             .into_any_element()
     }

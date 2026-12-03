@@ -750,6 +750,7 @@ impl Toolkit {
 
     pub fn new(cx: &mut Context<Self>) -> Toolkit {
         let (settings, notice) = Settings::load();
+        theme::set_reduced_motion(settings.reduced_motion);
 
         sound::set_enabled(settings.ui_sounds);
         sound::start();
@@ -1563,7 +1564,7 @@ impl Toolkit {
                     .size(px(10.))
                     .rounded_full()
                     .bg(theme::cat());
-                if self.settings.reduced_motion {
+                if theme::reduced_motion() {
                     dot.opacity(0.35 + index as f32 * 0.08).into_any_element()
                 } else {
                     dot.with_animation(
@@ -1632,14 +1633,13 @@ impl Toolkit {
                 dialog.child(div().flex().w_full().gap_4().child(offline))
             });
 
-        let dialog = if self.settings.reduced_motion {
+        let dialog = if theme::reduced_motion() {
             dialog.into_any_element()
         } else {
             dialog
                 .with_animation(
                     ("connection-dialog", self.connection.generation()),
-                    Animation::new(Duration::from_millis(180))
-                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    Animation::new(theme::MOTION).with_easing(theme::ease),
                     |element, progress| {
                         element
                             .opacity(progress)
@@ -1650,19 +1650,11 @@ impl Toolkit {
                 .into_any_element()
         };
 
-        div()
-            .id("connection-curtain")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .bg(gpui::rgba(0x17343f66))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-            .child(dialog)
+        curtain(
+            "connection-curtain",
+            ("connection-backdrop", self.connection.generation()),
+            dialog,
+        )
     }
 
     fn restart_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1778,14 +1770,13 @@ impl Toolkit {
                     ),
             );
 
-        let dialog = if self.settings.reduced_motion {
+        let dialog = if theme::reduced_motion() {
             dialog.into_any_element()
         } else {
             dialog
                 .with_animation(
                     "restart-dialog",
-                    Animation::new(Duration::from_millis(160))
-                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    Animation::new(theme::MOTION).with_easing(theme::ease),
                     |element, progress| {
                         element
                             .opacity(progress)
@@ -1796,19 +1787,7 @@ impl Toolkit {
                 .into_any_element()
         };
 
-        div()
-            .id("restart-curtain")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .bg(gpui::rgba(0x00000066))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-            .child(dialog)
+        curtain("restart-curtain", "restart-backdrop", dialog)
     }
 
     fn import_assets(&mut self, cx: &mut Context<Self>) {
@@ -1969,7 +1948,10 @@ impl Toolkit {
                                     anchored()
                                         .anchor(Corner::TopRight)
                                         .snap_to_window_with_margin(px(8.))
-                                        .child(self.console_menu(cx)),
+                                        .child(crate::widgets::reveal(
+                                            "console-menu-reveal",
+                                            self.console_menu(cx),
+                                        )),
                                 )),
                             )
                         }),
@@ -2558,6 +2540,7 @@ impl Toolkit {
                 !self.settings.reduced_motion,
                 cx.listener(|view, _, _, cx| {
                     view.settings.reduced_motion = !view.settings.reduced_motion;
+                    theme::set_reduced_motion(view.settings.reduced_motion);
                     sound::play(sound::Cue::Confirm);
                     view.save_settings();
                     cx.notify();
@@ -3077,6 +3060,44 @@ impl Focusable for Toolkit {
     }
 }
 
+/// The dim layer under a dialog that blocks the view behind it; it fades in with the dialog
+fn curtain(
+    id: &'static str,
+    animation: impl Into<gpui::ElementId>,
+    dialog: gpui::AnyElement,
+) -> gpui::AnyElement {
+    let curtain = div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .bg(theme::backdrop())
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .child(dialog);
+    if theme::reduced_motion() {
+        curtain.into_any_element()
+    } else {
+        curtain
+            .with_animation(
+                animation,
+                Animation::new(theme::MOTION).with_easing(theme::ease),
+                |curtain, progress| {
+                    let dim = theme::backdrop();
+                    curtain.bg(gpui::Rgba {
+                        a: dim.a * progress,
+                        ..dim
+                    })
+                },
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for Toolkit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::apply(self.settings.appearance, self.settings.accent, window);
@@ -3212,24 +3233,17 @@ impl Render for Toolkit {
                     .gap_4()
                     .p_5()
                     .when_some(self.notice.clone(), |d, notice| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .px_3()
-                                .py_2()
-                                .rounded(px(theme::PANEL_RADIUS))
-                                .bg(theme::panel())
-                                .text_color(theme::value())
-                                .child(div().flex_1().min_w_0().child(notice))
-                                .child(button("dismiss-notice", "Dismiss").on_click(cx.listener(
+                        d.child(crate::widgets::reveal(
+                            "notice",
+                            crate::widgets::notice_bar(notice).child(
+                                button("dismiss-notice", "Dismiss").on_click(cx.listener(
                                     |view, _, _, cx| {
                                         view.notice = None;
                                         cx.notify();
                                     },
-                                ))),
-                        )
+                                )),
+                            ),
+                        ))
                     })
                     .when(
                         !self.console_picker_open
@@ -3241,7 +3255,7 @@ impl Render for Toolkit {
                         !self.console_picker_open && !self.menu_open && self.tab == Tab::Crash,
                         |d| d.child(self.symbols_bar(cx)),
                     )
-                    .child(if self.settings.reduced_motion {
+                    .child(if theme::reduced_motion() {
                         div()
                             .flex()
                             .flex_col()
@@ -3266,8 +3280,7 @@ impl Render for Toolkit {
                             .child(content)
                             .with_animation(
                                 ("workspace", self.view_generation),
-                                Animation::new(Duration::from_millis(180))
-                                    .with_easing(|t| 1. - (1. - t).powi(3)),
+                                Animation::new(theme::MOTION).with_easing(theme::ease),
                                 |element, progress| {
                                     element
                                         .opacity(progress)

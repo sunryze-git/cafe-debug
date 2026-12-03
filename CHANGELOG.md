@@ -38,6 +38,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Page and view titles use one size per level.
 - The LED lamps show each lit colour in its own slice, blinking colours faded, and an unread value
   as a hollow face.
+- Opening panels, the console menu, notices and the compact list and detail views ease in, and
+  dialog backdrops fade in with their dialogs; Animations off skips them. Memory's More tools button
+  looks pressed while its tools are open.
 
 ### Fixed
 

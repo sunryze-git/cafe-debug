@@ -1179,9 +1179,17 @@ impl Render for RunView {
                     })),
             )
             .when(self.location_open, |view| {
-                view.child(self.directory_controls(cx, compact))
+                view.child(crate::widgets::reveal(
+                    "run-location-panel",
+                    self.directory_controls(cx, compact),
+                ))
             })
-            .when(self.filters_open, |view| view.child(self.filters(cx)))
+            .when(self.filters_open, |view| {
+                view.child(crate::widgets::reveal(
+                    "run-filters-panel",
+                    self.filters(cx),
+                ))
+            })
             .when_some(self.root_error.as_ref(), |view, error| {
                 view.child(
                     div()
@@ -1223,12 +1231,22 @@ impl Render for RunView {
                     .gap_3()
                     .when(
                         compact && self.compact_detail && self.selected_bundle().is_some(),
-                        |row| row.child(self.detail(cx, true)),
+                        |row| {
+                            row.child(crate::widgets::reveal_fill(
+                                "run-compact-detail",
+                                self.detail(cx, true),
+                            ))
+                        },
                     )
                     .when(
                         compact && !self.compact_detail
                             || compact && self.selected_bundle().is_none(),
-                        |row| row.child(self.run_list(cx, true)),
+                        |row| {
+                            row.child(crate::widgets::reveal_fill(
+                                "run-compact-list",
+                                self.run_list(cx, true),
+                            ))
+                        },
                     )
                     .when(!compact, |row| {
                         row.child(self.run_list(cx, false))

@@ -11,6 +11,30 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Turning Animations off in Settings skips every transition
+pub fn set_reduced_motion(reduced: bool) {
+    REDUCED_MOTION.store(reduced, Ordering::Relaxed);
+}
+
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(Ordering::Relaxed)
+}
+
+/// How long a view, dialog or revealed panel takes to ease in
+pub const MOTION: std::time::Duration = std::time::Duration::from_millis(180);
+
+/// The cubic ease-out every transition uses
+pub fn ease(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+/// The dim behind a dialog, at full strength
+pub fn backdrop() -> Rgba {
+    rgba(0x17343f66)
+}
+
 /// The colour scheme chosen in Settings
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

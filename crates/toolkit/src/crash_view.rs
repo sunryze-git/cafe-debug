@@ -722,37 +722,46 @@ impl Render for CrashView {
             )
             .child(toggle_actions)
             .when(self.more_actions, |actions| {
-                actions.child(
+                actions.child(widgets::reveal(
+                    "copy-raw-reveal",
                     button("copy-raw", "Copy raw")
                         .on_click(cx.listener(|view, _, _, cx| view.copy_report(true, cx))),
-                )
+                ))
             })
             .when(self.more_actions, |actions| {
-                actions.child(
+                actions.child(widgets::reveal(
+                    "export-readable-reveal",
                     button("export-readable", "Export report")
                         .on_click(cx.listener(|view, _, _, cx| view.export_report(false, cx))),
-                )
+                ))
             })
             .when(self.more_actions, |actions| {
-                actions.child(
+                actions.child(widgets::reveal(
+                    "export-raw-reveal",
                     button("export-raw", "Export raw")
                         .on_click(cx.listener(|view, _, _, cx| view.export_report(true, cx))),
-                )
+                ))
             })
             .when(self.more_actions, |actions| {
-                actions.child(widgets::segments().children(
-                    [(false, "Parsed report"), (true, "Raw text")].map(|(raw, label)| {
-                        let item =
-                            widgets::segment(("raw-toggle", raw as usize), label, self.raw == raw);
-                        if self.raw == raw {
-                            item
-                        } else {
-                            item.on_click(cx.listener(move |view, _, _, cx| {
-                                view.raw = raw;
-                                cx.notify();
-                            }))
-                        }
-                    }),
+                actions.child(widgets::reveal(
+                    "raw-toggle-reveal",
+                    widgets::segments().children(
+                        [(false, "Parsed report"), (true, "Raw text")].map(|(raw, label)| {
+                            let item = widgets::segment(
+                                ("raw-toggle", raw as usize),
+                                label,
+                                self.raw == raw,
+                            );
+                            if self.raw == raw {
+                                item
+                            } else {
+                                item.on_click(cx.listener(move |view, _, _, cx| {
+                                    view.raw = raw;
+                                    cx.notify();
+                                }))
+                            }
+                        }),
+                    ),
                 ))
             });
 

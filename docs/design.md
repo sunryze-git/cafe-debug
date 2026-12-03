@@ -55,10 +55,12 @@ with a Back button, which Escape also triggers, that returns to the console it l
 
 Confirmations use a rounded white dialog above a dimmed backdrop. Pointer input and workspace shortcuts
 below it are blocked while it is open. Escape or Enter cancels; only the dialog's explicit action button
-confirms. The dialog fades and moves in over 160 ms.
+confirms. The dialog fades and moves in over 180 ms while its backdrop fades in.
 
-Workspace transitions fade and move 12 px over 180 ms with cubic easing. Turning Animations off in
-Settings skips them and replaces the connection ring with a static indicator. There is no continuous
+Workspace transitions fade and move 12 px over 180 ms with cubic easing. Panels that open, the console
+menu, notices and the compact switch between a list and its detail fade and move 6 px over the same time.
+Turning Animations off in Settings skips them all and replaces the connection ring with a static
+indicator. There is no continuous
 decorative animation.
 
 ## Controls

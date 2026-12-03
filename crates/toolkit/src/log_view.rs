@@ -1163,7 +1163,10 @@ impl Render for LogView {
             })
             .child(self.filter_bar(cx))
             .when(self.show_filters, |view| {
-                view.child(self.advanced_filters(cx))
+                view.child(crate::widgets::reveal(
+                    "log-filters-panel",
+                    self.advanced_filters(cx),
+                ))
             })
             .child(
                 div()
