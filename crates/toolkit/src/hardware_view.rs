@@ -109,7 +109,15 @@ fn lamp(lamps: Option<[Lamp; 3]>, extent: f32) -> impl IntoElement {
                     .absolute()
                     .inset_0()
                     .flex()
-                    .children(lit.iter().map(|&colour| div().flex_1().h_full().bg(colour))),
+                    .children(lit.iter().enumerate().map(|(index, &colour)| {
+                        // GPUI clips children to a rectangle, so the outer slices round themselves
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .bg(colour)
+                            .when(index == 0, |slice| slice.rounded_l_full())
+                            .when(index + 1 == lit.len(), |slice| slice.rounded_r_full())
+                    })),
             ),
     };
 
