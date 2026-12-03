@@ -90,7 +90,7 @@ widths. Launch keeps its actions outside the scrolling form, and at widths of 10
 status panel stacks below the form. Home and the dock fit an 800 by 600 window.
 
 Notices have a Dismiss action. Controls that need a connection, captured bytes or a saved snapshot are
-dimmed until they can act, and a dimmed button does not react to the pointer. Files has no write controls, since storage access is read-only.
+dimmed until they can act, and a dimmed button does not react to the pointer. Files has write controls only on the SD card, the one location the agent writes to.
 
 The empty state of a view is one sentence over the middle of the whole tab, so it sits in the same place
 on every tab, and the controls under it keep working. GPUI has no scrollbar, so `scrollbar.rs` draws one

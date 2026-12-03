@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/sunryze-git/cafe-debug/actions/workflows/ci.yml/badge.svg)](https://github.com/sunryze-git/cafe-debug/actions/workflows/ci.yml)
 [![License: GPL v2+](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
-![Platform: Linux](https://img.shields.io/badge/PC-Linux%20x86__64-informational)
+![Platform: Linux and Windows](https://img.shields.io/badge/PC-Linux%20%7C%20Windows%20x86__64-informational)
 ![Status: early](https://img.shields.io/badge/status-early-orange)
 
 </div>
@@ -52,10 +52,11 @@ Cafe Debug provides three interfaces:
 
 ## Quick start
 
-You need a Wii U running [Aroma](https://aroma.foryour.cafe/) and a Linux x86_64 PC on the same
-network.
+You need a Wii U running [Aroma](https://aroma.foryour.cafe/) and a Linux or Windows x86_64 PC on the
+same network.
 
-1. Download `cafe-debug-<version>-linux-x86_64.tar.gz` and `cafe-debug-<version>-sd-card.zip` from
+1. Download `cafe-debug-<version>-linux-x86_64.tar.gz` (or `-windows-x86_64.zip`) and
+   `cafe-debug-<version>-sd-card.zip` from
    [Releases](https://github.com/sunryze-git/cafe-debug/releases).
 2. On the SD card, back up `wiiu/environments/aroma/modules/setup/00_mocha.rpx`. Then copy the
    zip's `wiiu` folder onto the card.
