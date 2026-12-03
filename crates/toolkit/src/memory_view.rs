@@ -52,6 +52,20 @@ struct Dump {
     bytes: Vec<u8>,
 }
 
+/// A byte the inspector shows is filled with the accent, and bytes of a find match are tinted, so
+/// neither looks like the cyan address column
+fn byte_state(cell: gpui::Stateful<Div>, found: bool, selected: bool) -> gpui::Stateful<Div> {
+    let cell = cell.cursor_pointer().rounded(px(2.));
+    if selected {
+        cell.bg(theme::cat()).text_color(gpui::white())
+    } else if found {
+        cell.bg(theme::panel_hover())
+            .hover(|style| style.bg(theme::control_hover_surface()))
+    } else {
+        cell.hover(|style| style.bg(theme::panel_hover()))
+    }
+}
+
 /// The line under the controls: what the last action did, or why it failed
 enum Message {
     Info(String),
@@ -781,9 +795,7 @@ impl MemoryView {
                             theme::text()
                         })
                         .child(format!("{byte:02x} "));
-                    if self.inspect_offset == Some(offset) {
-                        byte_cell = byte_cell.bg(theme::panel_hover());
-                    }
+                    byte_cell = byte_state(byte_cell, found, self.inspect_offset == Some(offset));
 
                     let entity = view_entity.clone();
                     hex = hex.child(byte_cell.on_click(move |_, _, cx| {
@@ -817,9 +829,7 @@ impl MemoryView {
                             theme::muted()
                         })
                         .child(printable(*byte).to_string());
-                    if self.inspect_offset == Some(offset) {
-                        byte_cell = byte_cell.bg(theme::panel_hover());
-                    }
+                    byte_cell = byte_state(byte_cell, found, self.inspect_offset == Some(offset));
 
                     let entity = view_entity.clone();
                     ascii = ascii.child(byte_cell.on_click(move |_, _, cx| {

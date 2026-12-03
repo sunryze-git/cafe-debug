@@ -147,10 +147,13 @@ pub trait Pressed {
 impl Pressed for Stateful<Div> {
     fn pressed(self, on: bool) -> Self {
         if on {
-            self.bg(theme::panel_sunken())
+            // Off the face group, so the hover layer cannot cover the pressed look
+            self.group("pressed")
+                .bg(theme::panel_sunken())
                 .border_color(theme::heading())
                 .text_color(theme::heading())
                 .shadow_2xs()
+                .hover(|style| style.bg(theme::panel_hover()))
         } else {
             self
         }

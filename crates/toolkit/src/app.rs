@@ -28,7 +28,9 @@ use crate::run_view::{RunEvent, RunView};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::settings::{Settings, data_directory};
 use crate::text_field::{TextField, TextFieldEvent};
-use crate::widgets::{button, button_with, destructive, dimmed, primary_button, segment, segments};
+use crate::widgets::{
+    Pressed, button, button_with, destructive, dimmed, primary_button, segment, segments,
+};
 use crate::{sound, system_assets, system_ui, theme};
 
 /// The narrowest a dashboard panel gets before the panels stack
@@ -287,6 +289,10 @@ pub struct Toolkit {
     agent_update_target: Option<String>,
     view_generation: u64,
     overview_scroll: ScrollHandle,
+    preferences_scrollbar: Scrollbar,
+    preferences_scroll: ScrollHandle,
+    picker_scrollbar: Scrollbar,
+    picker_scroll: ScrollHandle,
     overview_scrollbar: Scrollbar,
     address: Entity<TextField>,
     elf: Entity<TextField>,
@@ -1028,10 +1034,16 @@ impl Toolkit {
         .detach();
 
         let overview_scroll = ScrollHandle::new();
+        let preferences_scroll = ScrollHandle::new();
+        let picker_scroll = ScrollHandle::new();
 
         Toolkit {
             overview_scrollbar: Scrollbar::new(Scrolled::Area(overview_scroll.clone())),
             overview_scroll,
+            preferences_scrollbar: Scrollbar::new(Scrolled::Area(preferences_scroll.clone())),
+            preferences_scroll,
+            picker_scrollbar: Scrollbar::new(Scrolled::Area(picker_scroll.clone())),
+            picker_scroll,
             backdrop: cx.new(|_| system_ui::Backdrop::default()),
             focus: cx.focus_handle(),
             connection,
@@ -1390,9 +1402,10 @@ impl Toolkit {
         let intro = "Connect to a console to open the toolkit. Your Wii U must be on with the agent running.";
         let empty = "Consoles you have connected to are listed here.";
 
-        div()
+        let content = div()
             .id("console-picker")
             .size_full()
+            .track_scroll(&self.picker_scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1467,7 +1480,13 @@ impl Toolkit {
                                 },
                             )),
                     ),
-            )
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .child(self.picker_scrollbar.element())
     }
 
     fn picker_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1698,7 +1717,7 @@ impl Toolkit {
                     .gap_5()
                     .child(
                         destructive(button("confirm-restart", action.button()))
-                            .h(px(62.))
+                            .h(px(58.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1922,6 +1941,7 @@ impl Toolkit {
                                             .child(self.settings.console.clone()),
                                     ),
                             )
+                            .pressed(self.console_menu_open)
                             .max_w(px(360.))
                             .overflow_hidden()
                             .on_mouse_down(
@@ -2231,9 +2251,7 @@ impl Toolkit {
             .bg(gpui::Hsla::from(theme::panel()).opacity(0.96))
             .child(
                 button("system-home", "Home")
-                    .when(self.menu_open, |button| {
-                        button.border_color(theme::heading())
-                    })
+                    .pressed(self.menu_open)
                     .on_click(cx.listener(|view, _, _, cx| view.show_menu(cx))),
             )
             .child(
@@ -2246,6 +2264,7 @@ impl Toolkit {
                             .enumerate()
                             .map(|(index, (tab, label, description))| {
                                 let tab = *tab;
+                                let selected = !self.menu_open && self.tab.area() == tab;
                                 div()
                                     .id(("system-shortcut", index))
                                     .cursor_pointer()
@@ -2258,14 +2277,19 @@ impl Toolkit {
                                     .gap_1()
                                     .rounded(px(theme::PANEL_RADIUS))
                                     .border_2()
-                                    .border_color(if !self.menu_open && self.tab.area() == tab {
+                                    .border_color(if selected {
                                         theme::heading()
                                     } else {
                                         gpui::rgba(0x00000000)
                                     })
+                                    .when(selected, |tile| tile.bg(theme::panel_hover()))
                                     .hover(|style| style.bg(theme::panel_hover()))
                                     .text_size(px(12.))
-                                    .text_color(theme::text())
+                                    .text_color(if selected {
+                                        theme::heading()
+                                    } else {
+                                        theme::text()
+                                    })
                                     .tooltip(crate::widgets::tooltip(format!(
                                         "{description} (Ctrl+{})",
                                         index + 1
@@ -2287,9 +2311,7 @@ impl Toolkit {
             )
             .child(
                 button("system-settings", "Settings")
-                    .when(!self.menu_open && self.tab == Tab::Settings, |button| {
-                        button.border_color(theme::heading())
-                    })
+                    .pressed(!self.menu_open && self.tab == Tab::Settings)
                     .tooltip(crate::widgets::tooltip(
                         "Appearance, audio and folders (Ctrl+,)",
                     ))
@@ -2550,10 +2572,12 @@ impl Toolkit {
         let no_audio = "No audio output is available. Check your system sound settings.";
         let assets_hint = "Choose a folder that holds CafeStd.ttf or Wii U menu sounds. An imported font takes effect after you restart the toolkit.";
 
-        div()
+        let content = div()
             .id("toolkit-preferences")
             .size_full()
+            .track_scroll(&self.preferences_scroll)
             .overflow_y_scroll()
+            .pr_4()
             .flex()
             .flex_col()
             .gap_4()
@@ -2627,7 +2651,13 @@ impl Toolkit {
                             cx.listener(|view, _, _, cx| cx.reveal_path(view.store.root())),
                         ),
                     )),
-            )
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .child(self.preferences_scrollbar.element())
     }
 
     fn fact(label: &str, value: impl Into<String>) -> Div {
