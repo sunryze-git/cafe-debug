@@ -124,6 +124,9 @@ and at a compact window size. Fix what fails, or say in the pull request why it 
 
 ## Rendering
 
+GPUI does not hint glyphs on Linux, so the app raises its grayscale text contrast from 1.0 to 2.5, which
+sharpens small dark text on light surfaces. Setting `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST` overrides it.
+
 The dotted backdrop is rasterized into a cache rounded up to 256 physical pixels in each dimension.
 Small resizes reuse the same image without stretching the pattern; growing past the cache or changing the
 display scale rebuilds it. Icon line geometry is cached once per icon. Files, Terminal and Memory render
