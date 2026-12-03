@@ -562,7 +562,7 @@ impl HardwareView {
                         format!("The LED write failed. BSP status {}", status.error)
                     }
                     BspLedState::Cancelled => {
-                        "Stopped because the console crashed; the LED now shows the crash pattern"
+                        "Stopped because the console crashed. The LED now shows the crash pattern"
                             .into()
                     }
                 };

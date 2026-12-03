@@ -442,8 +442,7 @@ impl LaunchView {
                 self.pending = Some(prepared);
                 self.phase = Some(Phase::Preparing);
                 self.validation_error = None;
-                self.status =
-                    Some("Waiting for the toolkit to close its console connection".to_string());
+                self.status = Some("Closing the console connection".to_string());
                 self.latest_match = None;
                 self.summary = None;
             }
@@ -697,13 +696,13 @@ impl LaunchView {
         match result {
             Ok(LaunchResult::Upload(receipt)) => {
                 self.status = Some(
-                    "Upload complete. The toolkit cannot tell whether the program started".into(),
+                    "Upload complete. There is no confirmation that the program started".into(),
                 );
 
                 self.summary = Some(RunSummary {
                     directory: None,
                     outcome: format!(
-                        "Uploaded {} bytes. The toolkit cannot tell whether the program started",
+                        "Uploaded {} bytes. There is no confirmation that the program started",
                         receipt.bytes
                     ),
                     elapsed_ms: receipt.elapsed_ms,
@@ -837,7 +836,7 @@ impl LaunchView {
 
     fn form(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.phase.is_some() {
-            let installing_note = "Installing the agent. Keep the Wii U powered on. Closing this window stops the toolkit from watching, but the installer keeps running.";
+            let installing_note = "Installing the agent. Keep the Wii U powered on. Closing this window stops monitoring the install, but the installer keeps running.";
             return div()
                 .flex()
                 .flex_col()

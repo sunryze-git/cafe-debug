@@ -272,7 +272,7 @@ impl FilesView {
                 };
             }
             Ok(SdList::Failed(1)) => {
-                let message = "The agent did not allow this folder. Older agents only open SD card paths; the other storage locations need a newer agent, which you can install from Dashboard.";
+                let message = "The agent did not allow this folder. Older agents only open SD card paths. Other storage locations need a newer agent, which you can install from Dashboard.";
                 self.message = message.into();
             }
             Ok(SdList::Failed(status)) => {
@@ -681,7 +681,7 @@ impl Render for FilesView {
             let (heading, detail): (&str, String) = if !self.connected {
                 (
                     "Connect to browse console storage",
-                    "Once a console connects, you can browse its files and download them. On the SD card you can also upload files, create folders, and rename or delete entries.".into(),
+                    "Connect a console to browse and download its files. On the SD card you can also upload files, create folders, and rename or delete entries.".into(),
                 )
             } else if self.loading {
                 (
