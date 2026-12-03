@@ -179,6 +179,12 @@ fn label(attribute: BspAttribute) -> &'static str {
         21 => "RTC SRAM",
         22 => "Controller system error",
         23 => "GamePad radio reset support",
+        24 => "Wake timer",
+        25 => "Wake timer enabled",
+        26 => "Woken by timer",
+        27 => "Off timer",
+        28 => "Off timer enabled",
+        29 => "Memory performance counters",
         _ => "BSP value",
     }
 }

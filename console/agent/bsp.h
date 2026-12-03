@@ -30,6 +30,12 @@ typedef enum {
 	BSP_RTC_SRAM = 21,
 	BSP_SYSTEM_ERROR = 22,
 	BSP_DRH_RESET_SUPPORT = 23,
+	BSP_WAKE_TIMER = 24,
+	BSP_WAKE_TIMER_ENABLED = 25,
+	BSP_WOKE_BY_TIMER = 26,
+	BSP_OFF_TIMER = 27,
+	BSP_OFF_TIMER_ENABLED = 28,
+	BSP_DDR_COUNTERS = 29,
 } BspAttribute;
 
 /* out has BSP_READ_MAX bytes. length is written only on success. */

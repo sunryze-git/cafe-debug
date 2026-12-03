@@ -43,6 +43,12 @@ static const Attribute attributes[] = {
 	{ "RTC", "RTC_SRAM", 0, 64, BSP_READ_ATTRIBUTE },
 	{ "SMC", "SystemError", 0, 8, BSP_READ_ATTRIBUTE },
 	{ "CCRH", "Summary", 0, 4, BSP_GET_DEFAULT },
+	{ "RTC", "ONTMR_SET", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "RTC", "ONTMR_EN", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "RTC", "PONTMR_DTCT", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "RTC", "OFFTMR_SET", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "RTC", "OFFTMR_EN", 0, 4, BSP_READ_ATTRIBUTE },
+	{ "ddrperf", "ctr_val", 0, 64, BSP_READ_ATTRIBUTE },
 };
 
 static void put_word (uint8_t *bytes, uint32_t word)

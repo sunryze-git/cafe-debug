@@ -244,6 +244,12 @@ EEPROM or boot state. The only BSP writes are the notification LED, the DRH rese
 | 21 | `rtc_sram` | `RTC/RTC_SRAM` | 64 |
 | 22 | `system_error` | `SMC/SystemError` | 8 |
 | 23 | `drh_reset_support` | `CCRH/Summary` | 4 |
+| 24 | `wake_timer` | `RTC/ONTMR_SET` | 4 |
+| 25 | `wake_timer_enabled` | `RTC/ONTMR_EN` | 4 |
+| 26 | `woke_by_timer` | `RTC/PONTMR_DTCT` | 4 |
+| 27 | `off_timer` | `RTC/OFFTMR_SET` | 4 |
+| 28 | `off_timer_enabled` | `RTC/OFFTMR_EN` | 4 |
+| 29 | `ddr_counters` | `ddrperf/ctr_val` | 64 |
 
 Values are raw bytes. `system_clock` is the `Sys/ClockInfo` result, not an Espresso CPU or GPU
 frequency. `fan_mode` and `fan_power` are GPIO control states, not measured fan speed. No temperature
@@ -254,6 +260,12 @@ reading is exposed. `power_failure_state` holds the error bits MCP's event polle
 diagnostic; its layout is not decoded. `system_error` reads SMC registers `0x61` to `0x68`, whose meaning
 is not documented, nor whether reading them clears them. `drh_reset_support` is the flag IOS-BSP computes at startup from the board type and
 revision; wiiubrew describes it as whether the board supports a DRH reset.
+
+`wake_timer`, `wake_timer_enabled` and `woke_by_timer` are the RTC's power-on timer, its enable flag and
+the flag for a power-on caused by it; `off_timer` and `off_timer_enabled` are the power-off timer, which
+MCP uses as a watchdog by setting it to `rtc_counter` plus a period. Reading them is meant to establish
+the timers' units; nothing writes them. `ddr_counters` holds the memory controller's 16 performance
+counters as big-endian values; which events they count is not decoded.
 
 ### Notification LED previews
 
