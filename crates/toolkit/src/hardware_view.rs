@@ -72,24 +72,45 @@ fn describe(lamps: [Lamp; 3]) -> String {
     }
 }
 
-/// A round lamp in a white bezel, lit with the mix of its colours
-fn lamp(lamps: [Lamp; 3], extent: f32) -> impl IntoElement {
-    let lit = COLOURS
-        .iter()
-        .zip(lamps)
-        .filter(|(_, lamp)| *lamp != Lamp::Off)
-        .map(|(&(.., colour), _)| rgb(colour))
-        .collect::<Vec<Rgba>>();
-    let face = if lit.is_empty() {
-        rgb(0x4d5a60)
-    } else {
-        let count = lit.len() as f32;
-        Rgba {
-            r: lit.iter().map(|c| c.r).sum::<f32>() / count,
-            g: lit.iter().map(|c| c.g).sum::<f32>() / count,
-            b: lit.iter().map(|c| c.b).sum::<f32>() / count,
-            a: 1.,
-        }
+/// A round lamp in a white bezel. Each lit colour takes its own slice of the face, so a mix stays
+/// readable; a blinking colour is drawn faded. A value that was not read leaves the face hollow.
+fn lamp(lamps: Option<[Lamp; 3]>, extent: f32) -> impl IntoElement {
+    let lit = lamps.map(|lamps| {
+        COLOURS
+            .iter()
+            .zip(lamps)
+            .filter(|(_, lamp)| *lamp != Lamp::Off)
+            .map(|(&(.., colour), lamp)| {
+                let colour = rgb(colour);
+                if lamp == Lamp::Blink {
+                    Rgba { a: 0.45, ..colour }
+                } else {
+                    colour
+                }
+            })
+            .collect::<Vec<Rgba>>()
+    });
+    let glow = lit.as_ref().and_then(|lit| lit.first().copied());
+
+    let face = div()
+        .relative()
+        .size(px(extent * 0.62))
+        .rounded_full()
+        .overflow_hidden()
+        .border_1();
+    let face = match &lit {
+        None => face.bg(theme::panel_sunken()).border_color(theme::border()),
+        Some(lit) if lit.is_empty() => face.bg(rgb(0x4d5a60)).border_color(gpui::rgba(0x00000033)),
+        Some(lit) => face
+            .bg(rgb(0x4d5a60))
+            .border_color(gpui::rgba(0x00000033))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .children(lit.iter().map(|&colour| div().flex_1().h_full().bg(colour))),
+            ),
     };
 
     div()
@@ -104,29 +125,26 @@ fn lamp(lamps: [Lamp; 3], extent: f32) -> impl IntoElement {
         .border_color(theme::border())
         .shadow(theme::control_shadow())
         .child(
-            div()
-                .size(px(extent * 0.62))
-                .rounded_full()
-                .bg(face)
-                .border_1()
-                .border_color(gpui::rgba(0x00000033))
-                .when(!lit.is_empty(), |light| {
-                    light.shadow(vec![gpui::BoxShadow {
-                        color: face.into(),
-                        offset: gpui::point(px(0.), px(0.)),
-                        blur_radius: px(extent * 0.3),
-                        spread_radius: px(0.),
-                    }])
-                })
-                .child(
+            face.when_some(glow, |light, glow| {
+                light.shadow(vec![gpui::BoxShadow {
+                    color: Rgba { a: 1., ..glow }.into(),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(extent * 0.3),
+                    spread_radius: px(0.),
+                }])
+            })
+            .when(lit.is_some(), |light| {
+                light.child(
                     div()
-                        .mt(px(extent * 0.06))
-                        .mx_auto()
+                        .absolute()
+                        .top(px(extent * 0.06))
+                        .left(px(extent * 0.16))
                         .w(px(extent * 0.3))
                         .h(px(extent * 0.16))
                         .rounded_full()
                         .bg(gpui::rgba(0xffffff8c)),
-                ),
+                )
+            }),
         )
 }
 
@@ -626,7 +644,7 @@ impl HardwareView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(lamp(lamps(value.unwrap_or(0)), 44.))
+                .child(lamp(value.map(lamps), 44.))
                 .child(
                     div()
                         .flex()

@@ -36,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Run results' artifact tabs and the Terminal's time column switch with segmented controls.
 - The Files size and action columns line up with their headers.
 - Page and view titles use one size per level.
+- The LED lamps show each lit colour in its own slice, blinking colours faded, and an unread value
+  as a hollow face.
 
 ## [0.4.0] - 2026-12-02
 
