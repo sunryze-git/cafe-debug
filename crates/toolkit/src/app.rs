@@ -1439,17 +1439,16 @@ impl Toolkit {
                     .max_w(px(640.))
                     .flex()
                     .items_center()
-                    .justify_between()
                     .gap_4()
+                    .child(button("picker-settings-back", "Back").on_click(
+                        cx.listener(|view, _, _, cx| view.set_picker_settings(false, cx)),
+                    ))
                     .child(
                         div()
                             .text_size(px(30.))
                             .text_color(theme::heading())
                             .child("Settings"),
-                    )
-                    .child(button("picker-settings-back", "Back").on_click(
-                        cx.listener(|view, _, _, cx| view.set_picker_settings(false, cx)),
-                    )),
+                    ),
             )
             .child(
                 div()
