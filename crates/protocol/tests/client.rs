@@ -121,6 +121,10 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
             vec![Message::LedRestore { status: -1004 }],
         ),
         (
+            Request::SetFanMode { mode: 1 },
+            vec![Message::FanMode { status: 0 }],
+        ),
+        (
             Request::ResetDrh { mode: 4 },
             vec![Message::DrhReset { status: 0 }],
         ),
@@ -158,6 +162,7 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
         client.restore_led(11),
         Err(Error::BspStatus { status: -1004 })
     ));
+    client.set_fan_mode(1).unwrap();
     client.reset_drh(DrhReset::Reset).unwrap();
     assert!(matches!(
         client.reset_drh(DrhReset::Hold),

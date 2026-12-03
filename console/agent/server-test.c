@@ -238,6 +238,11 @@ int bsp_reset_drh (uint32_t mode)
 	return mode == BSP_DRH_RESET ? 0 : BSP_WRITE_REFUSED;
 }
 
+int bsp_set_fan_mode (uint32_t mode)
+{
+	return mode <= 1 ? 0 : BSP_WRITE_REFUSED;
+}
+
 int led_pulse_restore (uint32_t ticket)
 {
 	return ticket == 7 ? 0 : LED_PULSE_INVALID;
@@ -738,6 +743,19 @@ int main (void)
 	for (uint32_t i = 0; i < sizeof bad_restore_lengths / sizeof bad_restore_lengths[0]; i++) {
 		used = 0;
 		assert (handle_request (42, REQUEST_RESET_DRH, bsp_payload, bad_restore_lengths[i]) == 0);
+		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	}
+	put_u32 (bsp_payload, 1);
+	used = 0;
+	assert (handle_request (42, REQUEST_SET_FAN_MODE, bsp_payload, 4) == 0);
+	assert (used == HEADER_SIZE + 4 && output[3] == REPLY_SET_FAN_MODE && !get_u32 (output + HEADER_SIZE));
+	put_u32 (bsp_payload, 2);
+	used = 0;
+	assert (handle_request (42, REQUEST_SET_FAN_MODE, bsp_payload, 4) == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == BSP_WRITE_REFUSED);
+	for (uint32_t i = 0; i < sizeof bad_restore_lengths / sizeof bad_restore_lengths[0]; i++) {
+		used = 0;
+		assert (handle_request (42, REQUEST_SET_FAN_MODE, bsp_payload, bad_restore_lengths[i]) == 0);
 		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	}
 	used = 0;

@@ -133,3 +133,12 @@ int bsp_reset_drh (uint32_t mode)
 		return BSP_WRITE_REFUSED;
 	return write_word (&drh_reset, mode);
 }
+
+static const Attribute fan_mode = { "GPIO", "FanSpeed", 0, 4, BSP_WRITE_ATTRIBUTE };
+
+int bsp_set_fan_mode (uint32_t mode)
+{
+	if (mode > 1)
+		return BSP_WRITE_REFUSED;
+	return write_word (&fan_mode, mode);
+}

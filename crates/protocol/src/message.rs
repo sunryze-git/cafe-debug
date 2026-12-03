@@ -40,6 +40,7 @@ pub mod kind {
     pub const MAKE_SD_DIRECTORY: u8 = 0x16;
     pub const DISPLAY_TRACE: u8 = 0x17;
     pub const RESET_DRH: u8 = 0x18;
+    pub const SET_FAN_MODE: u8 = 0x19;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -64,6 +65,7 @@ pub mod kind {
     pub const MAKE_SD_DIRECTORY_REPLY: u8 = 0x96;
     pub const DISPLAY_TRACE_REPLY: u8 = 0x97;
     pub const RESET_DRH_REPLY: u8 = 0x98;
+    pub const SET_FAN_MODE_REPLY: u8 = 0x99;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -412,6 +414,10 @@ pub enum Request {
     ResetDrh {
         mode: u32,
     },
+    /// Writes `GPIO/FanSpeed`; the agent refuses values other than 0 and 1
+    SetFanMode {
+        mode: u32,
+    },
     CpuTimes,
     /// Whole words into the PowerPC application area, at most `MAX_WRITE` bytes
     WriteMemory {
@@ -571,6 +577,7 @@ pub enum Message {
     LedPulse { status: i32, ticket: u32 },
     LedRestore { status: i32 },
     DrhReset { status: i32 },
+    FanMode { status: i32 },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
     WriteMemory(WriteResult),
@@ -878,6 +885,9 @@ impl Request {
             }
             Request::BspLedStatus => Frame::new(kind::BSP_LED_STATUS, Vec::new()),
             Request::ResetDrh { mode } => Frame::new(kind::RESET_DRH, mode.to_be_bytes().to_vec()),
+            Request::SetFanMode { mode } => {
+                Frame::new(kind::SET_FAN_MODE, mode.to_be_bytes().to_vec())
+            }
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
             Request::WriteMemory { address, bytes } => {
                 let mut payload = address.to_be_bytes().to_vec();
@@ -986,6 +996,9 @@ impl Request {
             (kind::RESET_DRH, 4) => Ok(Request::ResetDrh {
                 mode: word(&frame.payload),
             }),
+            (kind::SET_FAN_MODE, 4) => Ok(Request::SetFanMode {
+                mode: word(&frame.payload),
+            }),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
             (kind::WRITE_MEMORY, length)
                 if length >= 8 && word(&frame.payload[4..]) as usize == length - 8 =>
@@ -1054,7 +1067,8 @@ impl Request {
                 | kind::PULSE_LED
                 | kind::RESTORE_LED
                 | kind::BSP_LED_STATUS
-                | kind::RESET_DRH,
+                | kind::RESET_DRH
+                | kind::SET_FAN_MODE,
                 _,
             ) => Err(bad_payload(frame)),
             (other, _) => Err(Error::UnknownType(other)),
@@ -1205,6 +1219,9 @@ impl Message {
             }
             Message::DrhReset { status } => {
                 Frame::new(kind::RESET_DRH_REPLY, status.to_be_bytes().to_vec())
+            }
+            Message::FanMode { status } => {
+                Frame::new(kind::SET_FAN_MODE_REPLY, status.to_be_bytes().to_vec())
             }
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
@@ -1473,6 +1490,9 @@ impl Message {
             kind::RESET_DRH_REPLY if payload.len() == 4 => Ok(Message::DrhReset {
                 status: i32::from_be_bytes(payload[..4].try_into().unwrap()),
             }),
+            kind::SET_FAN_MODE_REPLY if payload.len() == 4 => Ok(Message::FanMode {
+                status: i32::from_be_bytes(payload[..4].try_into().unwrap()),
+            }),
             kind::BSP_LED_STATUS_REPLY if payload.len() == BSP_LED_STATUS_SIZE => {
                 let state = match word(&payload[4..]) {
                     0 => BspLedState::Idle,
@@ -1555,6 +1575,7 @@ impl Message {
             | kind::PULSE_LED_REPLY
             | kind::RESTORE_LED_REPLY
             | kind::RESET_DRH_REPLY
+            | kind::SET_FAN_MODE_REPLY
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
@@ -1673,6 +1694,7 @@ mod tests {
         request_round_trip(Request::ResetDrh {
             mode: DrhReset::Hold.mode(),
         });
+        request_round_trip(Request::SetFanMode { mode: 1 });
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {
@@ -2033,6 +2055,8 @@ mod tests {
         message_round_trip(Message::LedRestore { status: -1004 });
         message_round_trip(Message::DrhReset { status: 0 });
         message_round_trip(Message::DrhReset { status: -1004 });
+        message_round_trip(Message::FanMode { status: 0 });
+        message_round_trip(Message::FanMode { status: -1004 });
         message_round_trip(Message::BspLedStatus(BspLedStatus {
             ticket: 1,
             state: BspLedState::Active,
@@ -2115,6 +2139,10 @@ mod tests {
         assert_eq!(
             Message::DrhReset { status: -1004 }.to_frame(),
             Frame::new(0x98, vec![0xff, 0xff, 0xfc, 0x14])
+        );
+        assert_eq!(
+            Request::SetFanMode { mode: 1 }.to_frame(),
+            Frame::new(0x19, vec![0, 0, 0, 1])
         );
 
         let status = BspLedStatus {

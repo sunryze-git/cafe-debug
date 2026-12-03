@@ -476,6 +476,12 @@ static int handle_reset_drh (int client, const uint8_t *payload)
 	return send_with_word (client, REPLY_RESET_DRH, (uint32_t) status, 0);
 }
 
+static int handle_set_fan_mode (int client, const uint8_t *payload)
+{
+	int status = bsp_set_fan_mode (get_u32 (payload));
+	return send_with_word (client, REPLY_SET_FAN_MODE, (uint32_t) status, 0);
+}
+
 static int handle_bsp_led_status (int client)
 {
 	LedPulseStatus status;
@@ -1214,6 +1220,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_restore_led (client, payload);
 	case REQUEST_RESET_DRH:
 		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_reset_drh (client, payload);
+	case REQUEST_SET_FAN_MODE:
+		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_set_fan_mode (client, payload);
 	case REQUEST_POWER_OFF:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
 	case REQUEST_CPU_TIMES:

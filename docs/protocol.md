@@ -55,6 +55,7 @@ length followed by that many bytes, with no terminator.
 | `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
 | `0x17` DisplayTrace | `u32` action: 0 reads the last trace, any other value arms a trace of the next title switch | `0x97` | `u32` revision, `u32` count (0 when arming, at most 64), count records of 120 bytes, `u32` revision again (see [Display trace](#display-trace)) |
 | `0x18` ResetDrh | `u32` mode: 1 release, 3 hold, 4 reset | `0x98` | `i32` status (see [DRH reset](#drh-reset)) |
+| `0x19` SetFanMode | `u32` value, 0 or 1 | `0x99` | `i32` status (see [Fan control](#fan-control)) |
 
 Messages the agent sends without a request:
 
@@ -77,7 +78,7 @@ connects later reads `CrashReport` instead.
 | WriteSd, RemoveSd, RenameSd, MakeSdDirectory | 0 success, 1 refused (a path that is not below `/vol/external01`, or for WriteSd an offset that is not the file's current size), any other value is the FSA status. A WriteSd reply has size 0 unless the status is 0 |
 | ReadBsp | 0 success, `-1002` unknown attribute, other nonzero values are the BSP service's errors |
 | PulseLed, RestoreLed, BspLedStatus error | `-1003` busy (a preview is queued or active), `-1004` invalid value, duration or ticket, `-1005` unavailable after a crash or a failed LED worker |
-| ResetDrh | 0 success, `-1004` refused mode, other nonzero values are the BSP service's errors |
+| ResetDrh, SetFanMode | 0 success, `-1004` refused value, other nonzero values are the BSP service's errors |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
 | CpuTimes, per core | 0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable. Ticks are 0 unless the status is 0 |
 | Error code | 1 unknown type, 2 bad length, 3 bad magic or version |
@@ -216,7 +217,7 @@ and an agent without SD writes can still answer with an unknown-type error.
 
 `ReadBsp` reads one attribute of a fixed catalog through `/dev/bsp` (`console/agent/bsp.c`,
 `protocol::BspAttribute`). There is no generic BSP access, and no request sets fans, clocks, power,
-EEPROM or boot state. The only BSP writes are the notification LED and the DRH reset line.
+EEPROM or boot state. The only BSP writes are the notification LED, the DRH reset line and the fan control.
 
 | ID | Name | BSP attribute | Bytes |
 |---|---|---|---|
@@ -270,6 +271,13 @@ DRH and releases it, which is the value the system writes at startup. Mode 3 hol
 mode 1 or 4. The agent refuses mode 2, which puts the DRH in firmware-update mode, and any other value.
 The reply comes after IOS-BSP finishes the sequence. The effect on connected GamePads has not been
 tested.
+
+### Fan control
+
+`SetFanMode` writes 0 or 1 to `GPIO/FanSpeed`, the value `fan_mode` reads. It is a binary fan control;
+which value is fast and which is slow has not been established, and the pin's polarity depends on the
+board. The value stays until the next write or restart. MCP does not name the attribute, but whether another
+process rewrites it is not known.
 
 ## CPU times
 

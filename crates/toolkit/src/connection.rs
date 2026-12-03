@@ -1147,6 +1147,7 @@ mod tests {
                 | Wire::RestoreLed { .. }
                 | Wire::BspLedStatus
                 | Wire::ResetDrh { .. }
+                | Wire::SetFanMode { .. }
                 | Wire::CpuTimes
                 | Wire::WriteMemory { .. }
                 | Wire::FindThreads { .. }

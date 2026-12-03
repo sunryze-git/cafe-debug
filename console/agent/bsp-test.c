@@ -1,4 +1,4 @@
-/* Host checks of the fixed BSP read allowlist, the DRH reset write and the shared-buffer layout. */
+/* Host checks of the fixed BSP read allowlist, the DRH reset and fan writes and the shared-buffer layout. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +47,8 @@ static const struct {
 	{ "SMC", "SystemEventFlag", 0, 1, 5 },
 	/* bsp_reset_drh */
 	{ "CCRH", "Reset", 0, 4, 6 },
+	/* bsp_set_fan_mode */
+	{ "GPIO", "FanSpeed", 0, 4, 6 },
 };
 
 static uint32_t current, written, allocations, frees, opens, closes, calls;
@@ -88,7 +90,7 @@ int bsp_test_close (int device)
 int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
 		    void *output, uint32_t output_size)
 {
-	assert (device == 19 && current >= 1 && current <= 22);
+	assert (device == 19 && current >= 1 && current <= 23);
 	uint8_t request[0x4c] = { 0 };
 	memcpy (request, expected[current - 1].entity, strlen (expected[current - 1].entity));
 	request[0x23] = expected[current - 1].instance;
@@ -194,6 +196,16 @@ int main (void)
 	open_result = -9;
 	assert (bsp_reset_drh (BSP_DRH_RESET) == -9);
 	assert (allocations == 1 && frees == 1 && closes == 0 && calls == 0);
-	puts ("BSP read allowlist, DRH reset write, request layout and error cleanup checks passed");
+	current = 23;
+	for (uint32_t mode = 0; mode <= 1; mode++) {
+		reset ();
+		written = mode;
+		assert (bsp_set_fan_mode (mode) == 0);
+		assert (allocations == 1 && frees == 1 && opens == 1 && closes == 1 && calls == 1);
+	}
+	reset ();
+	assert (bsp_set_fan_mode (2) == BSP_WRITE_REFUSED && bsp_set_fan_mode (0xffffffffu) == BSP_WRITE_REFUSED);
+	assert (allocations == 0 && opens == 0 && calls == 0);
+	puts ("BSP read allowlist, DRH reset and fan writes, request layout and error cleanup checks passed");
 	return 0;
 }

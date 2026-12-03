@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `cafe-debug bsp drh reset`, `hold` and `release` drive the reset line of the DRH, the console's
   GamePad radio, through BSP's `CCRH/Reset` (`ResetDrh` request). The agent refuses the DRH's
   firmware-update mode.
+- `cafe-debug bsp fan 0|1` sets `GPIO/FanSpeed`, the fan control `bsp read fan_mode` reports
+  (`SetFanMode` request). Which value is fast is not established yet.
 
 ## [0.4.0] - 2026-12-02
 

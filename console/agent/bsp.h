@@ -47,3 +47,7 @@ int bsp_read_system_events (uint8_t *flags);
 
 /* Writes CCRH Reset, the DRH's hardware reset line. Other modes return BSP_WRITE_REFUSED. */
 int bsp_reset_drh (uint32_t mode);
+
+/* Writes GPIO FanSpeed, a binary fan control whose fast and slow values are not established. It stays
+ * set until the next write or restart. Values other than 0 and 1 return BSP_WRITE_REFUSED. */
+int bsp_set_fan_mode (uint32_t mode);
