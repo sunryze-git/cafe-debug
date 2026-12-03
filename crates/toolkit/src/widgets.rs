@@ -1,8 +1,8 @@
 //! Pieces the views share: buttons, chips, panels and the empty state
 
 use gpui::{
-    AnyView, App, Context, Div, ElementId, FontWeight, IntoElement, Rgba, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyView, App, ClickEvent, Context, Div, ElementId, FontWeight, IntoElement, Rgba, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 
 use crate::theme;
@@ -47,9 +47,13 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) 
     face(id, label.into(), true)
 }
 
+/// The group a button's face layers follow for hover and press; `dimmed` renames it so they stop
+const FACE: &str = "button-face";
+
 fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> Stateful<Div> {
     let face = div()
         .id(id)
+        .group(FACE)
         .cursor_pointer()
         .flex_none()
         .min_h(px(32.))
@@ -58,33 +62,46 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
         .rounded_full()
         .border_1()
         .shadow(theme::control_shadow());
-    let face = if primary {
-        face.bg(theme::primary_surface())
-            .border_color(theme::primary_edge())
-            .text_color(gpui::white())
-            .font_weight(FontWeight::MEDIUM)
-            .hover(|style| style.bg(theme::primary_hover_surface()).shadow_sm())
-            .active(|style| style.bg(theme::primary_edge()).shadow_2xs())
+    let (face, layer, content) = if primary {
+        (
+            face.bg(theme::primary_surface())
+                .border_color(theme::primary_edge())
+                .text_color(gpui::white())
+                .font_weight(FontWeight::MEDIUM),
+            face_layer()
+                .group_hover(FACE, |style| {
+                    style.bg(theme::primary_hover_surface()).shadow_sm()
+                })
+                .group_active(FACE, |style| style.bg(theme::primary_edge()).shadow_2xs()),
+            div().relative().child(content),
+        )
     } else {
-        face.bg(theme::control_surface())
-            .border_color(theme::border())
-            .text_color(theme::text())
-            .hover(|style| {
-                style
-                    .bg(theme::control_hover_surface())
-                    .border_color(theme::cat())
-                    .shadow_sm()
-                    .text_color(theme::ink())
-            })
-            .active(|style| {
-                style
-                    .bg(theme::panel_sunken())
-                    .border_color(theme::heading())
-                    .shadow_2xs()
-            })
+        (
+            face.bg(theme::control_surface())
+                .border_color(theme::border())
+                .text_color(theme::text()),
+            face_layer()
+                .group_hover(FACE, |style| {
+                    style
+                        .bg(theme::control_hover_surface())
+                        .border_color(theme::cat())
+                        .shadow_sm()
+                })
+                .group_active(FACE, |style| {
+                    style
+                        .bg(theme::panel_sunken())
+                        .border_color(theme::heading())
+                        .shadow_2xs()
+                }),
+            div()
+                .relative()
+                .group_hover(FACE, |style| style.text_color(theme::ink()))
+                .child(content),
+        )
     };
 
     face.relative()
+        .child(layer)
         .child(
             div()
                 .absolute()
@@ -99,12 +116,45 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                     gpui::linear_color_stop(gpui::rgba(0xffffff00), 1.),
                 )),
         )
-        .child(div().relative().child(content))
+        .child(content)
+}
+
+/// Covers the face, border included, and takes the hover and press look. An element's own hover
+/// style cannot be removed later, but a group can be renamed, so `dimmed` can switch this layer off.
+fn face_layer() -> Stateful<Div> {
+    div()
+        .id("face-layer")
+        .absolute()
+        .top(px(-1.))
+        .left(px(-1.))
+        .right(px(-1.))
+        .bottom(px(-1.))
+        .rounded_full()
+        .border_1()
+        .border_color(gpui::transparent_black())
 }
 
 /// A button that cannot be pressed now; the caller leaves its click handler off
 pub fn dimmed(button: Stateful<Div>) -> Stateful<Div> {
-    button.opacity(0.45).cursor_default()
+    button.group("dimmed").opacity(0.45).cursor_default()
+}
+
+pub trait Pressed {
+    /// Draws a button that opens or switches something on pressed in while it is on
+    fn pressed(self, on: bool) -> Self;
+}
+
+impl Pressed for Stateful<Div> {
+    fn pressed(self, on: bool) -> Self {
+        if on {
+            self.bg(theme::panel_sunken())
+                .border_color(theme::heading())
+                .text_color(theme::heading())
+                .shadow_2xs()
+        } else {
+            self
+        }
+    }
 }
 
 /// The track that holds a row of `segment`s, one of which is selected
@@ -151,6 +201,29 @@ pub fn segment(
     }
 }
 
+/// An Off/On choice drawn as two segments, so its state shows without reading the label; `toggle`
+/// runs when the other side is clicked
+pub fn switch(
+    id: &'static str,
+    on: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let toggle = std::rc::Rc::new(toggle);
+    segments().children([false, true].map(|value| {
+        let item = segment(
+            (id, value as usize),
+            if value { "On" } else { "Off" },
+            on == value,
+        );
+        if on == value {
+            item
+        } else {
+            let toggle = toggle.clone();
+            item.on_click(move |event, window, cx| toggle(event, window, cx))
+        }
+    }))
+}
+
 /// A button for what cannot be undone
 pub fn destructive(button: Stateful<Div>) -> Stateful<Div> {
     button.border_color(theme::nose()).text_color(theme::nose())
@@ -184,22 +257,47 @@ pub fn chip(
 
 /// A panel with its heading
 pub fn panel(heading: impl Into<SharedString>) -> Div {
-    div()
+    div().flex().flex_col().gap_2().p_4().card().child(
+        div()
+            .font_weight(FontWeight::BOLD)
+            .text_color(theme::heading())
+            .child(heading.into()),
+    )
+}
+
+pub trait Card {
+    /// The surface every panel and card shares: rounded, white, with an edge and a low shadow
+    fn card(self) -> Self;
+}
+
+impl<E: Styled> Card for E {
+    fn card(self) -> Self {
+        self.rounded(px(theme::PANEL_RADIUS))
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_2xs()
+    }
+}
+
+/// One row of a list the user picks from. The selected row keeps an outline, so it stays distinct
+/// from a row under the pointer.
+pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+    let row = div()
+        .id(id)
         .flex()
-        .flex_col()
-        .gap_2()
-        .p_4()
-        .rounded(px(theme::PANEL_RADIUS))
-        .bg(theme::panel())
+        .items_center()
+        .gap_3()
+        .px_3()
+        .rounded(px(theme::INNER_RADIUS))
         .border_1()
-        .border_color(theme::border())
-        .shadow_2xs()
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::heading())
-                .child(heading.into()),
-        )
+        .cursor_pointer();
+    if selected {
+        row.bg(theme::panel_hover()).border_color(theme::cat())
+    } else {
+        row.border_color(gpui::transparent_black())
+            .hover(|style| style.bg(theme::panel_hover()))
+    }
 }
 
 /// One plain sentence in the middle of the tab. It covers the whole tab, so every view puts it in the same
@@ -262,5 +360,7 @@ mod tests {
         let _ = dimmed(primary_button("run", "Run"));
         let _ = segment("selected", "Memory", true);
         let _ = dimmed(segment("other", "Hardware", false));
+        let _ = button("filters", "Filters").pressed(true);
+        let _ = list_row("row", true);
     }
 }

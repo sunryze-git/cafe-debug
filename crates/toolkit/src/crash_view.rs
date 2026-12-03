@@ -13,7 +13,7 @@ use report::{Frame, Kind, Report};
 
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::theme;
-use crate::widgets::{self, button, notice_bar, primary_button, tooltip};
+use crate::widgets::{self, Card, button, notice_bar, primary_button, tooltip};
 
 const MAX_IMPORT_SIZE: u64 = 1024 * 1024;
 
@@ -624,8 +624,7 @@ fn raw_text(text: &str, scroll: &ScrollHandle, scrollbar: &Scrollbar) -> impl In
         .relative()
         .flex_1()
         .min_h_0()
-        .rounded(px(theme::PANEL_RADIUS))
-        .bg(theme::panel())
+        .card()
         .child(
             div()
                 .id("raw-text")
@@ -741,21 +740,20 @@ impl Render for CrashView {
                 )
             })
             .when(self.more_actions, |actions| {
-                actions.child(
-                    button(
-                        "raw-toggle",
-                        if self.raw {
-                            "Parsed report"
+                actions.child(widgets::segments().children(
+                    [(false, "Parsed report"), (true, "Raw text")].map(|(raw, label)| {
+                        let item =
+                            widgets::segment(("raw-toggle", raw as usize), label, self.raw == raw);
+                        if self.raw == raw {
+                            item
                         } else {
-                            "Raw text"
-                        },
-                    )
-                    .when(self.raw, |toggle| toggle.bg(theme::panel()))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.raw = !view.raw;
-                        cx.notify();
-                    })),
-                )
+                            item.on_click(cx.listener(move |view, _, _, cx| {
+                                view.raw = raw;
+                                cx.notify();
+                            }))
+                        }
+                    }),
+                ))
             });
 
         let status = self.action_status.as_ref().map(|(text, failed)| {

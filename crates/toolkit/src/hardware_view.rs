@@ -7,7 +7,7 @@ use protocol::{BspAttribute, BspLedState, BspLedStatus};
 use crate::connection::{Connection, Request};
 use crate::telemetry::{History, Metric, Sample, word};
 use crate::theme;
-use crate::widgets::{button, dimmed, panel, primary_button, segment, segments, tooltip};
+use crate::widgets::{Card, Pressed, button, dimmed, panel, segment, segments, tooltip};
 
 /// How often the open monitor reads the console's hardware status
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
@@ -617,7 +617,7 @@ impl HardwareView {
             );
         }
 
-        let set = primary_button("led-set", "Set LED");
+        let set = button("led-set", "Set LED");
         let restore = button("led-restore", "Restore original");
         let can_set = self.connected && !self.pulse_busy;
         let can_restore = self.connected && self.pulse_busy && self.ticket.is_some();
@@ -707,10 +707,7 @@ fn metric_card(title: &str, value: String, detail: &str) -> gpui::Div {
         .min_w(px(200.))
         .gap_1()
         .p_3()
-        .rounded(px(theme::PANEL_RADIUS))
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::border())
+        .card()
         .child(div().text_color(theme::muted()).child(title.to_string()))
         .child(
             div()
@@ -810,6 +807,7 @@ impl Render for HardwareView {
                 "Show all values"
             },
         )
+        .pressed(self.details)
         .on_click(cx.listener(|view, _, _, cx| {
             view.details = !view.details;
             cx.notify();

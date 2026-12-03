@@ -13,7 +13,9 @@ use crate::connection::{Connection, Request};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, destructive, dimmed, empty_state, labelled, primary_button};
+use crate::widgets::{
+    Card, Pressed, button, chip, destructive, dimmed, empty_state, labelled, primary_button,
+};
 
 const BYTES_PER_ROW: usize = 16;
 const DEFAULT_ADDRESS: &str = "0x50000000";
@@ -830,10 +832,7 @@ impl Render for MemoryView {
             .items_end()
             .gap_2()
             .p_3()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
-            .border_1()
-            .border_color(theme::border())
+            .card()
             .child(labelled("IOSU address", self.address.clone()))
             .child(labelled("Size", self.length.clone()))
             .child(
@@ -890,8 +889,7 @@ impl Render for MemoryView {
             .items_end()
             .gap_2()
             .p_3()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .child(labelled("Find pattern", self.find.clone()))
             .child(
                 button(
@@ -935,6 +933,7 @@ impl Render for MemoryView {
                         "Compare: off"
                     },
                 )
+                .pressed(self.compare_enabled && self.baseline.is_some())
                 .when(self.baseline.is_none(), dimmed)
                 .when(self.baseline.is_some(), |button| {
                     button.on_click(cx.listener(|view, _, _, cx| {
@@ -1184,8 +1183,7 @@ impl Render for MemoryView {
                 .min_h_0()
                 .py_2()
                 .overflow_hidden()
-                .rounded(px(theme::PANEL_RADIUS))
-                .bg(theme::panel())
+                .card()
                 .font_family(theme::data_font())
                 .text_size(theme::data_size())
                 .child(

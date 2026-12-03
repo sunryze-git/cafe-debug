@@ -1740,7 +1740,8 @@ impl Toolkit {
             dialog
                 .with_animation(
                     "restart-dialog",
-                    Animation::new(Duration::from_millis(160)),
+                    Animation::new(Duration::from_millis(160))
+                        .with_easing(|t| 1. - (1. - t).powi(3)),
                     |element, progress| {
                         element
                             .opacity(progress)
@@ -2477,17 +2478,17 @@ impl Toolkit {
                             .child("Sounds for navigation, actions and connection status."),
                     ),
             )
-            .child(
-                button("system-sound", if sound::enabled() { "On" } else { "Off" })
-                    .min_w(px(72.))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.settings.ui_sounds = !view.settings.ui_sounds;
-                        sound::set_enabled(view.settings.ui_sounds);
-                        sound::play(sound::Cue::Confirm);
-                        view.save_settings();
-                        cx.notify();
-                    })),
-            );
+            .child(crate::widgets::switch(
+                "system-sound",
+                sound::enabled(),
+                cx.listener(|view, _, _, cx| {
+                    view.settings.ui_sounds = !view.settings.ui_sounds;
+                    sound::set_enabled(view.settings.ui_sounds);
+                    sound::play(sound::Cue::Confirm);
+                    view.save_settings();
+                    cx.notify();
+                }),
+            ));
 
         let motion_row = div()
             .flex()
@@ -2508,22 +2509,16 @@ impl Toolkit {
                             .child("Turn off movement and use a static connection indicator."),
                     ),
             )
-            .child(
-                button(
-                    "system-motion",
-                    if self.settings.reduced_motion {
-                        "Off"
-                    } else {
-                        "On"
-                    },
-                )
-                .min_w(px(72.))
-                .on_click(cx.listener(|view, _, _, cx| {
+            .child(crate::widgets::switch(
+                "system-motion",
+                !self.settings.reduced_motion,
+                cx.listener(|view, _, _, cx| {
                     view.settings.reduced_motion = !view.settings.reduced_motion;
+                    sound::play(sound::Cue::Confirm);
                     view.save_settings();
                     cx.notify();
-                })),
-            );
+                }),
+            ));
 
         let no_audio = "No audio output is available. Check your system sound settings.";
         let assets_hint = "Choose a folder that holds CafeStd.ttf or Wii U menu sounds. An imported font takes effect after you restart the toolkit.";
@@ -2550,6 +2545,7 @@ impl Toolkit {
             )
             .child(
                 crate::widgets::panel("Wii U assets")
+                    .gap_4()
                     .child(
                         div()
                             .text_color(theme::muted())
@@ -2584,6 +2580,7 @@ impl Toolkit {
             )
             .child(
                 crate::widgets::panel("Folders")
+                    .gap_4()
                     .child(Self::folder_setting(
                         "Save new run results in",
                         &self.settings.launch.output_root,
@@ -2632,10 +2629,11 @@ impl Toolkit {
         let busy = self.launch.read(cx).is_busy();
         let connected = self.state != State::Paused;
         let change = button("dashboard-change-console", "Change console");
-        let toggle = button(
-            "dashboard-connection",
-            if connected { "Disconnect" } else { "Connect" },
-        );
+        let toggle = if connected {
+            button("dashboard-connection", "Disconnect")
+        } else {
+            primary_button("dashboard-connection", "Connect")
+        };
 
         crate::widgets::panel("Console")
             .flex_1()
@@ -3000,7 +2998,12 @@ impl Toolkit {
                         .flex_wrap()
                         .gap_3()
                         .child(
-                            primary_button("console-launch", "Launch a program").on_click(
+                            if self.state == State::Paused {
+                                button("console-launch", "Launch a program")
+                            } else {
+                                primary_button("console-launch", "Launch a program")
+                            }
+                            .on_click(
                                 cx.listener(|view, _, _, cx| view.select_tab(Tab::Launch, cx)),
                             ),
                         )

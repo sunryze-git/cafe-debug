@@ -14,7 +14,9 @@ use crate::connection::{Connection, Request, SdChange};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, destructive, dimmed, primary_button, segment, segments, tooltip};
+use crate::widgets::{
+    Card, button, destructive, dimmed, primary_button, segment, segments, tooltip,
+};
 
 pub const SD_ROOT: &str = "/vol/external01";
 
@@ -820,8 +822,7 @@ impl Render for FilesView {
                     .flex_1()
                     .min_h_0()
                     .p_3()
-                    .rounded(px(theme::PANEL_RADIUS))
-                    .bg(theme::panel())
+                    .card()
                     .relative()
                     .overflow_hidden()
                     .child(panel)

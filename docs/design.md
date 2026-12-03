@@ -68,7 +68,13 @@ the white beveled face.
 
 Choices between pages or subviews use a segmented control: a sunken track whose selected item is a
 raised white segment. It is used for the Launch and Inspect subviews, History pages, Files storage
-locations, Monitor graph metrics, and performance pages and frame budgets. Filter chips stay chips.
+locations, Monitor graph metrics, performance pages and frame budgets, and Crash's parsed and raw
+views. Off/On settings use the same control with two segments. Filter chips stay chips.
+
+A button that opens a panel or switches a mode on, such as Filters, Run options or Compare, is drawn
+pressed in while it is on. The selected row of a list keeps an accent outline, so it stays distinct from
+the row under the pointer. Panels and cards share one surface (`widgets::Card`): a rounded white face with
+an edge and a low shadow. Text fields match the 32-pixel button height.
 
 The header's connection button shows a status dot (green connected, amber connecting or reconnecting,
 red crashed, gray disconnected), the state, then the address. Every workspace starts at the same left
@@ -81,7 +87,7 @@ widths. Launch keeps its actions outside the scrolling form, and at widths of 10
 status panel stacks below the form. Home and the dock fit an 800 by 600 window.
 
 Notices have a Dismiss action. Controls that need a connection, captured bytes or a saved snapshot are
-dimmed until they can act. Files has no write controls, since storage access is read-only.
+dimmed until they can act, and a dimmed button does not react to the pointer. Files has no write controls, since storage access is read-only.
 
 The empty state of a view is one sentence over the middle of the whole tab, so it sits in the same place
 on every tab, and the controls under it keep working. GPUI has no scrollbar, so `scrollbar.rs` draws one

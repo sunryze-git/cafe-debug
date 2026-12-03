@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, empty_state, tooltip};
+use crate::widgets::{Card, Pressed, button, chip, empty_state, tooltip};
 
 const RESULT_LIMIT: u64 = 1024 * 1024;
 const ARTIFACT_LIMIT: usize = 512 * 1024;
@@ -732,23 +732,13 @@ impl RunView {
         let selected = self.selected.as_ref() == Some(&path);
         let record = &bundle.record;
 
-        div()
-            .id(("run-row", index))
+        crate::widgets::list_row(("run-row", index), selected)
             .w_full()
-            .flex()
             .flex_col()
+            .items_start()
             .justify_center()
             .gap(px(3.))
             .h(px(ROW_HEIGHT))
-            .px_3()
-            .rounded(px(theme::INNER_RADIUS))
-            .bg(if selected {
-                theme::panel_hover()
-            } else {
-                theme::panel()
-            })
-            .hover(|style| style.bg(theme::panel_hover()))
-            .cursor_pointer()
             .child(
                 div()
                     .flex()
@@ -857,8 +847,7 @@ impl RunView {
             .when(!compact, |list| list.min_w(px(240.)).max_w(px(300.)))
             .min_h_0()
             .overflow_hidden()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .child(
                 uniform_list(
                     "run-bundle-list",
@@ -889,8 +878,7 @@ impl RunView {
                 .min_w_0()
                 .min_h_0()
                 .overflow_hidden()
-                .rounded(px(theme::PANEL_RADIUS))
-                .bg(theme::panel())
+                .card()
                 .child(empty_state("Select a saved run to inspect its result"))
                 .into_any_element();
         };
@@ -924,8 +912,7 @@ impl RunView {
             .min_h_0()
             .overflow_hidden()
             .gap_3()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .p_4()
             .child(
                 div()
@@ -1162,20 +1149,20 @@ impl Render for RunView {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("run-location-toggle", location_label).on_click(cx.listener(
-                            |view, _, _, cx| {
+                        button("run-location-toggle", location_label)
+                            .pressed(self.location_open)
+                            .on_click(cx.listener(|view, _, _, cx| {
                                 view.location_open = !view.location_open;
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                     .child(
-                        button("run-filter-toggle", filter_label).on_click(cx.listener(
-                            |view, _, _, cx| {
+                        button("run-filter-toggle", filter_label)
+                            .pressed(self.filters_open)
+                            .on_click(cx.listener(|view, _, _, cx| {
                                 view.filters_open = !view.filters_open;
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                     .child(div().flex_1())
                     .child(div().text_color(theme::muted()).child(if self.loading {
@@ -1191,8 +1178,7 @@ impl Render for RunView {
             .when_some(self.root_error.as_ref(), |view, error| {
                 view.child(
                     div()
-                        .rounded(px(theme::PANEL_RADIUS))
-                        .bg(theme::panel())
+                        .card()
                         .px_3()
                         .py_2()
                         .text_color(theme::nose())

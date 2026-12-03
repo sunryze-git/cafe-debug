@@ -11,7 +11,7 @@ use history::{ArchiveCrash, SessionInfo, Stamp, Store, StoredCrash};
 use crate::connection::ArchiveUpdate;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::theme;
-use crate::widgets::{button, chip, empty_state, tooltip};
+use crate::widgets::{Card, button, chip, empty_state, tooltip};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 const SESSION_ROW_HEIGHT: f32 = 52.;
@@ -368,17 +368,13 @@ impl HistoryView {
         let programs = session.program_names().join(", ");
         let crashes = session.crashes.len();
 
-        div()
-            .id(("session", index))
-            .flex()
+        crate::widgets::list_row(("session", index), selected)
             .flex_col()
+            .items_start()
             .justify_center()
+            .gap_0()
             .w_full()
             .h(px(SESSION_ROW_HEIGHT))
-            .px_4()
-            .cursor_pointer()
-            .when(selected, |row| row.bg(theme::panel_hover()))
-            .hover(|style| style.bg(theme::panel_hover()))
             .child(
                 div()
                     .flex()
@@ -430,8 +426,7 @@ impl HistoryView {
             .when(!compact, |list| list.w(px(SESSION_LIST_WIDTH)))
             .py_2()
             .overflow_hidden()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .child(
                 uniform_list(
                     "session-rows",
@@ -517,14 +512,7 @@ impl HistoryView {
     }
 
     fn session_detail(&self, cx: &mut Context<Self>, compact: bool) -> Div {
-        let frame = || {
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .rounded(px(theme::PANEL_RADIUS))
-                .bg(theme::panel())
-        };
+        let frame = || div().relative().flex_1().min_w_0().card();
 
         let Some(session) = self.selected_session() else {
             return frame();
@@ -619,19 +607,13 @@ impl HistoryView {
 
     fn crash_row(crash: &Listed, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = crash.open.clone();
-        div()
-            .id(("crash", index))
+        crate::widgets::list_row(("crash", index), false)
             .w_full()
-            .flex()
-            .items_center()
             .gap_4()
             .h(px(CRASH_ROW_HEIGHT))
-            .px_4()
-            .cursor_pointer()
             .font_family(theme::data_font())
             .text_size(theme::data_size())
             .whitespace_nowrap()
-            .hover(|style| style.bg(theme::panel_hover()))
             .child(
                 div()
                     .flex_none()
@@ -683,8 +665,7 @@ impl HistoryView {
             .min_h_0()
             .py_2()
             .overflow_hidden()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .child(
                 uniform_list(
                     id,

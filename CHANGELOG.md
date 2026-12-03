@@ -20,6 +20,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   controller's performance counters (`ddr_counters`, `ddrperf/ctr_val`).
 - The desktop app's Settings opens from the console picker, before connecting to a console, with its
   **Settings** button or Ctrl+,.
+### Changed
+
+- Desktop app controls follow the UI self-review checklist: Off/On settings are two-segment switches,
+  panel and mode buttons look pressed while on, selected list rows keep an outline, every panel and card
+  has the same edge and shadow, text fields match the button height, and dimmed buttons no longer react
+  to the pointer. Connect is the Dashboard's main action while disconnected, Monitor has one main action,
+  and the reset dialog eases in like the other dialogs.
 
 ## [0.4.0] - 2026-12-02
 

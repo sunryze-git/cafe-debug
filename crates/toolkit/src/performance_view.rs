@@ -21,7 +21,7 @@ use crate::hardware_view::HardwareView;
 use crate::performance::{Capture, Frame, ResourceSample, ZoneStat};
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::theme;
-use crate::widgets::{button, dimmed, panel, primary_button, segment, segments};
+use crate::widgets::{Card, button, dimmed, panel, primary_button, segment, segments};
 
 const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
 const CHART_FRAMES: usize = 120;
@@ -814,8 +814,7 @@ fn resource_graph(
         .min_w(px(170.))
         .gap_1()
         .p_2()
-        .rounded(px(theme::PANEL_RADIUS))
-        .bg(theme::panel())
+        .card()
         .child(
             div()
                 .flex()
@@ -1031,8 +1030,7 @@ fn metric(title: &str, value: String, detail: impl Into<String>, compact: bool) 
         .min_w_0()
         .gap_1()
         .p(if compact { px(8.) } else { px(12.) })
-        .rounded(px(theme::PANEL_RADIUS))
-        .bg(theme::panel())
+        .card()
         .child(
             div()
                 .text_size(px(theme::SMALL_SIZE))
@@ -1669,17 +1667,10 @@ impl Render for PerformanceView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    div()
-                        .rounded(px(theme::PANEL_RADIUS))
-                        .bg(theme::panel())
-                        .p_2()
-                        .text_color(theme::value())
-                        .child(format!(
-                            "{} events were dropped. Some recorded spans may be incomplete.",
-                            capture.dropped_events
-                        )),
-                )
+                .child(div().card().p_2().text_color(theme::value()).child(format!(
+                    "{} events were dropped. Some recorded spans may be incomplete.",
+                    capture.dropped_events
+                )))
                 .child(content);
         }
 
