@@ -33,7 +33,15 @@ use gpui::{
     px, size,
 };
 
+/// GPUI's default leaves small dark text on light surfaces soft, since its Linux renderer does not hint
+/// glyphs. A set `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST` still wins.
+const TEXT_CONTRAST: &str = "2.5";
+
 fn main() {
+    if std::env::var_os("ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST").is_none() {
+        // SAFETY: no other thread exists yet
+        unsafe { std::env::set_var("ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST", TEXT_CONTRAST) };
+    }
     Application::new().run(|cx: &mut App| {
         theme::install_fonts(cx);
 
