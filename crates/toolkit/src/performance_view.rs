@@ -319,7 +319,7 @@ impl PerformanceView {
             }
         }));
 
-        let live_note = "Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits; zone durations are elapsed time, not CPU use or GPU timing.";
+        let live_note = "Live capture supports instrumented GX2 quad and Celeste builds. Frames include rendering waits. Zone durations are elapsed time, not CPU use or GPU timing.";
         let captures = panel("Frame captures")
             .child(div().text_color(theme::muted()).child(
                 "Frames from an instrumented application are recorded while this page is open. You can also open a saved trace or view the demo.",

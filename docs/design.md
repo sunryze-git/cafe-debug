@@ -119,6 +119,19 @@ and at a compact window size. Fix what fails, or say in the pull request why it 
    top of the view, one primary action per view, and Escape doing the same as Back.
 5. **Motion.** State changes use the app's eased transitions ([Navigation and motion](#navigation-and-motion))
    instead of abrupt snaps or linear fades, and turning Animations off in Settings skips them.
+6. **Text.** Labels, messages and descriptions follow [Writing](#writing).
+
+## Writing
+
+Interface text states what happened or what to do, in plain sentences.
+
+- The app does not talk about itself in the third person. Write "Waiting for the IOSU agent", not "The
+  toolkit is waiting for the IOSU agent".
+- One sentence per idea. Split two clauses joined by a semicolon into two sentences.
+- Contrast a value with what it is not ("elapsed time, not CPU use") only when a reader would otherwise
+  take it for that. Do not add reassurance or explain why the app works the way it does.
+- Keep the subject of a sentence. "Reconnecting once the agent is running again" reads better than
+  "Reconnects once the agent is running again", and a short sentence beats a stack of nouns.
 
 ## Rendering
 
