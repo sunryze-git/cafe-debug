@@ -1493,41 +1493,6 @@ impl Toolkit {
             .child(self.picker_scrollbar.element())
     }
 
-    fn picker_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_4()
-            .pt_6()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(SETTINGS_WIDTH + 16.))
-                    .flex()
-                    .items_center()
-                    .gap_4()
-                    .child(button("picker-settings-back", "Back").on_click(
-                        cx.listener(|view, _, _, cx| view.set_picker_settings(false, cx)),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(theme::PAGE_TITLE_SIZE))
-                            .text_color(theme::heading())
-                            .child("Settings"),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(SETTINGS_WIDTH + 16.))
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.preferences(cx)),
-            )
-    }
-
     /// The loading dialog's title, status line and guidance for what the console is doing
     fn dialog_text(&self, cx: &mut Context<Self>) -> (&'static str, &'static str, &'static str) {
         let retrying = self.connection_error.is_some();
@@ -2240,7 +2205,7 @@ impl Toolkit {
             )
     }
 
-    fn system_bar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn bottom_bar() -> Div {
         div()
             .flex()
             .flex_none()
@@ -2253,6 +2218,21 @@ impl Toolkit {
             .border_t_1()
             .border_color(theme::border())
             .bg(gpui::Hsla::from(theme::panel()).opacity(0.96))
+    }
+
+    /// The bottom bar of Settings opened from the console picker: Back where Home sits, and no dock
+    /// since nothing is connected
+    fn picker_settings_bar(&self, cx: &mut Context<Self>) -> Div {
+        Self::bottom_bar()
+            .child(
+                button("picker-settings-back", "Back")
+                    .on_click(cx.listener(|view, _, _, cx| view.set_picker_settings(false, cx))),
+            )
+            .child(button("picker-settings-settings", "Settings").pressed(true))
+    }
+
+    fn system_bar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        Self::bottom_bar()
             .child(
                 button("system-home", "Home")
                     .pressed(self.menu_open)
@@ -3187,7 +3167,7 @@ impl Render for Toolkit {
         let compact = f32::from(window.viewport_size().width) < 1120.
             || f32::from(window.viewport_size().height) < 780.;
         let content = if self.console_picker_open && self.picker_settings_open {
-            self.picker_settings(cx).into_any_element()
+            self.preferences(cx).into_any_element()
         } else if self.console_picker_open {
             self.console_picker(cx).into_any_element()
         } else if self.menu_open {
@@ -3372,6 +3352,10 @@ impl Render for Toolkit {
             .when(!self.console_picker_open, |root| {
                 root.child(self.system_bar(compact, cx))
             })
+            .when(
+                self.console_picker_open && self.picker_settings_open,
+                |root| root.child(self.picker_settings_bar(cx)),
+            )
             .when(
                 (self.connection_dialog_open || self.activity.is_some()) && !self.closing,
                 |root| root.child(self.connection_dialog(cx)),
