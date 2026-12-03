@@ -16,7 +16,7 @@ use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::settings;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, labelled, primary_button};
+use crate::widgets::{Card, Pressed, button, labelled, primary_button};
 
 const MAX_TIMEOUT_SECONDS: f64 = 24. * 60. * 60.;
 const PROGRESS_TEXT_LIMIT: usize = 180;
@@ -923,12 +923,12 @@ impl LaunchView {
                     .flex_wrap()
                     .gap_3()
                     .child(
-                        button("launch-options", options_label).on_click(cx.listener(
-                            |view, _, _, cx| {
+                        button("launch-options", options_label)
+                            .pressed(self.options_open)
+                            .on_click(cx.listener(|view, _, _, cx| {
                                 view.options_open = !view.options_open;
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                     .child(
                         div()
@@ -996,8 +996,7 @@ impl LaunchView {
             .flex()
             .flex_col()
             .gap_3()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .p_4()
             .child(
                 div()
@@ -1125,8 +1124,7 @@ impl Render for LaunchView {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .rounded(px(theme::PANEL_RADIUS))
-                            .bg(theme::panel())
+                            .card()
                             .child(
                                 div()
                                     .id("launch-form-scroll")

@@ -380,8 +380,9 @@ impl Render for TextField {
             .items_center()
             .when(self.stretch, |field| field.flex_1().min_w_0())
             .when(!self.stretch, |field| field.w(px(self.width)))
-            .h(px(30.))
+            .h(px(32.))
             .px_3()
+            .cursor_text()
             .overflow_hidden()
             .whitespace_nowrap()
             .rounded_full()
@@ -395,6 +396,9 @@ impl Render for TextField {
                 (true, _) => theme::panel_hover(),
                 (false, true) => theme::panel_sunken(),
                 (false, false) => theme::panel(),
+            })
+            .when(!focused, |field| {
+                field.hover(|style| style.border_color(theme::cat()))
             })
             .text_color(theme::text())
             .when(self.monospace, |field| {

@@ -16,7 +16,7 @@ use crate::log_service::LogService;
 use crate::scrollbar::{Scrollbar, Scrolled};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::widgets::{button, chip, dimmed, notice_bar, primary_button, tooltip};
+use crate::widgets::{Card, Pressed, button, chip, dimmed, notice_bar, primary_button, tooltip};
 
 /// How near the end of the list counts as being at the end
 const END_TOLERANCE: f32 = 2.;
@@ -754,7 +754,7 @@ impl LogView {
                         "Filters"
                     },
                 )
-                .when(self.show_filters, |button| button.bg(theme::panel_hover()))
+                .pressed(self.show_filters)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.show_filters = !view.show_filters;
                     cx.notify();
@@ -1089,8 +1089,7 @@ impl Render for LogView {
             .min_h_0()
             .py_2()
             .overflow_hidden()
-            .rounded(px(theme::PANEL_RADIUS))
-            .bg(theme::panel())
+            .card()
             .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
                 let upwards = event.delta.pixel_delta(px(theme::ROW_HEIGHT)).y > px(0.);
                 if upwards && view.following {
