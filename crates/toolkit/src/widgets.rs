@@ -244,27 +244,83 @@ pub fn segment(
     }
 }
 
-/// An Off/On choice drawn as two segments, so its state shows without reading the label; `toggle`
-/// runs when the other side is clicked
+/// An Off/On choice drawn as a track with a raised thumb over the chosen side, so its state shows
+/// without reading the label; `toggle` runs when the other side is clicked. The thumb slides when the
+/// value changes.
 pub fn switch(
     id: &'static str,
     on: bool,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    const SIDE: f32 = 48.;
     let toggle = std::rc::Rc::new(toggle);
-    segments().children([false, true].map(|value| {
-        let item = segment(
-            (id, value as usize),
-            if value { "On" } else { "Off" },
-            on == value,
-        );
-        if on == value {
-            item
-        } else {
-            let toggle = toggle.clone();
-            item.on_click(move |event, window, cx| toggle(event, window, cx))
+    let thumb = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(SIDE))
+        .rounded_full()
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::cat())
+        .shadow(theme::control_shadow());
+    let left = |on: bool| if on { SIDE } else { 0. };
+    // Counting flips keeps a switch still when it first appears and restarts the slide on each change
+    let flips = SWITCH_FLIPS.with(|flips| {
+        let mut flips = flips.borrow_mut();
+        let entry = flips.entry(id).or_insert((on, 0));
+        if entry.0 != on {
+            *entry = (on, entry.1 + 1);
         }
-    }))
+        entry.1
+    });
+    let thumb = if flips == 0 || theme::reduced_motion() {
+        thumb.left(px(left(on))).into_any_element()
+    } else {
+        thumb
+            .with_animation(
+                (id, flips),
+                Animation::new(theme::MOTION).with_easing(theme::ease),
+                move |thumb, progress| {
+                    thumb.left(px(left(!on) + (left(on) - left(!on)) * progress))
+                },
+            )
+            .into_any_element()
+    };
+
+    segments().child(
+        div()
+            .relative()
+            .flex()
+            .child(thumb)
+            .children([false, true].map(|value| {
+                let item = div()
+                    .id((id, value as usize))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(SIDE))
+                    .min_h(px(28.))
+                    .rounded_full()
+                    .child(if value { "On" } else { "Off" });
+                if on == value {
+                    item.text_color(theme::heading())
+                } else {
+                    let toggle = toggle.clone();
+                    item.cursor_pointer()
+                        .text_color(theme::muted())
+                        .hover(|style| style.text_color(theme::ink()))
+                        .on_click(move |event, window, cx| toggle(event, window, cx))
+                }
+            })),
+    )
+}
+
+thread_local! {
+    /// Each switch's last value and how often it has changed
+    static SWITCH_FLIPS: std::cell::RefCell<std::collections::HashMap<&'static str, (bool, usize)>> =
+        Default::default();
 }
 
 /// A button for what cannot be undone

@@ -59,6 +59,7 @@ confirms. The dialog fades and moves in over 180 ms while its backdrop fades in.
 
 Workspace transitions fade and move 12 px over 180 ms with cubic easing. Panels that open, the console
 menu, notices and the compact switch between a list and its detail fade and move 6 px over the same time.
+An Off/On switch's thumb slides to its new side over the same time.
 Turning Animations off in Settings skips them all and replaces the connection ring with a static
 indicator. There is no continuous
 decorative animation.
@@ -73,8 +74,8 @@ dimmed control loses it and sits flat. Hover and press change colour without cha
 Choices between pages or subviews use a segmented control: a sunken track whose selected item is a
 raised white segment. It is used for the Launch and Inspect subviews, History pages, Files storage
 locations, Monitor graph metrics, performance pages and frame budgets, Crash's parsed and raw
-views, Run results' artifacts and the Terminal's time column. Off/On settings use the same control with
-two segments. Filter chips stay chips.
+views, Run results' artifacts and the Terminal's time column. Off/On settings use a switch with the same
+track, whose raised thumb slides to the chosen side. Filter chips stay chips.
 
 A button that opens a panel or switches a mode on, such as Filters, Run options or Compare, is drawn
 pressed in while it is on. The selected row of a list keeps an accent outline, so it stays distinct from
