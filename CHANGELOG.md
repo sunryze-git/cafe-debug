@@ -38,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Settings has a Text size choice, Standard, Large or Larger, for body text, labels and descriptions.
   Large, the new default, is 1 px larger than before.
 - Settings opened from the console picker is the same page as in the app, with **Back** where **Home**
-  sits. Its panels are at most 760 pixels wide in both instead of stretching across the window.
+  sits, and spans the window in both.
 - Off/On switches in Settings slide their thumb to the new side instead of snapping.
 - **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
   or fetching.

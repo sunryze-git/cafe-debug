@@ -38,9 +38,6 @@ const DASHBOARD_COLUMN: f32 = 360.;
 const CLOSE_TIMED_OUT: &str = "The toolkit could not close its connection to the console in time. Try again when the agent responds.";
 const AGENT_UPDATE_UNCONFIRMED: &str = "Agent update was not confirmed. Check the installer result below before retrying or resetting.";
 const WII_MODE_FAILED: &str = "Wii Mode did not start. The launcher's result is below.";
-/// The settings column, the same on the console picker and in the app; wider rows would push each
-/// control far from its label
-const SETTINGS_WIDTH: f32 = 760.;
 const POWER_CONTROLS_UNLOCKED: &str =
     "Power controls unlocked. The toolkit has not checked that the new agent runs after a reset.";
 
@@ -2594,7 +2591,6 @@ impl Toolkit {
 
         let column = div()
             .w_full()
-            .max_w(px(SETTINGS_WIDTH))
             .flex()
             .flex_col()
             .gap_4()
