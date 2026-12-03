@@ -897,6 +897,7 @@ impl Render for MemoryView {
                         "More tools"
                     },
                 )
+                .pressed(self.tools_expanded)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.tools_expanded = !view.tools_expanded;
                     cx.notify();
@@ -1009,7 +1010,9 @@ impl Render for MemoryView {
             .size_full()
             .gap_3()
             .child(read_controls)
-            .when(self.tools_expanded, |view| view.child(controls));
+            .when(self.tools_expanded, |view| {
+                view.child(crate::widgets::reveal("memory-tools-panel", controls))
+            });
         if let Some(dump) = &self.dump {
             let changed = self
                 .compare_enabled

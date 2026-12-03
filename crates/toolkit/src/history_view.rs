@@ -753,27 +753,37 @@ impl Render for HistoryView {
                 .then_some("The console archive has not been fetched"),
         };
 
-        let body = match (self.page, empty) {
-            (_, Some(_)) => div().flex_1(),
-            (Page::Sessions, None) if compact && self.compact_detail => {
-                self.session_detail(cx, true).flex_1().min_h_0()
-            }
-            (Page::Sessions, None) if compact => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(self.session_list(cx, true).flex_1().min_h_0()),
-            (Page::Sessions, None) => div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_3()
-                .child(self.session_list(cx, false))
-                .child(self.session_detail(cx, false)),
-            (Page::Crashes, None) => self.crash_list("crash-rows", cx),
-            (Page::Archive, None) => self.crash_list("archive-rows", cx),
-        };
+        let body =
+            match (self.page, empty) {
+                (_, Some(_)) => div().flex_1(),
+                (Page::Sessions, None) if compact && self.compact_detail => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(crate::widgets::reveal_fill(
+                        "session-compact-detail",
+                        self.session_detail(cx, true).flex_1().min_h_0(),
+                    )),
+                (Page::Sessions, None) if compact => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(crate::widgets::reveal_fill(
+                        "session-compact-list",
+                        self.session_list(cx, true).flex_1().min_h_0(),
+                    )),
+                (Page::Sessions, None) => div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_3()
+                    .child(self.session_list(cx, false))
+                    .child(self.session_detail(cx, false)),
+                (Page::Crashes, None) => self.crash_list("crash-rows", cx),
+                (Page::Archive, None) => self.crash_list("archive-rows", cx),
+            };
 
         div()
             .relative()

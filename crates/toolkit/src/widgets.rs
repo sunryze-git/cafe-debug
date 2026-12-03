@@ -1,8 +1,8 @@
 //! Pieces the views share: buttons, chips, panels and the empty state
 
 use gpui::{
-    AnyView, App, ClickEvent, Context, Div, ElementId, FontWeight, IntoElement, Rgba, SharedString,
-    Stateful, Window, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId,
+    FontWeight, IntoElement, Rgba, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use crate::theme;
@@ -154,6 +154,45 @@ impl Pressed for Stateful<Div> {
         } else {
             self
         }
+    }
+}
+
+/// Eases an element in where it appears, such as a panel that opens, unless Animations is off.
+/// The animation plays again each time the element comes back.
+pub fn reveal(id: impl Into<ElementId>, element: impl IntoElement) -> AnyElement {
+    eased(id, div().child(element))
+}
+
+/// `reveal` for a pane that fills the rest of a flex container, such as a compact detail view
+pub fn reveal_fill(id: impl Into<ElementId>, element: impl IntoElement) -> AnyElement {
+    eased(
+        id,
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(element),
+    )
+}
+
+fn eased(id: impl Into<ElementId>, wrapper: Div) -> AnyElement {
+    if theme::reduced_motion() {
+        wrapper.into_any_element()
+    } else {
+        wrapper
+            .with_animation(
+                id,
+                Animation::new(theme::MOTION).with_easing(theme::ease),
+                |wrapper, progress| {
+                    wrapper
+                        .opacity(progress)
+                        .relative()
+                        .top(px((1. - progress) * 6.))
+                },
+            )
+            .into_any_element()
     }
 }
 
@@ -340,9 +379,13 @@ pub fn notice_bar(text: impl Into<SharedString>) -> Div {
         .gap_3()
         .px_4()
         .py_2()
-        .rounded(px(theme::PANEL_RADIUS))
-        .bg(theme::panel())
-        .child(div().text_color(theme::value()).child(text.into()))
+        .card()
+        .child(
+            div()
+                .min_w_0()
+                .text_color(theme::value())
+                .child(text.into()),
+        )
         .child(div().flex_1())
 }
 
