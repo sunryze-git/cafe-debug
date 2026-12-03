@@ -5,7 +5,7 @@ use std::time::Duration;
 use logs::Ports;
 use protocol::{
     BSP_LED_BLUE, BSP_LED_MASK, BSP_LED_ORANGE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute,
-    DEFAULT_PORT,
+    DEFAULT_PORT, DrhReset,
 };
 pub use runner::RunOptions;
 
@@ -51,6 +51,7 @@ commands:
                                  for 100..5000 ms (default 1000) or held until restored
   bsp led restore <ticket>       restore the original LED byte of a queued or active pulse now
   bsp led status                 show the last LED pulse state
+  bsp drh reset|hold|release     reset the GamePad radio host (DRH), hold it in reset, or release it
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
@@ -135,6 +136,9 @@ pub enum BspCommand {
         ticket: u32,
     },
     LedStatus,
+    Drh {
+        mode: DrhReset,
+    },
 }
 
 /// The PowerPC application area as the agent sees it
@@ -317,9 +321,22 @@ fn parse_bsp(arguments: &[String]) -> Result<Command, String> {
             let ticket = parse_number(ticket)?;
             Ok(Command::Bsp(BspCommand::LedRestore { ticket }))
         }
+        [drh, action] if drh == "drh" => {
+            let mode = match action.as_str() {
+                "reset" => DrhReset::Reset,
+                "hold" => DrhReset::Hold,
+                "release" => DrhReset::Release,
+                _ => {
+                    return Err(
+                        "expected `bsp drh reset`, `bsp drh hold` or `bsp drh release`".into(),
+                    );
+                }
+            };
+            Ok(Command::Bsp(BspCommand::Drh { mode }))
+        }
         _ => Err(
             "expected `bsp list`, `bsp read NAME`, `bsp led pulse COLOR [MS|hold]`, \
-`bsp led restore TICKET`, or `bsp led status`"
+`bsp led restore TICKET`, `bsp led status`, or `bsp drh reset|hold|release`"
                 .into(),
         ),
     }
@@ -1187,9 +1204,24 @@ mod tests {
                 .command,
             Command::Bsp(BspCommand::LedStatus)
         );
+        for (word, mode) in [
+            ("reset", DrhReset::Reset),
+            ("hold", DrhReset::Hold),
+            ("release", DrhReset::Release),
+        ] {
+            assert_eq!(
+                parse_words(&format!("bsp drh {word}"), Some("console"))
+                    .unwrap()
+                    .command,
+                Command::Bsp(BspCommand::Drh { mode })
+            );
+        }
 
         for line in [
             "bsp read unknown",
+            "bsp drh",
+            "bsp drh update",
+            "bsp drh reset 4",
             "bsp led pulse green",
             "bsp led pulse 0x40",
             "bsp led pulse 64",

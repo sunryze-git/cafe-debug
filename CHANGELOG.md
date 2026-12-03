@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `cafe-debug bsp drh reset`, `hold` and `release` drive the reset line of the DRH, the console's
+  GamePad radio, through BSP's `CCRH/Reset` (`ResetDrh` request). The agent refuses the DRH's
+  firmware-update mode.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added
