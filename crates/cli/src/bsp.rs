@@ -1,4 +1,4 @@
-use protocol::{BspAttribute, BspLedState, BspLedStatus, Client};
+use protocol::{BspAttribute, BspLedState, BspLedStatus, Client, DrhReset};
 
 pub fn list() -> Result<(), String> {
     println!("BSP attributes (fixed catalog; values are raw bytes):");
@@ -47,6 +47,21 @@ pub fn restore(client: &mut Client, ticket: u32) -> Result<(), String> {
         .restore_led(ticket)
         .map_err(|error| format!("LED restore: {error}"))?;
     println!("LED restore requested for ticket {ticket}; check `bsp led status` for progress.");
+    Ok(())
+}
+
+pub fn drh(client: &mut Client, mode: DrhReset) -> Result<(), String> {
+    client
+        .reset_drh(mode)
+        .map_err(|error| format!("DRH reset: {error}"))?;
+    println!(
+        "{}",
+        match mode {
+            DrhReset::Reset => "DRH reset requested.",
+            DrhReset::Hold => "DRH held in reset until `bsp drh release` or `bsp drh reset`.",
+            DrhReset::Release => "DRH reset line released.",
+        }
+    );
     Ok(())
 }
 

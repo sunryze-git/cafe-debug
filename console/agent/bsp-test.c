@@ -1,4 +1,4 @@
-/* Host checks of the complete fixed BSP read allowlist and shared-buffer layout. */
+/* Host checks of the fixed BSP read allowlist, the DRH reset write and the shared-buffer layout. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,9 +45,11 @@ static const struct {
 	{ "SMC", "PowerFailureState", 0, 1, 5 },
 	/* bsp_read_system_events, outside the PC's allowlist */
 	{ "SMC", "SystemEventFlag", 0, 1, 5 },
+	/* bsp_reset_drh */
+	{ "CCRH", "Reset", 0, 4, 6 },
 };
 
-static uint32_t current, allocations, frees, opens, closes, calls;
+static uint32_t current, written, allocations, frees, opens, closes, calls;
 static int allocation_failure, open_result, ioctl_result;
 
 void *shared_alloc (uint32_t size)
@@ -86,20 +88,30 @@ int bsp_test_close (int device)
 int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
 		    void *output, uint32_t output_size)
 {
-	assert (device == 19 && current >= 1 && current <= 21);
-	uint8_t request[0x48] = { 0 };
+	assert (device == 19 && current >= 1 && current <= 22);
+	uint8_t request[0x4c] = { 0 };
 	memcpy (request, expected[current - 1].entity, strlen (expected[current - 1].entity));
 	request[0x23] = expected[current - 1].instance;
 	memcpy (request + 0x24, expected[current - 1].attribute, strlen (expected[current - 1].attribute));
 	request[0x47] = expected[current - 1].size;
 	assert (command == expected[current - 1].command);
-	assert (input_size == sizeof request && memcmp (input, request, sizeof request) == 0);
+	assert ((uintptr_t) input % 64 == 0);
+	calls++;
+	if (command == 6) {
+		request[0x48] = written >> 24;
+		request[0x49] = written >> 16;
+		request[0x4a] = written >> 8;
+		request[0x4b] = written;
+		assert (input_size == 0x4c && memcmp (input, request, sizeof request) == 0);
+		assert (!output && !output_size);
+		return ioctl_result;
+	}
+	assert (input_size == 0x48 && memcmp (input, request, 0x48) == 0);
 	assert (output_size == expected[current - 1].size);
-	assert ((uintptr_t) input % 64 == 0 && (uintptr_t) output % 64 == 0);
+	assert ((uintptr_t) output % 64 == 0);
 	assert (output == (const uint8_t *) input + 0x80);
 	for (uint32_t i = 0; i < output_size; i++)
 		((uint8_t *) output)[i] = current + i;
-	calls++;
 	return ioctl_result;
 }
 
@@ -159,6 +171,29 @@ int main (void)
 	ioctl_result = -5;
 	events = 0xcc;
 	assert (bsp_read_system_events (&events) == -5 && events == 0xcc);
-	puts ("BSP read allowlist, request layout and error cleanup checks passed");
+	current = 22;
+	static const uint32_t modes[] = { BSP_DRH_RELEASE, BSP_DRH_HOLD, BSP_DRH_RESET };
+	for (uint32_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+		reset ();
+		written = modes[i];
+		assert (bsp_reset_drh (modes[i]) == 0);
+		assert (allocations == 1 && frees == 1 && opens == 1 && closes == 1 && calls == 1);
+	}
+	static const uint32_t refused[] = { 0, 2, 5, 0xffffffffu };
+	for (uint32_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+		reset ();
+		assert (bsp_reset_drh (refused[i]) == BSP_WRITE_REFUSED);
+		assert (allocations == 0 && opens == 0 && calls == 0);
+	}
+	reset ();
+	written = BSP_DRH_RESET;
+	ioctl_result = -5;
+	assert (bsp_reset_drh (BSP_DRH_RESET) == -5);
+	assert (allocations == 1 && frees == 1 && closes == 1 && calls == 1);
+	reset ();
+	open_result = -9;
+	assert (bsp_reset_drh (BSP_DRH_RESET) == -9);
+	assert (allocations == 1 && frees == 1 && closes == 0 && calls == 0);
+	puts ("BSP read allowlist, DRH reset write, request layout and error cleanup checks passed");
 	return 0;
 }

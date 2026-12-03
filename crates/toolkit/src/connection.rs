@@ -1146,6 +1146,7 @@ mod tests {
                 | Wire::PulseLed { .. }
                 | Wire::RestoreLed { .. }
                 | Wire::BspLedStatus
+                | Wire::ResetDrh { .. }
                 | Wire::CpuTimes
                 | Wire::WriteMemory { .. }
                 | Wire::FindThreads { .. }

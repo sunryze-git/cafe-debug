@@ -200,12 +200,18 @@ cafe-debug bsp led pulse red 3000
 cafe-debug bsp led pulse orange hold    # until restored
 cafe-debug bsp led restore 2            # ticket number from pulse
 cafe-debug bsp led status
+cafe-debug bsp drh reset                # reset the GamePad radio
+cafe-debug bsp drh hold                 # hold it in reset
+cafe-debug bsp drh release
 ```
 
 `bsp read` prints raw bytes. `system_clock` isn't the CPU speed, and `fan_mode` isn't the fan speed.
 
 LED colors are `blue`, `red`, `purple`, `orange` or a raw byte `0x00`–`0x3f`. Purple is the console's
 normal color, so it often looks like nothing changed.
+
+`bsp drh` drives the reset line of the DRH, the console's GamePad radio (see
+[DRH reset](protocol.md#drh-reset)).
 
 ### led
 

@@ -39,6 +39,7 @@ pub mod kind {
     pub const RENAME_SD: u8 = 0x15;
     pub const MAKE_SD_DIRECTORY: u8 = 0x16;
     pub const DISPLAY_TRACE: u8 = 0x17;
+    pub const RESET_DRH: u8 = 0x18;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -62,6 +63,7 @@ pub mod kind {
     pub const RENAME_SD_REPLY: u8 = 0x95;
     pub const MAKE_SD_DIRECTORY_REPLY: u8 = 0x96;
     pub const DISPLAY_TRACE_REPLY: u8 = 0x97;
+    pub const RESET_DRH_REPLY: u8 = 0x98;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -106,6 +108,25 @@ pub const BSP_LED_PURPLE: u32 = 0x28;
 pub const BSP_LED_ORANGE: u32 = 0x02;
 /// Blue, red and orange on (0x20, 0x08, 0x02) and blink (0x10, 0x04, 0x01) bits
 pub const BSP_LED_MASK: u32 = 0x3f;
+
+/// Modes of the BSP's `CCRH/Reset`, the GamePad radio host's (DRH) hardware reset line. The agent
+/// refuses mode 2, which puts the DRH in firmware-update mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum DrhReset {
+    /// Releases the reset line
+    Release = 1,
+    /// Holds the DRH in reset until `Release` or `Reset`
+    Hold = 3,
+    /// Resets the DRH and releases it, as the system does at startup
+    Reset = 4,
+}
+
+impl DrhReset {
+    pub fn mode(self) -> u32 {
+        self as u32
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -387,6 +408,10 @@ pub enum Request {
         ticket: u32,
     },
     BspLedStatus,
+    /// A `DrhReset` mode; the agent refuses other values
+    ResetDrh {
+        mode: u32,
+    },
     CpuTimes,
     /// Whole words into the PowerPC application area, at most `MAX_WRITE` bytes
     WriteMemory {
@@ -545,6 +570,7 @@ pub enum Message {
     BspRead { status: i32, bytes: Vec<u8> },
     LedPulse { status: i32, ticket: u32 },
     LedRestore { status: i32 },
+    DrhReset { status: i32 },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
     WriteMemory(WriteResult),
@@ -851,6 +877,7 @@ impl Request {
                 Frame::new(kind::RESTORE_LED, ticket.to_be_bytes().to_vec())
             }
             Request::BspLedStatus => Frame::new(kind::BSP_LED_STATUS, Vec::new()),
+            Request::ResetDrh { mode } => Frame::new(kind::RESET_DRH, mode.to_be_bytes().to_vec()),
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
             Request::WriteMemory { address, bytes } => {
                 let mut payload = address.to_be_bytes().to_vec();
@@ -956,6 +983,9 @@ impl Request {
                 ticket: word(&frame.payload),
             }),
             (kind::BSP_LED_STATUS, 0) => Ok(Request::BspLedStatus),
+            (kind::RESET_DRH, 4) => Ok(Request::ResetDrh {
+                mode: word(&frame.payload),
+            }),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
             (kind::WRITE_MEMORY, length)
                 if length >= 8 && word(&frame.payload[4..]) as usize == length - 8 =>
@@ -1019,9 +1049,14 @@ impl Request {
                 _,
             ) => Err(bad_payload(frame)),
             (kind::LIST_SD | kind::READ_SD | kind::WRITE_SD, _) => Err(bad_payload(frame)),
-            (kind::READ_BSP | kind::PULSE_LED | kind::RESTORE_LED | kind::BSP_LED_STATUS, _) => {
-                Err(bad_payload(frame))
-            }
+            (
+                kind::READ_BSP
+                | kind::PULSE_LED
+                | kind::RESTORE_LED
+                | kind::BSP_LED_STATUS
+                | kind::RESET_DRH,
+                _,
+            ) => Err(bad_payload(frame)),
             (other, _) => Err(Error::UnknownType(other)),
         }
     }
@@ -1167,6 +1202,9 @@ impl Message {
             }
             Message::LedRestore { status } => {
                 Frame::new(kind::RESTORE_LED_REPLY, status.to_be_bytes().to_vec())
+            }
+            Message::DrhReset { status } => {
+                Frame::new(kind::RESET_DRH_REPLY, status.to_be_bytes().to_vec())
             }
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
@@ -1432,6 +1470,9 @@ impl Message {
             kind::RESTORE_LED_REPLY if payload.len() == 4 => Ok(Message::LedRestore {
                 status: i32::from_be_bytes(payload[..4].try_into().unwrap()),
             }),
+            kind::RESET_DRH_REPLY if payload.len() == 4 => Ok(Message::DrhReset {
+                status: i32::from_be_bytes(payload[..4].try_into().unwrap()),
+            }),
             kind::BSP_LED_STATUS_REPLY if payload.len() == BSP_LED_STATUS_SIZE => {
                 let state = match word(&payload[4..]) {
                     0 => BspLedState::Idle,
@@ -1513,6 +1554,7 @@ impl Message {
             | kind::READ_BSP_REPLY
             | kind::PULSE_LED_REPLY
             | kind::RESTORE_LED_REPLY
+            | kind::RESET_DRH_REPLY
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
@@ -1628,6 +1670,9 @@ mod tests {
 
         request_round_trip(Request::RestoreLed { ticket: 0x1234 });
         request_round_trip(Request::BspLedStatus);
+        request_round_trip(Request::ResetDrh {
+            mode: DrhReset::Hold.mode(),
+        });
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {
@@ -1986,6 +2031,8 @@ mod tests {
 
         message_round_trip(Message::LedRestore { status: 0 });
         message_round_trip(Message::LedRestore { status: -1004 });
+        message_round_trip(Message::DrhReset { status: 0 });
+        message_round_trip(Message::DrhReset { status: -1004 });
         message_round_trip(Message::BspLedStatus(BspLedStatus {
             ticket: 1,
             state: BspLedState::Active,
@@ -2057,6 +2104,17 @@ mod tests {
         assert_eq!(
             Message::LedRestore { status: -1004 }.to_frame(),
             Frame::new(0x90, vec![0xff, 0xff, 0xfc, 0x14])
+        );
+        assert_eq!(
+            Request::ResetDrh {
+                mode: DrhReset::Reset.mode()
+            }
+            .to_frame(),
+            Frame::new(0x18, vec![0, 0, 0, 4])
+        );
+        assert_eq!(
+            Message::DrhReset { status: -1004 }.to_frame(),
+            Frame::new(0x98, vec![0xff, 0xff, 0xfc, 0x14])
         );
 
         let status = BspLedStatus {

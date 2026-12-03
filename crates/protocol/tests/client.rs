@@ -5,10 +5,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use protocol::{
-    BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus, Error,
-    ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ,
-    MAX_SD_WRITE, MemoryRead, MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry,
-    SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
+    BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus,
+    DrhReset, Error, ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead,
+    MAX_READ, MAX_SD_WRITE, MemoryRead, MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT,
+    SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -121,6 +121,14 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
             vec![Message::LedRestore { status: -1004 }],
         ),
         (
+            Request::ResetDrh { mode: 4 },
+            vec![Message::DrhReset { status: 0 }],
+        ),
+        (
+            Request::ResetDrh { mode: 3 },
+            vec![Message::DrhReset { status: -5 }],
+        ),
+        (
             Request::BspLedStatus,
             vec![Message::BspLedStatus(BspLedStatus {
                 ticket: 11,
@@ -149,6 +157,11 @@ fn bsp_client_checks_attribute_size_status_and_led_requests() {
     assert!(matches!(
         client.restore_led(11),
         Err(Error::BspStatus { status: -1004 })
+    ));
+    client.reset_drh(DrhReset::Reset).unwrap();
+    assert!(matches!(
+        client.reset_drh(DrhReset::Hold),
+        Err(Error::BspStatus { status: -5 })
     ));
     assert_eq!(client.bsp_led_status().unwrap().state, BspLedState::Queued);
     mock.finish();

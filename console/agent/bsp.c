@@ -5,6 +5,7 @@
 #define BSP_DEVICE "/dev/bsp"
 #define BSP_GET_DEFAULT 4
 #define BSP_READ_ATTRIBUTE 5
+#define BSP_WRITE_ATTRIBUTE 6
 #define BSP_INPUT_SIZE 0x48
 #define BSP_OUTPUT_OFFSET 0x80
 #define BSP_BUFFER_CAPACITY 0x140
@@ -55,28 +56,51 @@ static void put_name (uint8_t *bytes, const char *name)
 		bytes[i] = name[i];
 }
 
-static int read_attribute (const Attribute *attribute, uint8_t *out)
+static uint8_t *new_request (const Attribute *attribute)
 {
 	uint8_t *buffer = shared_alloc (BSP_BUFFER_CAPACITY);
 	if (!buffer)
-		return -1;
+		return 0;
 	for (uint32_t i = 0; i < BSP_BUFFER_CAPACITY; i++)
 		buffer[i] = 0;
 	put_name (buffer, attribute->entity);
 	put_word (buffer + 0x20, attribute->instance);
 	put_name (buffer + 0x24, attribute->attribute);
 	put_word (buffer + 0x44, attribute->size);
+	return buffer;
+}
+
+static int submit (const Attribute *attribute, const uint8_t *input, uint32_t input_size,
+		   uint8_t *output, uint32_t output_size)
+{
 	int device = open_device (BSP_DEVICE, 0);
-	if (device < 0) {
-		shared_free (buffer);
+	if (device < 0)
 		return device;
-	}
-	int result = ioctl (device, attribute->command, buffer, BSP_INPUT_SIZE,
-			    buffer + BSP_OUTPUT_OFFSET, attribute->size);
+	int result = ioctl (device, attribute->command, input, input_size, output, output_size);
+	close_device (device);
+	return result;
+}
+
+static int read_attribute (const Attribute *attribute, uint8_t *out)
+{
+	uint8_t *buffer = new_request (attribute);
+	if (!buffer)
+		return -1;
+	int result = submit (attribute, buffer, BSP_INPUT_SIZE, buffer + BSP_OUTPUT_OFFSET, attribute->size);
 	if (!result)
 		for (uint32_t i = 0; i < attribute->size; i++)
 			out[i] = buffer[BSP_OUTPUT_OFFSET + i];
-	close_device (device);
+	shared_free (buffer);
+	return result;
+}
+
+static int write_word (const Attribute *attribute, uint32_t value)
+{
+	uint8_t *buffer = new_request (attribute);
+	if (!buffer)
+		return -1;
+	put_word (buffer + BSP_INPUT_SIZE, value);
+	int result = submit (attribute, buffer, BSP_INPUT_SIZE + 4, 0, 0);
 	shared_free (buffer);
 	return result;
 }
@@ -97,4 +121,15 @@ static const Attribute system_events = { "SMC", "SystemEventFlag", 0, 1, BSP_REA
 int bsp_read_system_events (uint8_t *flags)
 {
 	return read_attribute (&system_events, flags);
+}
+
+/* Sequenced by IOS-BSP per board revision through GPIO CCRIO3 and CCRIO12 (wiiubrew /dev/bsp/CCRH).
+ * Mode 2, which puts the DRH in firmware-update mode, is never sent. */
+static const Attribute drh_reset = { "CCRH", "Reset", 0, 4, BSP_WRITE_ATTRIBUTE };
+
+int bsp_reset_drh (uint32_t mode)
+{
+	if (mode != BSP_DRH_RELEASE && mode != BSP_DRH_HOLD && mode != BSP_DRH_RESET)
+		return BSP_WRITE_REFUSED;
+	return write_word (&drh_reset, mode);
 }

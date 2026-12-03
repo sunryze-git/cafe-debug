@@ -1,9 +1,10 @@
-/* Fixed, read-only views of IOS-BSP attributes. */
+/* Fixed views of IOS-BSP attributes, and the few writes the PC may ask for. */
 #pragma once
 #include <stdint.h>
 
 #define BSP_READ_MAX 148
 #define BSP_READ_REFUSED (-1002)
+#define BSP_WRITE_REFUSED (-1004)
 
 typedef enum {
 	BSP_BOARD_REVISION = 1,
@@ -38,3 +39,11 @@ int bsp_read (uint32_t id, uint8_t *out, uint32_t *length);
 /* Reads SMC SystemEventFlag, which MCP also reads when the SMC signals an event. A read appears to
  * clear the events, so only the crash screen reads it, once Cafe OS is gone. */
 int bsp_read_system_events (uint8_t *flags);
+
+/* CCRH Reset modes */
+#define BSP_DRH_RELEASE 1
+#define BSP_DRH_HOLD 3
+#define BSP_DRH_RESET 4
+
+/* Writes CCRH Reset, the DRH's hardware reset line. Other modes return BSP_WRITE_REFUSED. */
+int bsp_reset_drh (uint32_t mode);

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, LedStatus,
-    LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS,
+    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, DrhReset,
+    LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS,
     MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE, MIN_WRITE, MemoryRead, MemoryRegion, Message, Request,
     SD_LIST_LIMIT, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
 };
@@ -238,6 +238,15 @@ impl Client {
         match self.request(Request::RestoreLed { ticket })? {
             Message::LedRestore { status: 0 } => Ok(()),
             Message::LedRestore { status } => Err(Error::BspStatus { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Writes the BSP's `CCRH/Reset`. Older agents answer with an unknown-request error.
+    pub fn reset_drh(&mut self, mode: DrhReset) -> Result<(), Error> {
+        match self.request(Request::ResetDrh { mode: mode.mode() })? {
+            Message::DrhReset { status: 0 } => Ok(()),
+            Message::DrhReset { status } => Err(Error::BspStatus { status }),
             other => Err(unexpected(&other)),
         }
     }
