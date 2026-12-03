@@ -94,7 +94,8 @@ Dashboard shows its Console, Console controls, Agent details and Capture activit
 which stack when a column would be narrower than 360 pixels. Run results and History switch from
 side-by-side lists and details to a list first, with a back button in the detail view, at compact
 widths. Launch keeps its actions outside the scrolling form, and at widths of 1000 pixels or less its
-status panel stacks below the form. Home and the dock fit an 800 by 600 window.
+status panel stacks below the form. Home and the dock fit an 800 by 600 window. Settings keeps its panels in one column at most 760 pixels
+wide, both in the app and when opened from the console picker, where the column is centred.
 
 Notices have a Dismiss action. Controls that need a connection, captured bytes or a saved snapshot are
 dimmed until they can act, and a dimmed button does not react to the pointer. Files has no write controls, since storage access is read-only.

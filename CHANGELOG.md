@@ -37,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST` still overrides it.
 - Settings has a Text size choice, Standard, Large or Larger, for body text, labels and descriptions.
   Large, the new default, is 1 px larger than before.
+- Settings has the same width when opened from the console picker as in the app, at most 760 pixels,
+  instead of stretching across the window in the app.
 - Off/On switches in Settings slide their thumb to the new side instead of snapping.
 - **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
   or fetching.
