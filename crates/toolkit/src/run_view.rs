@@ -937,6 +937,7 @@ impl RunView {
                             .child(
                                 div()
                                     .id("run-program-name")
+                                    .text_size(px(theme::TITLE_SIZE))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::title())
                                     .tooltip(tooltip(program_path))

@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Memory's results, such as a find or a saved snapshot, no longer show in the error colour.
 - Run results' artifact tabs and the Terminal's time column switch with segmented controls.
 - The Files size and action columns line up with their headers.
+- Page and view titles use one size per level.
 
 ## [0.4.0] - 2026-12-02
 

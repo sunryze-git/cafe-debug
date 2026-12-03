@@ -440,7 +440,7 @@ fn header_text(shown: &Shown) -> Div {
     let mut block = div().flex().flex_none().flex_col().gap_1().child(
         div()
             .flex_none()
-            .text_size(px(theme::TITLE_SIZE + 8.))
+            .text_size(px(theme::PAGE_TITLE_SIZE))
             .font_weight(FontWeight::BOLD)
             .text_color(theme::title())
             .child(report.title()),

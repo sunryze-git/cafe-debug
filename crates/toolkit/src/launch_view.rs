@@ -887,7 +887,7 @@ impl LaunchView {
             .gap_3()
             .child(
                 div()
-                    .text_size(px(22.))
+                    .text_size(px(theme::TITLE_SIZE))
                     .text_color(theme::heading())
                     .child("Launch a program"),
             )

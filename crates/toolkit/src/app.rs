@@ -1416,7 +1416,7 @@ impl Toolkit {
                                     })
                                     .child(
                                         div()
-                                            .text_size(px(30.))
+                                            .text_size(px(theme::PAGE_TITLE_SIZE))
                                             .text_color(theme::heading())
                                             .child("Choose your Wii U"),
                                     ),
@@ -1482,7 +1482,7 @@ impl Toolkit {
                     ))
                     .child(
                         div()
-                            .text_size(px(30.))
+                            .text_size(px(theme::PAGE_TITLE_SIZE))
                             .text_color(theme::heading())
                             .child("Settings"),
                     ),
@@ -2135,7 +2135,7 @@ impl Toolkit {
             .gap_4()
             .child(
                 div()
-                    .text_size(px(23.))
+                    .text_size(px(theme::TITLE_SIZE))
                     .text_color(theme::heading())
                     .child("Choose a workspace"),
             )
@@ -2986,7 +2986,7 @@ impl Toolkit {
                     .py_3()
                     .child(
                         div()
-                            .text_size(px(29.))
+                            .text_size(px(theme::PAGE_TITLE_SIZE))
                             .font_weight(FontWeight::BOLD)
                             .text_color(tint)
                             .child(heading),
