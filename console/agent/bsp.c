@@ -40,6 +40,9 @@ static const Attribute attributes[] = {
 	{ "GPIO", "FanSpeed", 0, 4, BSP_READ_ATTRIBUTE },
 	{ "GPIO", "FanPower", 0, 4, BSP_READ_ATTRIBUTE },
 	{ "SMC", "PowerFailureState", 0, 1, BSP_READ_ATTRIBUTE },
+	{ "RTC", "RTC_SRAM", 0, 64, BSP_READ_ATTRIBUTE },
+	{ "SMC", "SystemError", 0, 8, BSP_READ_ATTRIBUTE },
+	{ "CCRH", "Summary", 0, 4, BSP_GET_DEFAULT },
 };
 
 static void put_word (uint8_t *bytes, uint32_t word)

@@ -43,6 +43,9 @@ static const struct {
 	{ "GPIO", "FanSpeed", 0, 4, 5 },
 	{ "GPIO", "FanPower", 0, 4, 5 },
 	{ "SMC", "PowerFailureState", 0, 1, 5 },
+	{ "RTC", "RTC_SRAM", 0, 64, 5 },
+	{ "SMC", "SystemError", 0, 8, 5 },
+	{ "CCRH", "Summary", 0, 4, 4 },
 	/* bsp_read_system_events, outside the PC's allowlist */
 	{ "SMC", "SystemEventFlag", 0, 1, 5 },
 	/* bsp_reset_drh */
@@ -90,7 +93,7 @@ int bsp_test_close (int device)
 int bsp_test_ioctl (int device, uint32_t command, const void *input, uint32_t input_size,
 		    void *output, uint32_t output_size)
 {
-	assert (device == 19 && current >= 1 && current <= 23);
+	assert (device == 19 && current >= 1 && current <= 26);
 	uint8_t request[0x4c] = { 0 };
 	memcpy (request, expected[current - 1].entity, strlen (expected[current - 1].entity));
 	request[0x23] = expected[current - 1].instance;
@@ -128,7 +131,7 @@ int main (void)
 {
 	uint8_t output[BSP_READ_MAX + 1];
 	uint32_t length;
-	for (current = 1; current <= 20; current++) {
+	for (current = 1; current <= 23; current++) {
 		reset ();
 		memset (output, 0xcc, sizeof output);
 		length = 0xdeadbeef;
@@ -142,7 +145,7 @@ int main (void)
 	reset ();
 	length = 77;
 	assert (bsp_read (0, output, &length) == BSP_READ_REFUSED);
-	assert (bsp_read (21, output, &length) == BSP_READ_REFUSED);
+	assert (bsp_read (24, output, &length) == BSP_READ_REFUSED);
 	assert (bsp_read (0xffffffffu, output, &length) == BSP_READ_REFUSED);
 	assert (bsp_read (1, 0, &length) == BSP_READ_REFUSED);
 	assert (bsp_read (1, output, 0) == BSP_READ_REFUSED);
@@ -165,15 +168,15 @@ int main (void)
 		assert (allocations == 1 && frees == 1 && closes == 1 && calls == 1);
 	}
 	reset ();
-	current = 21;
+	current = 24;
 	uint8_t events = 0xcc;
-	assert (bsp_read_system_events (&events) == 0 && events == 21);
+	assert (bsp_read_system_events (&events) == 0 && events == 24);
 	assert (allocations == 1 && frees == 1 && opens == 1 && closes == 1 && calls == 1);
 	reset ();
 	ioctl_result = -5;
 	events = 0xcc;
 	assert (bsp_read_system_events (&events) == -5 && events == 0xcc);
-	current = 22;
+	current = 25;
 	static const uint32_t modes[] = { BSP_DRH_RELEASE, BSP_DRH_HOLD, BSP_DRH_RESET };
 	for (uint32_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
 		reset ();
@@ -196,7 +199,7 @@ int main (void)
 	open_result = -9;
 	assert (bsp_reset_drh (BSP_DRH_RESET) == -9);
 	assert (allocations == 1 && frees == 1 && closes == 0 && calls == 0);
-	current = 23;
+	current = 26;
 	for (uint32_t mode = 0; mode <= 1; mode++) {
 		reset ();
 		written = mode;

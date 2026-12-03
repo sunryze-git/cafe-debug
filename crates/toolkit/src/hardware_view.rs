@@ -176,6 +176,9 @@ fn label(attribute: BspAttribute) -> &'static str {
         18 => "Fan mode",
         19 => "Fan power",
         20 => "Power failure state",
+        21 => "RTC SRAM",
+        22 => "Controller system error",
+        23 => "GamePad radio reset support",
         _ => "BSP value",
     }
 }

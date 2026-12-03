@@ -27,6 +27,9 @@ typedef enum {
 	BSP_FAN_SPEED_MODE = 18,
 	BSP_FAN_POWER = 19,
 	BSP_POWER_FAILURE_STATE = 20,
+	BSP_RTC_SRAM = 21,
+	BSP_SYSTEM_ERROR = 22,
+	BSP_DRH_RESET_SUPPORT = 23,
 } BspAttribute;
 
 /* out has BSP_READ_MAX bytes. length is written only on success. */

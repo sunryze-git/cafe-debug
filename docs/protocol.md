@@ -241,11 +241,19 @@ EEPROM or boot state. The only BSP writes are the notification LED, the DRH rese
 | 18 | `fan_mode` | `GPIO/FanSpeed` | 4 |
 | 19 | `fan_power` | `GPIO/FanPower` | 4 |
 | 20 | `power_failure_state` | `SMC/PowerFailureState` | 1 |
+| 21 | `rtc_sram` | `RTC/RTC_SRAM` | 64 |
+| 22 | `system_error` | `SMC/SystemError` | 8 |
+| 23 | `drh_reset_support` | `CCRH/Summary` | 4 |
 
 Values are raw bytes. `system_clock` is the `Sys/ClockInfo` result, not an Espresso CPU or GPU
 frequency. `fan_mode` and `fan_power` are GPIO control states, not measured fan speed. No temperature
 reading is exposed. `power_failure_state` holds the error bits MCP's event poller logs: 0x01 front USB,
 0x02 rear USB, 0x04 POWER button and 0x08 EJECT button.
+
+`rtc_sram` is the RTC's battery-backed memory, where MCP's fatal power-management handler saves a
+diagnostic; its layout is not decoded. `system_error` reads SMC registers `0x61` to `0x68`, whose meaning
+is not documented, nor whether reading them clears them. `drh_reset_support` is the flag IOS-BSP computes at startup from the board type and
+revision; wiiubrew describes it as whether the board supports a DRH reset.
 
 ### Notification LED previews
 

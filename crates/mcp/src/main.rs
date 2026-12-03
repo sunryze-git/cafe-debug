@@ -290,7 +290,7 @@ fn tools() -> Value {
             "description": "Read one supported IOS-BSP attribute and return its raw bytes as hex. Values are not decoded or assigned units. system_clock is the raw Sys/ClockInfo result, not an Espresso CPU or GPU frequency. fan_mode is a GPIO fast/slow control state, not measured fan RPM; no temperature reading is exposed.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "properties": {
-                "attribute": {"type": "string", "enum": ["board_revision", "asic_revision", "device_presence", "power_mode", "iop_clock", "cpu_util", "smc_revision", "notification_led", "rtc_revision", "rtc_counter", "rtc_low_battery", "ppc_summary", "ppc_core0_properties", "ppc_core1_properties", "ppc_core2_properties", "os_version", "system_clock", "fan_mode", "fan_power", "power_failure_state"]}
+                "attribute": {"type": "string", "enum": ["board_revision", "asic_revision", "device_presence", "power_mode", "iop_clock", "cpu_util", "smc_revision", "notification_led", "rtc_revision", "rtc_counter", "rtc_low_battery", "ppc_summary", "ppc_core0_properties", "ppc_core1_properties", "ppc_core2_properties", "os_version", "system_clock", "fan_mode", "fan_power", "power_failure_state", "rtc_sram", "system_error", "drh_reset_support"]}
             }, "required": ["attribute"], "additionalProperties": false}
         },
         {
@@ -1278,7 +1278,10 @@ mod tests {
                 ("system_clock", 8),
                 ("fan_mode", 4),
                 ("fan_power", 4),
-                ("power_failure_state", 1)
+                ("power_failure_state", 1),
+                ("rtc_sram", 64),
+                ("system_error", 8),
+                ("drh_reset_support", 4)
             ]
         );
     }
