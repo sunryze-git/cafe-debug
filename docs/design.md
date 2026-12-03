@@ -60,8 +60,7 @@ confirms. The dialog fades and moves in over 180 ms while its backdrop fades in.
 Workspace transitions fade and move 12 px over 180 ms with cubic easing. Panels that open, the console
 menu, notices and the compact switch between a list and its detail fade and move 6 px over the same time.
 Turning Animations off in Settings skips them all and replaces the connection ring with a static
-indicator. There is no continuous
-decorative animation.
+indicator. There is no continuous decorative animation.
 
 ## Controls
 
@@ -99,8 +98,8 @@ over the right edge of every scrollable area whose content is taller than it: a 
 wider on hover, that can be dragged, with a click in the track moving it there.
 
 Log rows show the time, the origin tag, the subsystem (as wide as its text) and the message, in the
-console's ANSI colors, ending in an ellipsis where it does not fit, with the full text on hover. Warnings
-use the value tint and errors the error color.
+console's ANSI colors. A row that does not fit ends in an ellipsis, and the full text shows on hover.
+Warnings use the value tint and errors the error color.
 
 ## Self-review checklist
 
@@ -161,7 +160,7 @@ it plays those; missing short cues use quiet generated tones, and the waiting lo
 | Connected | `SE_CMN_FINISH_2.wav` |
 | Waiting for connection | `SE_CMN_WAITING.wav` |
 
-The theme cannot be called pixel-exact or sound-exact. Matching the original font metrics, artwork,
+The theme is not pixel-exact or sound-exact, because matching the original font metrics, artwork,
 recordings and timings would need the original assets and a direct comparison against captures.
 
 ## Console crash screen

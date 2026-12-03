@@ -168,7 +168,7 @@ cafe-debug sd rm /vol/external01/backup/example.wuhb
 `put`, `rm`, `mv` and `mkdir` work only below `/vol/external01`; the other roots are read-only. `put`
 replaces an existing file and reads it back to check it. `rm` removes a file or an empty folder, `mv`
 fails if the target exists, and `mkdir` needs the parent to exist. Older agents fail with "the
-console's agent is too old for SD writes; update it".
+console's agent is too old for SD writes. Update it".
 
 ### archive
 
@@ -230,5 +230,5 @@ Shows whether the crash LED (blinking blue/red after a crash) is running, and an
 cafe-debug restart
 ```
 
-Restarts the console, after IOSU has finished writing to storage. Works after a crash too. If IOSU does not finish
-within 15 seconds, the console restarts anyway.
+Restarts the console, including after a crash. IOSU finishes writing to storage first. If that takes
+more than 15 seconds, the console restarts anyway.

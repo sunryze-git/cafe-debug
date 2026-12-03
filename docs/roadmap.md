@@ -5,7 +5,7 @@ crashes, with everything also available to scripts and AI agents. None of this h
 
 ## Platforms
 
-- Console discovery on the local network, showing which consoles answer.
+- Console discovery on the local network, with a list of which consoles answer.
 
 ## Crashes and hangs
 
@@ -22,7 +22,7 @@ crashes, with everything also available to scripts and AI agents. None of this h
 
 ## Live inspection
 
-A PowerPC module reporting through the app, for what IOSU cannot see on its own:
+A PowerPC module would report through the app what IOSU cannot see on its own:
 
 - Process list and loaded modules (every RPX and RPL with its load addresses, imports and exports).
 - Thread list of every process with state, priority, core affinity and what it waits on; live call
