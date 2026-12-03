@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Desktop app controls have a hard lower edge instead of a blurred shadow, dimmed buttons sit flat,
   secondary text and panel edges are darker, the dotted backdrop is fainter and large values use a medium
   weight.
+- Off/On switches in Settings slide their thumb to the new side instead of snapping.
 - **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
   or fetching.
 - Memory's results, such as a find or a saved snapshot, no longer show in the error colour.
