@@ -937,6 +937,7 @@ impl RunView {
                             .child(
                                 div()
                                     .id("run-program-name")
+                                    .text_size(px(theme::TITLE_SIZE))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::title())
                                     .tooltip(tooltip(program_path))
@@ -1010,21 +1011,27 @@ impl RunView {
                     .flex_wrap()
                     .gap_x_2()
                     .gap_y_2()
-                    .children(
-                        ArtifactTab::ALL
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, tab)| {
-                                chip(
-                                    ("run-artifact", index),
-                                    tab.label(),
-                                    tab == self.active_artifact,
-                                    theme::heading(),
-                                )
-                                .on_click(
-                                    cx.listener(move |view, _, _, cx| view.set_artifact(tab, cx)),
-                                )
-                            }),
+                    .child(
+                        crate::widgets::segments().children(
+                            ArtifactTab::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, tab)| {
+                                    let selected = tab == self.active_artifact;
+                                    let item = crate::widgets::segment(
+                                        ("run-artifact", index),
+                                        tab.label(),
+                                        selected,
+                                    );
+                                    if selected {
+                                        item
+                                    } else {
+                                        item.on_click(cx.listener(move |view, _, _, cx| {
+                                            view.set_artifact(tab, cx)
+                                        }))
+                                    }
+                                }),
+                        ),
                     )
                     .child(
                         button("run-copy-artifact", "Copy")

@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   controller's performance counters (`ddr_counters`, `ddrperf/ctr_val`).
 - The desktop app's Settings opens from the console picker, before connecting to a console, with its
   **Settings** button or Ctrl+,.
+- The console picker has a **Back** button, also Esc, when opened from the app: it reconnects to the
+  console it left, or returns to the app if that console was disconnected.
+
 ### Changed
 
 - Desktop app controls follow the UI self-review checklist: Off/On settings are two-segment switches,
@@ -27,6 +30,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   has the same edge and shadow, text fields match the button height, and dimmed buttons no longer react
   to the pointer. Connect is the Dashboard's main action while disconnected, Monitor has one main action,
   and the reset dialog eases in like the other dialogs.
+- **Fetch archive** stays on the History archive page as its main action, dimmed while disconnected
+  or fetching.
+- Memory's results, such as a find or a saved snapshot, no longer show in the error colour.
+- Run results' artifact tabs and the Terminal's time column switch with segmented controls.
+- The Files size and action columns line up with their headers.
+- Page and view titles use one size per level.
+- The LED lamps show each lit colour in its own slice, blinking colours faded, and an unread value
+  as a hollow face.
 
 ## [0.4.0] - 2026-12-02
 

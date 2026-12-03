@@ -301,6 +301,9 @@ pub fn mint() -> Rgba {
     pick(0x27734e, 0x62c494)
 }
 
+/// The heading of a whole page: the console picker, the Dashboard status and a crash report
+pub const PAGE_TITLE_SIZE: f32 = 30.;
+/// The heading of a view or a detail pane
 pub const TITLE_SIZE: f32 = 22.;
 pub const BODY_SIZE: f32 = 14.;
 pub const SMALL_SIZE: f32 = 12.;
