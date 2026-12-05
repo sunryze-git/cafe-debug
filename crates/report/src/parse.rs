@@ -191,9 +191,50 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
         report.address = hex_prefix(rest).0;
     } else if line.starts_with("OSPanic") {
         report.kind = Kind::Abort;
-        report.message = previous_text(lines, index)
-            .map(|previous| clean(lines[previous].text.trim_end_matches(' ')))
-            .unwrap_or_default();
+        report.message = match previous_text(lines, index) {
+            Some(previous) if logged_with(lines, previous, index) => {
+                clean(lines[previous].text.trim_end_matches(' '))
+            }
+            _ => panic_place(line),
+        };
+    }
+}
+
+/// Seconds since boot of the uptime prefix on or nearest above `index`
+fn uptime_seconds(lines: &[Line], index: usize) -> Option<u32> {
+    let uptime = lines[..=index]
+        .iter()
+        .rev()
+        .find_map(|line| line.uptime.as_deref())?;
+    uptime.split(':').try_fold(0, |total, part| {
+        Some(total * 60 + part.parse::<u32>().ok()?)
+    })
+}
+
+/// Whether the message line was logged together with the panic, as `Abort called.` is, rather than
+/// being an unrelated earlier log line
+fn logged_with(lines: &[Line], message: usize, panic: usize) -> bool {
+    match (uptime_seconds(lines, message), uptime_seconds(lines, panic)) {
+        (Some(message), Some(panic)) => panic.abs_diff(message) <= 1,
+        _ => true,
+    }
+}
+
+/// `OSPanic in "D:/.../seadAssertCafe.cpp" at line 23 on thread ...` as `OSPanic in seadAssertCafe.cpp at line 23`
+fn panic_place(line: &str) -> String {
+    let Some((path, rest)) = after(line, "OSPanic in \"").and_then(|rest| rest.split_once('"'))
+    else {
+        return clean(line);
+    };
+
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    match after(rest, " at line ") {
+        Some(number) => format!(
+            "OSPanic in {} at line {}",
+            clean(file),
+            decimal_prefix(number).0
+        ),
+        None => format!("OSPanic in {}", clean(file)),
     }
 }
 
@@ -600,6 +641,31 @@ mod tests {
             Some("__wut__abort +0x30".to_string())
         );
         assert_eq!(report.registers, None);
+    }
+
+    #[test]
+    fn a_panic_without_its_own_message_names_its_source() {
+        let cause = "OSPanic in \"D:/home/Cafe/Barista_SdkUpdate/Library/Sead/engine/library/modules/src/basis/cafe/seadAssertCafe.cpp\" at line 23 o";
+        let report = Report::parse(&crash_text(cause, "0x0DD99FF8 men|.text+0x99FD8", &STACK));
+        assert_eq!(report.kind, Kind::Abort);
+        assert_eq!(report.detail(), "OSPanic in seadAssertCafe.cpp at line 23");
+    }
+
+    #[test]
+    fn a_panic_line_joined_to_an_older_entry_is_still_its_own() {
+        let text = stamped(&[
+            "00;19;52;429: ProcUI: Received Acquire Foreground message00;20;34;584: OSPanic in \"D:/x/seadAssertCafe.cpp\" at line 23 o",
+            "00;20;34;584: --Proc2-Core1--------- OSContext 0x100457E0 --------------------",
+            "00;20;34;584: SRR0  = 0x0DD99FF8 men|.text+0x99FD8",
+            "00;20;34;586: Address:      Back Chain    LR Save",
+            "00;20;34;586: 0x10698940:   0x10698948    0x0e12ce50 men|.text+0x42ce30",
+            "00:20:35:020: COS encountered unrecoverable error...",
+        ]);
+
+        let report = Report::parse(&text);
+
+        assert_eq!(report.kind, Kind::Abort);
+        assert_eq!(report.detail(), "OSPanic in seadAssertCafe.cpp at line 23");
     }
 
     #[test]
