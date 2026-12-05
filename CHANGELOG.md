@@ -57,6 +57,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The desktop app opened History on Sessions when it was last closed on Crashes or Console archive,
   while the page switch showed the saved page.
 
+## [0.4.1] - 2026-12-05
+
+### Fixed
+
+- A crash report for an `OSPanic` with no message of its own, such as a sead assertion in the Wii U
+  Menu, showed whatever line was logged before it, even from long before the crash. The line above
+  the panic is now its message only when it was logged within a second of it, as wut's
+  `Abort called.` is. Otherwise the crash screen and `cafe-debug crash` name the panic's file and
+  line, like `OSPanic in seadAssertCafe.cpp at line 23`.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

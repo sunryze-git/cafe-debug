@@ -928,6 +928,60 @@ static int line_before (const char *text, uint32_t position, const char **line, 
 	return 0;
 }
 
+/* Seconds since boot of the uptime prefix on or nearest above the line holding position, or -1.
+ * Text up to limit is readable. */
+static int32_t uptime_seconds (const char *text, uint32_t position, uint32_t limit)
+{
+	uint32_t end = position;
+	for (;;) {
+		uint32_t start = end;
+		while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r')
+			start--;
+		const char *l = text + start;
+		if (has_uptime (l, limit - start))
+			return ((l[0] - '0') * 10 + l[1] - '0') * 3600 + ((l[3] - '0') * 10 + l[4] - '0') * 60
+			       + (l[6] - '0') * 10 + l[7] - '0';
+		if (!start)
+			return -1;
+		end = start - 1;
+	}
+}
+
+static uint32_t append (char *out, uint32_t used, const char *text, uint32_t length)
+{
+	for (uint32_t i = 0; i < length && used + 1 < LINE_LENGTH; i++)
+		out[used++] = text[i];
+	return used;
+}
+
+/* "OSPanic in "D:/.../seadAssertCafe.cpp" at line 23 on thread ..." as "OSPanic in seadAssertCafe.cpp at line 23" */
+static void panic_place (const char *line, uint32_t length, CrashReport *report)
+{
+	int32_t path = find_after (line, length, "OSPanic in \"");
+	uint32_t quote = path < 0 ? length : (uint32_t) path;
+	while (quote < length && line[quote] != '"')
+		quote++;
+	if (quote >= length) {
+		copy (report->message, sizeof report->message, line, length);
+		return;
+	}
+	uint32_t file = path;
+	for (uint32_t i = path; i < quote; i++)
+		if (line[i] == '/' || line[i] == '\\')
+			file = i + 1;
+	char place[LINE_LENGTH];
+	uint32_t used = append (place, 0, "OSPanic in ", 11);
+	used = append (place, used, line + file, quote - file);
+	int32_t number = find_after (line + quote, length - quote, " at line ");
+	if (number >= 0) {
+		uint32_t start = quote + number, end = start;
+		parse_decimal (line, length, &end);
+		used = append (place, used, " at line ", 9);
+		used = append (place, used, line + start, end - start);
+	}
+	copy (report->message, sizeof report->message, place, used);
+}
+
 /* The kernel's line above the context: what kind of crash it is */
 static void parse_cause (const char *text, const char *line, uint32_t length, CrashReport *report)
 {
@@ -950,10 +1004,19 @@ static void parse_cause (const char *text, const char *line, uint32_t length, Cr
 	if (starts_with (line, length, "OSPanic")) {
 		const char *previous;
 		uint32_t previous_length;
+		uint32_t limit = line - text + length;
 		report->kind = REPORT_ABORT;
-		report->message[0] = 0;
-		if (line_before (text, line - text, &previous, &previous_length))
-			copy (report->message, sizeof report->message, previous, previous_length);
+		/* The line above is the panic's message, like wut's "Abort called.", only if it was logged with
+		 * the panic; a sead assertion prints none, and the line above is then an unrelated older entry */
+		if (line_before (text, line - text, &previous, &previous_length)) {
+			int32_t message = uptime_seconds (text, previous - text, limit);
+			int32_t panic = uptime_seconds (text, line - text, limit);
+			if (message < 0 || panic < 0 || (panic - message <= 1 && message - panic <= 1)) {
+				copy (report->message, sizeof report->message, previous, previous_length);
+				return;
+			}
+		}
+		panic_place (line, length, report);
 	}
 }
 
