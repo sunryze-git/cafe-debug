@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "logs",
  "protocol",
@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "history"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "logs",
  "report",
@@ -3161,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "logs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -3270,7 +3270,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "logs",
  "protocol",
@@ -4248,7 +4248,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "psm"
@@ -4637,7 +4637,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "report"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "addr2line",
  "object 0.40.0",
@@ -4701,7 +4701,7 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "runner"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libc",
  "logs",
@@ -5998,7 +5998,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolkit"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "futures",
  "gpui",
