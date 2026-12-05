@@ -22,6 +22,34 @@ static int check (const char *text, ReportKind kind, uint32_t address)
 	return 0;
 }
 
+static int check_message (const char *text, const char *message)
+{
+	CrashReport report;
+	parse_report (text, strlen (text), &report);
+	if (report.kind != REPORT_ABORT || strcmp (report.message, message)) {
+		fprintf (stderr, "expected an abort with \"%s\"; got kind %u \"%s\"\n", message, report.kind,
+			 report.message);
+		return 1;
+	}
+	return 0;
+}
+
+/* An abort's message is the line above the panic only when it was logged with it */
+static int check_panic_messages (void)
+{
+	static const char abort_called[] = "00;02;35;287: Abort called.\r"
+					   "00;02;35;287: \r"
+					   "OSPanic in \"OSFatal.c\" at line 103 on thread = 0x12414420.\r"
+					   "00;02;35;287: --Proc15-Core1--------- OSContext 0x12414420 ----\r";
+	static const char assertion[] =
+		"00;19;52;429: ProcUI: Received Acquire Foreground message\r"
+		"00;20;34;584: OSPanic in \"D:/home/Cafe/Barista_SdkUpdate/Library/Sead/engine/library/modules/src/"
+		"basis/cafe/seadAssertCafe.cpp\" at line 23 o\r"
+		"00;20;34;584: --Proc2-Core1--------- OSContext 0x100457E0 ----\r";
+	return check_message (abort_called, "Abort called.")
+	       || check_message (assertion, "OSPanic in seadAssertCafe.cpp at line 23");
+}
+
 /* The log screen with a font whose every glyph is a full block: each pixel is written, the newest line
  * wraps into the bottom rows, and drawing over an old frame gives the same frame as drawing on a new one */
 #define LOG_WIDTH 64
@@ -65,7 +93,7 @@ static int check_log_screen (void)
 
 int main (int argc, char **argv)
 {
-	if (check_log_screen ())
+	if (check_log_screen () || check_panic_messages ())
 		return 1;
 	char text[4096];
 	snprintf (text, sizeof text, "%s%s%s", memory_cause,
