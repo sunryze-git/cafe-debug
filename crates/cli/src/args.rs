@@ -59,6 +59,8 @@ commands:
                                  the main GamePad's pairing; 1..600 s (default 120)
   drc pair stop                  close the pairing window
   drc pair status                the DRH's WPS state, how many GamePads it serves, and the PIN
+  drc network [--out FILE]       the GamePad network's name, channel and key format; --out writes
+                                 the WPA2 key to a new file (mode 0600 on Unix), never the terminal
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
@@ -101,6 +103,9 @@ pub enum Command {
     Sd(SdCommand),
     Bsp(BspCommand),
     DrcPair(DrcPair),
+    DrcNetwork {
+        out: Option<PathBuf>,
+    },
     Launch {
         program: PathBuf,
         timeout: Duration,
@@ -308,8 +313,17 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
 }
 
 fn parse_drc(arguments: &[String]) -> Result<Command, String> {
-    let usage = "expected `drc pair start [--slot 0|1] [--timeout SECONDS]`, `drc pair stop` or \
-`drc pair status`";
+    let usage = "expected `drc pair start [--slot 0|1] [--timeout SECONDS]`, `drc pair stop`, \
+`drc pair status` or `drc network [--out FILE]`";
+    match arguments {
+        [network] if network == "network" => return Ok(Command::DrcNetwork { out: None }),
+        [network, option, file] if network == "network" && option == "--out" => {
+            return Ok(Command::DrcNetwork {
+                out: Some(PathBuf::from(file)),
+            });
+        }
+        _ => {}
+    }
     let [pair, action, options @ ..] = arguments else {
         return Err(usage.into());
     };
@@ -1207,6 +1221,18 @@ mod tests {
                 "{line}"
             );
         }
+        assert_eq!(
+            parse_words("drc network", Some("console")).unwrap().command,
+            Command::DrcNetwork { out: None }
+        );
+        assert_eq!(
+            parse_words("drc network --out key.txt", Some("console"))
+                .unwrap()
+                .command,
+            Command::DrcNetwork {
+                out: Some(PathBuf::from("key.txt"))
+            }
+        );
 
         for line in [
             "drc",
@@ -1223,6 +1249,9 @@ mod tests {
             "drc pair start --timeout",
             "drc pair start --slot 1 --slot 0",
             "drc pair start 1",
+            "drc network --out",
+            "drc network key.txt",
+            "drc network --out a b",
         ] {
             assert!(parse_words(line, Some("console")).is_err(), "{line}");
         }

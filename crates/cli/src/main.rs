@@ -155,6 +155,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         }
         Command::DrcPair(DrcPair::Stop) => drc::stop(&mut client),
         Command::DrcPair(DrcPair::Status) => drc::status(&mut client),
+        Command::DrcNetwork { out } => drc::network(&mut client, out.as_deref()),
         Command::Watch => watch(&mut client),
         Command::DisplayTrace { arm } => display::trace(&mut client, arm),
         Command::Help => Ok(()),

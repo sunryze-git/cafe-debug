@@ -1151,6 +1151,7 @@ mod tests {
                 | Wire::StartDrcPairing { .. }
                 | Wire::StopDrcPairing
                 | Wire::DrcPairingStatus
+                | Wire::DrcWlanSettings
                 | Wire::CpuTimes
                 | Wire::WriteMemory { .. }
                 | Wire::FindThreads { .. }

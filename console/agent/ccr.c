@@ -4,10 +4,11 @@
 
 #define CCR_DEVICE "/dev/ccr_cdc"
 
-/* nsysccr's request block. IOS-PAD checks for one input vector of BLOCK_SIZE bytes, plus an output
- * vector of the same size when the request returns data, each above 0x10000000 and 32-byte aligned.
- * The reply overwrites the payload. */
+/* nsysccr's request block. IOS-PAD checks for one input vector of the block's size (0xc8 bytes for
+ * service 1, BLOCK_SIZE for service 2), plus an output vector of the same size when the request
+ * returns data, each above 0x10000000 and 32-byte aligned. The reply overwrites the payload. */
 #define BLOCK_SIZE 0x128
+#define SERVICE_1_BLOCK_SIZE 0xc8
 #define DESTINATION_OFFSET 0x14
 #define PAYLOAD_OFFSET 0x18
 #define VECTORS_OFFSET 0x140
@@ -16,7 +17,9 @@
 #define DESTINATION_DRH 1
 #define DESTINATION_DRC0 2
 
-/* ioctl numbers are service * 100 + method; IOS-PAD sends these to the DRH as 2/1, 2/6, 2/7, 2/8, 2/14 */
+/* ioctl numbers are service * 100 + method; IOS-PAD sends these to the DRH as 1/5, 2/1, 2/6, 2/7, 2/8,
+ * 2/14 */
+#define COMMAND_GET_WLAN_SETTINGS 105
 #define COMMAND_GET_MAC_ADDRESS 201
 #define COMMAND_WPS_START 206
 #define COMMAND_WPS_STOP 207
@@ -35,7 +38,7 @@ static int call (int device, uint32_t command, uint8_t *buffer, uint32_t outputs
 	Vector *vectors = (Vector *) (buffer + VECTORS_OFFSET);
 	for (uint32_t i = 0; i < 2; i++) {
 		vectors[i].pointer = buffer;
-		vectors[i].length = BLOCK_SIZE;
+		vectors[i].length = command / 100 == 1 ? SERVICE_1_BLOCK_SIZE : BLOCK_SIZE;
 	}
 	return ioctlv (device, command, 1, outputs, vectors);
 }
@@ -164,4 +167,25 @@ int drc_pair_status (uint32_t *wps, uint32_t *drcs, DrcPairCode *code)
 		return DRC_PAIR_REFUSED;
 	StatusRequest request = { wps, drcs, code };
 	return with_device (status, &request);
+}
+
+static int wlan_settings (int device, uint8_t *buffer, void *context)
+{
+	uint8_t *settings = context;
+	clear (buffer);
+	buffer[DESTINATION_OFFSET + 3] = DESTINATION_DRH;
+	int result = call (device, COMMAND_GET_WLAN_SETTINGS, buffer, 1);
+	if (!result)
+		for (uint32_t i = 0; i < DRC_WLAN_SETTINGS_SIZE; i++)
+			settings[i] = buffer[PAYLOAD_OFFSET + i];
+	/* The settings hold the network key; leave no copy in the shared heap */
+	clear (buffer);
+	return result;
+}
+
+int drc_wlan_settings (uint8_t *settings)
+{
+	if (!settings)
+		return DRC_PAIR_REFUSED;
+	return with_device (wlan_settings, settings);
 }

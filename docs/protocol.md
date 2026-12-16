@@ -59,6 +59,7 @@ length followed by that many bytes, with no terminator.
 | `0x1a` StartDrcPairing | `u32` slot (0 or 1), `u32` seconds (1 to 600) | `0x9a` | `i32` status, then the pairing code (see [GamePad pairing](#gamepad-pairing)) |
 | `0x1b` StopDrcPairing | none | `0x9b` | `i32` status |
 | `0x1c` DrcPairingStatus | none | `0x9c` | `i32` status, `u32` WPS status, `u32` GamePads served, then the pairing code |
+| `0x1d` DrcWlanSettings | none | `0x9d` | `i32` status, the 113 bytes of the DRH's WLAN settings, 3 bytes of padding (see [GamePad network](#gamepad-network)) |
 
 Messages the agent sends without a request:
 
@@ -83,6 +84,7 @@ connects later reads `CrashReport` instead.
 | PulseLed, RestoreLed, BspLedStatus error | `-1003` busy (a preview is queued or active), `-1004` invalid value, duration or ticket, `-1005` unavailable after a crash or a failed LED worker |
 | ResetDrh, SetFanMode | 0 success, `-1004` refused value, other nonzero values are the BSP service's errors |
 | StartDrcPairing, StopDrcPairing, DrcPairingStatus | 0 success, `-1004` refused slot or timeout, `-1` no shared memory, other negative values are from opening `/dev/ccr_cdc` or IOS-PAD's answer (`0xffe31b5e` a window is already open, `0xffe31b5a` no window is open) |
+| DrcWlanSettings | 0 success, `-1` no shared memory, other negative values are from opening `/dev/ccr_cdc` or IOS-PAD's answer |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
 | CpuTimes, per core | 0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable. Ticks are 0 unless the status is 0 |
 | Error code | 1 unknown type, 2 bad length, 3 bad magic or version |
@@ -341,6 +343,29 @@ confirmed with a device pairing:
 
 The agent does not show the pairing message on connected GamePads or mute their screens, which
 `CCRSysStartPairing` also does.
+
+## GamePad network
+
+DrcWlanSettings sends ioctl 105, nsysccr's `CCRCDCGetWlanSettings`, which IOS-PAD forwards to the DRH as
+service 1 method 5 with a 0xc8-byte block instead of 0x128. The DRH answers with its copy of the
+console's `slc:ccr.cdc.config.wlan_settings`, which IOS-PAD sends it with method 2 every time the DRH
+attaches. The settings are zero unless the status is 0. Their layout, from the field names IOS-PAD reads:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 each | `enable_radio`, `tx_power_level`, `rx_threshold`, `rate_adaption`, `packet_retry`, `packet_aggregation` |
+| 6 | 3 | `country_code` |
+| 9 | 1 each | `country_code_length`, `country_code_revision`, `channel_assignment`, `antenna_select`, `authentication_method`, `encryption_method` |
+| 15 | 32 | `network_name`, the SSID |
+| 47 | 1 | `network_name_length` |
+| 48 | 64 | `network_key` |
+| 112 | 1 | `network_key_length` |
+
+On the console used for testing the network name is `WiiU` followed by the DRH's MAC in hex, and the key
+is 64 hex digits. The DRH gives its radio the key with `WLC_SET_WSEC_PMK` as a 64-character
+passphrase, which Broadcom's firmware, like wpa_supplicant, takes as the hex PSK; Vanilla also keeps the
+key from a WPS sync as 32 raw bytes. Decrypting a capture of the link with this PSK has not been tried
+yet. It needs the 4-way handshake of the GamePad's association as well.
 
 ## CPU times
 

@@ -44,6 +44,7 @@ pub mod kind {
     pub const START_DRC_PAIRING: u8 = 0x1a;
     pub const STOP_DRC_PAIRING: u8 = 0x1b;
     pub const DRC_PAIRING_STATUS: u8 = 0x1c;
+    pub const DRC_WLAN_SETTINGS: u8 = 0x1d;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -72,6 +73,7 @@ pub mod kind {
     pub const START_DRC_PAIRING_REPLY: u8 = 0x9a;
     pub const STOP_DRC_PAIRING_REPLY: u8 = 0x9b;
     pub const DRC_PAIRING_STATUS_REPLY: u8 = 0x9c;
+    pub const DRC_WLAN_SETTINGS_REPLY: u8 = 0x9d;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -142,6 +144,8 @@ pub const DRC_PAIR_SLOTS: u32 = 2;
 pub const DRC_PAIR_MAX_SECONDS: u32 = 600;
 /// u32 code, 6-byte MAC, 2 bytes of padding
 const DRC_PAIR_CODE_SIZE: usize = 12;
+/// status, the settings, 3 bytes of padding
+const DRC_WLAN_SETTINGS_REPLY_SIZE: usize = 4 + DrcWlanSettings::SIZE + 3;
 
 /// The sync code nn_ccr's `CCRSysGetPincode` derives from the DRH's MAC, which the console shows on
 /// the TV after SYNC is pressed
@@ -205,6 +209,64 @@ pub struct DrcPairingStatus {
     /// `CCRCDCGetMultiDrc`: how many GamePads the DRH serves, 1 or 2
     pub drcs: u32,
     pub code: DrcPairCode,
+}
+
+/// `CCRCDCGetWlanSettings`: the DRH's copy of `slc:ccr.cdc.config.wlan_settings`, which IOS-PAD
+/// sends it on every attach. Debug output leaves the network key out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DrcWlanSettings {
+    pub bytes: [u8; DrcWlanSettings::SIZE],
+}
+
+impl DrcWlanSettings {
+    pub const SIZE: usize = 113;
+    const CHANNEL: usize = 11;
+    const AUTHENTICATION_METHOD: usize = 13;
+    const ENCRYPTION_METHOD: usize = 14;
+    const NETWORK_NAME: usize = 15;
+    const NETWORK_NAME_LENGTH: usize = 47;
+    const NETWORK_KEY: usize = 48;
+    const NETWORK_KEY_LENGTH: usize = 112;
+
+    /// `channel_assignment`
+    pub fn channel(&self) -> u8 {
+        self.bytes[Self::CHANNEL]
+    }
+
+    pub fn authentication_method(&self) -> u8 {
+        self.bytes[Self::AUTHENTICATION_METHOD]
+    }
+
+    pub fn encryption_method(&self) -> u8 {
+        self.bytes[Self::ENCRYPTION_METHOD]
+    }
+
+    /// The SSID, or None when `network_name_length` is above 32
+    pub fn network_name(&self) -> Option<&[u8]> {
+        let length = usize::from(self.bytes[Self::NETWORK_NAME_LENGTH]);
+        self.bytes[Self::NETWORK_NAME..Self::NETWORK_NAME_LENGTH].get(..length)
+    }
+
+    /// The WPA2 key, or None when `network_key_length` is above 64
+    pub fn network_key(&self) -> Option<&[u8]> {
+        let length = usize::from(self.bytes[Self::NETWORK_KEY_LENGTH]);
+        self.bytes[Self::NETWORK_KEY..Self::NETWORK_KEY_LENGTH].get(..length)
+    }
+}
+
+impl fmt::Debug for DrcWlanSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DrcWlanSettings")
+            .field(
+                "network_name",
+                &self
+                    .network_name()
+                    .map(|name| name.escape_ascii().to_string()),
+            )
+            .field("channel", &self.channel())
+            .field("network_key_length", &self.network_key().map(<[u8]>::len))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -547,6 +609,7 @@ pub enum Request {
     },
     StopDrcPairing,
     DrcPairingStatus,
+    DrcWlanSettings,
     CpuTimes,
     /// Whole words into the PowerPC application area, at most `MAX_WRITE` bytes
     WriteMemory {
@@ -737,6 +800,11 @@ pub enum Message {
     DrcPairingStatus {
         status: i32,
         pairing: DrcPairingStatus,
+    },
+    /// The settings are all zero unless `status` is 0
+    DrcWlanSettings {
+        status: i32,
+        settings: DrcWlanSettings,
     },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
@@ -1057,6 +1125,7 @@ impl Request {
             }
             Request::StopDrcPairing => Frame::new(kind::STOP_DRC_PAIRING, Vec::new()),
             Request::DrcPairingStatus => Frame::new(kind::DRC_PAIRING_STATUS, Vec::new()),
+            Request::DrcWlanSettings => Frame::new(kind::DRC_WLAN_SETTINGS, Vec::new()),
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
             Request::WriteMemory { address, bytes } => {
                 let mut payload = address.to_be_bytes().to_vec();
@@ -1174,6 +1243,7 @@ impl Request {
             }),
             (kind::STOP_DRC_PAIRING, 0) => Ok(Request::StopDrcPairing),
             (kind::DRC_PAIRING_STATUS, 0) => Ok(Request::DrcPairingStatus),
+            (kind::DRC_WLAN_SETTINGS, 0) => Ok(Request::DrcWlanSettings),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
             (kind::WRITE_MEMORY, length)
                 if length >= 8 && word(&frame.payload[4..]) as usize == length - 8 =>
@@ -1246,7 +1316,8 @@ impl Request {
                 | kind::SET_FAN_MODE
                 | kind::START_DRC_PAIRING
                 | kind::STOP_DRC_PAIRING
-                | kind::DRC_PAIRING_STATUS,
+                | kind::DRC_PAIRING_STATUS
+                | kind::DRC_WLAN_SETTINGS,
                 _,
             ) => Err(bad_payload(frame)),
             (other, _) => Err(Error::UnknownType(other)),
@@ -1415,6 +1486,12 @@ impl Message {
                 payload.extend_from_slice(&pairing.drcs.to_be_bytes());
                 payload.extend_from_slice(&pairing.code.to_bytes());
                 Frame::new(kind::DRC_PAIRING_STATUS_REPLY, payload)
+            }
+            Message::DrcWlanSettings { status, settings } => {
+                let mut payload = status.to_be_bytes().to_vec();
+                payload.extend_from_slice(&settings.bytes);
+                payload.resize(DRC_WLAN_SETTINGS_REPLY_SIZE, 0);
+                Frame::new(kind::DRC_WLAN_SETTINGS_REPLY, payload)
             }
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
@@ -1705,6 +1782,14 @@ impl Message {
                     },
                 })
             }
+            kind::DRC_WLAN_SETTINGS_REPLY if payload.len() == DRC_WLAN_SETTINGS_REPLY_SIZE => {
+                Ok(Message::DrcWlanSettings {
+                    status: word(payload) as i32,
+                    settings: DrcWlanSettings {
+                        bytes: payload[4..4 + DrcWlanSettings::SIZE].try_into().unwrap(),
+                    },
+                })
+            }
             kind::BSP_LED_STATUS_REPLY if payload.len() == BSP_LED_STATUS_SIZE => {
                 let state = match word(&payload[4..]) {
                     0 => BspLedState::Idle,
@@ -1791,6 +1876,7 @@ impl Message {
             | kind::START_DRC_PAIRING_REPLY
             | kind::STOP_DRC_PAIRING_REPLY
             | kind::DRC_PAIRING_STATUS_REPLY
+            | kind::DRC_WLAN_SETTINGS_REPLY
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
@@ -1916,6 +2002,7 @@ mod tests {
         });
         request_round_trip(Request::StopDrcPairing);
         request_round_trip(Request::DrcPairingStatus);
+        request_round_trip(Request::DrcWlanSettings);
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {
@@ -2296,6 +2383,12 @@ mod tests {
                 code,
             },
         });
+        message_round_trip(Message::DrcWlanSettings {
+            status: 0,
+            settings: DrcWlanSettings {
+                bytes: std::array::from_fn(|index| index as u8),
+            },
+        });
         message_round_trip(Message::BspLedStatus(BspLedStatus {
             ticket: 1,
             state: BspLedState::Active,
@@ -2408,6 +2501,11 @@ mod tests {
             )
         );
         assert!(Message::from_frame(&Frame::new(0x9c, vec![0; 23])).is_err());
+        assert_eq!(
+            Request::DrcWlanSettings.to_frame(),
+            Frame::new(0x1d, Vec::new())
+        );
+        assert!(Message::from_frame(&Frame::new(0x9d, vec![0; 117])).is_err());
 
         let status = BspLedStatus {
             ticket: 7,
@@ -2979,5 +3077,35 @@ mod tests {
                 "{frame:?}"
             );
         }
+    }
+
+    #[test]
+    fn drc_wlan_settings_fields_and_debug_without_key() {
+        let mut bytes = [0; DrcWlanSettings::SIZE];
+        bytes[11] = 36;
+        bytes[13] = 4;
+        bytes[14] = 3;
+        bytes[15..31].copy_from_slice(b"WiiU182a7bcc45b9");
+        bytes[47] = 16;
+        bytes[48..112].copy_from_slice(&[b'a'; 64]);
+        bytes[112] = 64;
+        let settings = DrcWlanSettings { bytes };
+        assert_eq!(settings.channel(), 36);
+        assert_eq!(settings.authentication_method(), 4);
+        assert_eq!(settings.encryption_method(), 3);
+        assert_eq!(settings.network_name(), Some(&b"WiiU182a7bcc45b9"[..]));
+        assert_eq!(settings.network_key(), Some(&[b'a'; 64][..]));
+        let debug = format!("{settings:?}");
+        assert!(
+            debug.contains("WiiU182a7bcc45b9") && !debug.contains("aaaa"),
+            "{debug}"
+        );
+
+        bytes[47] = 33;
+        bytes[112] = 65;
+        let settings = DrcWlanSettings { bytes };
+        assert_eq!(settings.network_name(), None);
+        assert_eq!(settings.network_key(), None);
+        assert!(!format!("{settings:?}").contains("aaaa"));
     }
 }

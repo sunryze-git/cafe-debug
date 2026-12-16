@@ -241,6 +241,22 @@ pairs, when the timeout ends, or with `drc pair stop`. Starting while a window i
 pairing window is already open". See [GamePad pairing](protocol.md#gamepad-pairing) for what the slots
 do to existing pairings.
 
+### drc network
+
+```sh
+cafe-debug drc network
+cafe-debug drc network --out gamepad-psk.txt
+```
+
+`drc network` prints the GamePad network's name (the SSID, `WiiU` and the DRH's MAC), its channel, the
+authentication and encryption method numbers and the key's format, but never the key. `--out FILE`
+writes the key and a newline to a new file, created with mode 0600 on Unix and default permissions on
+Windows, and refuses to replace an existing one. On the tested console the key is 64 hex digits, which
+are the WPA2 PSK itself, not a passphrase: give it to Wireshark as a `wpa-psk` key, or to wpa_supplicant
+as `psk=` without quotes. The key comes from the
+console's settings; whether syncing a GamePad changes it has not been checked, so read it again after a
+sync.
+
 ### led
 
 ```sh

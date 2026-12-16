@@ -1,4 +1,4 @@
-/* Host checks of the GamePad pairing requests: ioctl numbers, the nsysccr block layout, the PIN and cleanup. */
+/* Host checks of the GamePad requests: ioctl numbers, the nsysccr block layout, the PIN and cleanup. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +23,7 @@ static uint32_t commands[8], calls, opens, closes, allocations, frees;
 static int open_result = 23;
 static uint32_t fail_command;
 static uint8_t wps_arguments[WPS_ARGUMENTS_SIZE];
+static int freed_block_clear;
 
 void *shared_alloc (uint32_t size)
 {
@@ -38,6 +39,9 @@ void shared_free (void *memory)
 {
 	assert (memory);
 	frees++;
+	freed_block_clear = 1;
+	for (uint32_t i = 0; i < BLOCK_SIZE; i++)
+		freed_block_clear &= !((uint8_t *) memory)[i];
 	free (memory);
 }
 
@@ -59,11 +63,12 @@ int ccr_test_ioctlv (int device, uint32_t command, uint32_t inputs, uint32_t out
 {
 	Vector *vector = vectors;
 	uint8_t *block = vector[0].pointer;
+	uint32_t size = command == COMMAND_GET_WLAN_SETTINGS ? 0xc8 : 0x128;
 	assert (device == 23 && inputs == 1 && calls < 8);
-	assert ((uint8_t *) vectors == block + VECTORS_OFFSET && vector[0].length == BLOCK_SIZE);
+	assert ((uint8_t *) vectors == block + VECTORS_OFFSET && vector[0].length == size);
 	assert (!((uintptr_t) block & 31));
 	if (outputs)
-		assert (outputs == 1 && vector[1].pointer == block && vector[1].length == BLOCK_SIZE);
+		assert (outputs == 1 && vector[1].pointer == block && vector[1].length == size);
 	assert (!block[DESTINATION_OFFSET] && !block[DESTINATION_OFFSET + 1] && !block[DESTINATION_OFFSET + 2]);
 	assert (block[DESTINATION_OFFSET + 3] == DESTINATION_DRH);
 	for (uint32_t i = PAYLOAD_OFFSET + WPS_ARGUMENTS_SIZE; i < BLOCK_SIZE; i++)
@@ -92,6 +97,11 @@ int ccr_test_ioctlv (int device, uint32_t command, uint32_t inputs, uint32_t out
 	case COMMAND_GET_MULTI_DRC:
 		assert (outputs == 1);
 		payload[0] = 1;
+		break;
+	case COMMAND_GET_WLAN_SETTINGS:
+		assert (outputs == 1);
+		for (uint32_t i = 0; i < DRC_WLAN_SETTINGS_SIZE + 1; i++)
+			payload[i] = (uint8_t) (i + 1);
 		break;
 	default:
 		assert (!"unexpected ccr command");
@@ -165,6 +175,23 @@ int main (void)
 	fail_command = COMMAND_GET_MULTI_DRC;
 	assert (drc_pair_status (&wps, &drcs, &code) == (int) 0xffee0081);
 	check_cleanup (2);
-	puts ("GamePad pairing request layout, PIN and cleanup checks passed");
+
+	uint8_t settings[DRC_WLAN_SETTINGS_SIZE + 1];
+	reset ();
+	memset (settings, 0, sizeof settings);
+	assert (drc_wlan_settings (settings) == 0);
+	check_cleanup (1);
+	assert (commands[0] == COMMAND_GET_WLAN_SETTINGS);
+	for (uint32_t i = 0; i < DRC_WLAN_SETTINGS_SIZE; i++)
+		assert (settings[i] == i + 1);
+	assert (!settings[DRC_WLAN_SETTINGS_SIZE] && freed_block_clear);
+
+	reset ();
+	fail_command = COMMAND_GET_WLAN_SETTINGS;
+	assert (drc_wlan_settings (settings) == (int) 0xffee0081);
+	check_cleanup (1);
+	reset ();
+	assert (drc_wlan_settings (0) == DRC_PAIR_REFUSED && calls == 0 && allocations == 0);
+	puts ("GamePad request layout, PIN and cleanup checks passed");
 	return 0;
 }

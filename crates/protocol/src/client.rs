@@ -7,10 +7,10 @@ use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
     BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, DrcPairCode,
-    DrcPairingStatus, DrhReset, LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ,
-    MAX_SCAN_SPAN, MAX_SCAN_THREADS, MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE, MIN_WRITE, MemoryRead,
-    MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead, SdStatus, SdWrite, ThreadScan,
-    WriteResult,
+    DrcPairingStatus, DrcWlanSettings, DrhReset, LedStatus, LogFile, LogList, LogRead,
+    MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS, MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE,
+    MIN_WRITE, MemoryRead, MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead, SdStatus,
+    SdWrite, ThreadScan, WriteResult,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -284,6 +284,18 @@ impl Client {
         match self.request(Request::DrcPairingStatus)? {
             Message::DrcPairingStatus { status: 0, pairing } => Ok(pairing),
             Message::DrcPairingStatus { status, .. } => Err(Error::DrcPairing { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The DRH's WLAN settings, which hold the GamePad network's name and WPA2 key
+    pub fn drc_wlan_settings(&mut self) -> Result<DrcWlanSettings, Error> {
+        match self.request(Request::DrcWlanSettings)? {
+            Message::DrcWlanSettings {
+                status: 0,
+                settings,
+            } => Ok(settings),
+            Message::DrcWlanSettings { status, .. } => Err(Error::DrcPairing { status }),
             other => Err(unexpected(&other)),
         }
     }

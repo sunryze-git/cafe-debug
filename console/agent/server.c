@@ -522,6 +522,21 @@ static int handle_drc_pairing_status (int client)
 	return net_send_all (client, reply, sizeof reply);
 }
 
+/* status, then the settings padded to a whole word */
+static int handle_drc_wlan_settings (int client)
+{
+	uint8_t reply[4 + DRC_WLAN_SETTINGS_SIZE + 3] = { 0 };
+	int status = drc_wlan_settings (reply + 4);
+	put_u32 (reply, (uint32_t) status);
+	int result = send_header (client, REPLY_DRC_WLAN_SETTINGS, sizeof reply);
+	if (result >= 0)
+		result = net_send_all (client, reply, sizeof reply);
+	/* The settings hold the network key */
+	for (uint32_t i = 0; i < sizeof reply; i++)
+		((volatile uint8_t *) reply)[i] = 0;
+	return result;
+}
+
 static int handle_bsp_led_status (int client)
 {
 	LedPulseStatus status;
@@ -1268,6 +1283,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_stop_drc_pairing (client);
 	case REQUEST_DRC_PAIRING_STATUS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_drc_pairing_status (client);
+	case REQUEST_DRC_WLAN_SETTINGS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_drc_wlan_settings (client);
 	case REQUEST_POWER_OFF:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
 	case REQUEST_CPU_TIMES:

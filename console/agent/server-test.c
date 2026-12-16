@@ -266,6 +266,17 @@ int drc_pair_status (uint32_t *wps, uint32_t *drcs, DrcPairCode *code)
 	return 0;
 }
 
+static int wlan_settings_result;
+
+int drc_wlan_settings (uint8_t *settings)
+{
+	if (wlan_settings_result)
+		return wlan_settings_result;
+	for (uint32_t i = 0; i < DRC_WLAN_SETTINGS_SIZE; i++)
+		settings[i] = (uint8_t) (i + 1);
+	return 0;
+}
+
 int led_pulse_restore (uint32_t ticket)
 {
 	return ticket == 7 ? 0 : LED_PULSE_INVALID;
@@ -812,7 +823,19 @@ int main (void)
 	assert (!get_u32 (output + HEADER_SIZE) && get_u32 (output + HEADER_SIZE + 4) == 2);
 	assert (get_u32 (output + HEADER_SIZE + 8) == 1 && get_u32 (output + HEADER_SIZE + 12) == 2301);
 	assert (!memcmp (output + HEADER_SIZE + 16, fake_pair_code.mac, 6));
-	for (uint32_t type = REQUEST_STOP_DRC_PAIRING; type <= REQUEST_DRC_PAIRING_STATUS; type++) {
+	used = 0;
+	assert (handle_request (42, REQUEST_DRC_WLAN_SETTINGS, 0, 0) == 0);
+	assert (used == HEADER_SIZE + 120 && output[3] == REPLY_DRC_WLAN_SETTINGS && !get_u32 (output + HEADER_SIZE));
+	for (uint32_t i = 0; i < DRC_WLAN_SETTINGS_SIZE; i++)
+		assert (output[HEADER_SIZE + 4 + i] == i + 1);
+	assert (!output[HEADER_SIZE + 117] && !output[HEADER_SIZE + 118] && !output[HEADER_SIZE + 119]);
+	used = 0;
+	wlan_settings_result = (int) 0xffe30004;
+	assert (handle_request (42, REQUEST_DRC_WLAN_SETTINGS, 0, 0) == 0);
+	assert (used == HEADER_SIZE + 120 && get_u32 (output + HEADER_SIZE) == 0xffe30004);
+	for (uint32_t i = 4; i < 120; i++)
+		assert (!output[HEADER_SIZE + i]);
+	for (uint32_t type = REQUEST_STOP_DRC_PAIRING; type <= REQUEST_DRC_WLAN_SETTINGS; type++) {
 		used = 0;
 		assert (handle_request (42, type, bsp_payload, 4) == 0);
 		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);

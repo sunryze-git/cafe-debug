@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use protocol::{
     BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus,
-    DrcPairCode, DrcPairingStatus, DrhReset, Error, ErrorCode, Event, Frame, LedState, LedStatus,
-    LogFile, LogList, LogRead, MAX_READ, MAX_SD_WRITE, MemoryRead, MemoryRegion, Message,
-    ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan,
-    WriteResult,
+    DrcPairCode, DrcPairingStatus, DrcWlanSettings, DrhReset, Error, ErrorCode, Event, Frame,
+    LedState, LedStatus, LogFile, LogList, LogRead, MAX_READ, MAX_SD_WRITE, MemoryRead,
+    MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead, SdStatus,
+    SdWrite, ThreadScan, WriteResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -123,6 +123,38 @@ fn drc_pairing_requests_return_the_code_and_status() {
     assert!(matches!(
         client.drc_pairing_status(),
         Err(Error::DrcPairing { status: -1004 })
+    ));
+    mock.finish();
+}
+
+#[test]
+fn drc_wlan_settings_returns_the_settings_or_the_status() {
+    let settings = DrcWlanSettings {
+        bytes: std::array::from_fn(|index| index as u8),
+    };
+    let mock = script(vec![
+        (
+            Request::DrcWlanSettings,
+            vec![Message::DrcWlanSettings {
+                status: 0,
+                settings: settings.clone(),
+            }],
+        ),
+        (
+            Request::DrcWlanSettings,
+            vec![Message::DrcWlanSettings {
+                status: 0xffe3_0004_u32 as i32,
+                settings: DrcWlanSettings {
+                    bytes: [0; DrcWlanSettings::SIZE],
+                },
+            }],
+        ),
+    ]);
+    let mut client = mock.client();
+    assert_eq!(client.drc_wlan_settings().unwrap(), settings);
+    assert!(matches!(
+        client.drc_wlan_settings(),
+        Err(Error::DrcPairing { status }) if status as u32 == 0xffe3_0004
     ));
     mock.finish();
 }

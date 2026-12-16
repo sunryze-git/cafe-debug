@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   anyone reading the TV. `drc pair stop` closes it and `drc pair status` shows the DRH's WPS state.
   The agent sends nn_ccr's `CCRSysStartPairing` requests to `/dev/ccr_cdc` (`StartDrcPairing`,
   `StopDrcPairing` and `DrcPairingStatus` requests). Slot 1, the second GamePad, is the default.
+- `cafe-debug drc network [--out FILE]` reads the GamePad network's name, channel and key format from
+  the DRH (`CCRCDCGetWlanSettings`, `DrcWlanSettings` request). `--out` writes the WPA2 key (on the
+  tested console 64 hex digits, the PSK itself) to a new file with mode 0600, so a capture of the console-GamePad link
+  can be decrypted. The key is never printed.
 - `bsp read` reads `rtc_sram` (`RTC/RTC_SRAM`), `system_error` (`SMC/SystemError`) and
   `drh_reset_support` (`CCRH/Summary`). The desktop app and the MCP server list them too.
 - `bsp read` reads the RTC's power-on and power-off timers and their flags (`wake_timer`,
