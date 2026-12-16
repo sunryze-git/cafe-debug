@@ -5,7 +5,7 @@ use std::time::Duration;
 use logs::Ports;
 use protocol::{
     BSP_LED_BLUE, BSP_LED_MASK, BSP_LED_ORANGE, BSP_LED_PURPLE, BSP_LED_RED, BspAttribute,
-    DEFAULT_PORT, DrhReset,
+    DEFAULT_PORT, DRC_PAIR_MAX_SECONDS, DrhReset,
 };
 pub use runner::RunOptions;
 
@@ -53,6 +53,12 @@ commands:
   bsp led status                 show the last LED pulse state
   bsp drh reset|hold|release     reset the GamePad radio host (DRH), hold it in reset, or release it
   bsp fan 0|1                    set the fan control (`fan_mode`); which value is fast is not known
+  drc pair start [--slot 0|1] [--timeout SECONDS]
+                                 open the console's GamePad pairing window, as SYNC does, and print
+                                 the sync PIN; slot 1 (default) is the second GamePad, slot 0 replaces
+                                 the main GamePad's pairing; 1..600 s (default 120)
+  drc pair stop                  close the pairing window
+  drc pair status                the DRH's WPS state, how many GamePads it serves, and the PIN
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion; execution is not confirmed
   watch                         stay connected and print each crash as it happens
@@ -94,6 +100,7 @@ pub enum Command {
     Archive(ArchiveCommand),
     Sd(SdCommand),
     Bsp(BspCommand),
+    DrcPair(DrcPair),
     Launch {
         program: PathBuf,
         timeout: Duration,
@@ -143,6 +150,13 @@ pub enum BspCommand {
     Fan {
         mode: u32,
     },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DrcPair {
+    Start { slot: u32, seconds: u32 },
+    Stop,
+    Status,
 }
 
 /// The PowerPC application area as the agent sees it
@@ -278,6 +292,7 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("archive", rest) => parse_archive(rest),
         ("sd", rest) => parse_sd(rest),
         ("bsp", rest) => parse_bsp(rest),
+        ("drc", rest) => parse_drc(rest),
         ("launch", rest) => parse_launch(rest),
         ("display", [trace]) if trace == "trace" => Ok(Command::DisplayTrace { arm: false }),
         ("display", [trace, arm]) if trace == "trace" && arm == "arm" => {
@@ -289,6 +304,57 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
+    }
+}
+
+fn parse_drc(arguments: &[String]) -> Result<Command, String> {
+    let usage = "expected `drc pair start [--slot 0|1] [--timeout SECONDS]`, `drc pair stop` or \
+`drc pair status`";
+    let [pair, action, options @ ..] = arguments else {
+        return Err(usage.into());
+    };
+    if pair != "pair" {
+        return Err(usage.into());
+    }
+    match (action.as_str(), options) {
+        ("stop", []) => Ok(Command::DrcPair(DrcPair::Stop)),
+        ("status", []) => Ok(Command::DrcPair(DrcPair::Status)),
+        ("start", options) => {
+            let (mut slot, mut seconds) = (None, None);
+            let mut iterator = options.iter();
+            while let Some(option) = iterator.next() {
+                let value = iterator.next();
+                let (target, parsed) = match (option.as_str(), value) {
+                    ("--slot", Some(value)) => (
+                        &mut slot,
+                        value.parse::<u32>().ok().filter(|slot| *slot <= 1),
+                    ),
+                    ("--timeout", Some(value)) => (
+                        &mut seconds,
+                        value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|seconds| (1..=DRC_PAIR_MAX_SECONDS).contains(seconds)),
+                    ),
+                    ("--slot" | "--timeout", None) => {
+                        return Err(format!("{option} needs a value"));
+                    }
+                    _ => return Err(format!("unknown option or extra argument `{option}`")),
+                };
+                let parsed = parsed.ok_or_else(|| match option.as_str() {
+                    "--slot" => "--slot must be 0 or 1".to_string(),
+                    _ => format!("--timeout must be 1 to {DRC_PAIR_MAX_SECONDS} seconds"),
+                })?;
+                if target.replace(parsed).is_some() {
+                    return Err(format!("{option} is given twice"));
+                }
+            }
+            Ok(Command::DrcPair(DrcPair::Start {
+                slot: slot.unwrap_or(1),
+                seconds: seconds.unwrap_or(120),
+            }))
+        }
+        _ => Err(usage.into()),
     }
 }
 
@@ -1103,6 +1169,60 @@ mod tests {
             "sd mkdir",
             "sd mkdir a b",
             "sd other",
+        ] {
+            assert!(parse_words(line, Some("console")).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn drc_pair_commands_and_validation() {
+        for (line, command) in [
+            (
+                "drc pair start",
+                DrcPair::Start {
+                    slot: 1,
+                    seconds: 120,
+                },
+            ),
+            (
+                "drc pair start --slot 0 --timeout 600",
+                DrcPair::Start {
+                    slot: 0,
+                    seconds: 600,
+                },
+            ),
+            (
+                "drc pair start --timeout 1",
+                DrcPair::Start {
+                    slot: 1,
+                    seconds: 1,
+                },
+            ),
+            ("drc pair stop", DrcPair::Stop),
+            ("drc pair status", DrcPair::Status),
+        ] {
+            assert_eq!(
+                parse_words(line, Some("console")).unwrap().command,
+                Command::DrcPair(command),
+                "{line}"
+            );
+        }
+
+        for line in [
+            "drc",
+            "drc pair",
+            "drc sync start",
+            "drc pair begin",
+            "drc pair stop now",
+            "drc pair status --slot 1",
+            "drc pair start --slot 2",
+            "drc pair start --slot",
+            "drc pair start --slot -1",
+            "drc pair start --timeout 0",
+            "drc pair start --timeout 601",
+            "drc pair start --timeout",
+            "drc pair start --slot 1 --slot 0",
+            "drc pair start 1",
         ] {
             assert!(parse_words(line, Some("console")).is_err(), "{line}");
         }

@@ -3,6 +3,7 @@ mod args;
 mod bsp;
 mod cpu;
 mod display;
+mod drc;
 mod dump;
 mod memory;
 mod render;
@@ -14,7 +15,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use args::{ArchiveCommand, BspCommand, Command, CrashOptions, SdCommand};
+use args::{ArchiveCommand, BspCommand, Command, CrashOptions, DrcPair, SdCommand};
 use protocol::{Client, Event};
 use report::Report;
 use report::symbols::Symbols;
@@ -149,6 +150,11 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Bsp(BspCommand::LedStatus) => bsp::status(&mut client),
         Command::Bsp(BspCommand::Drh { mode }) => bsp::drh(&mut client, mode),
         Command::Bsp(BspCommand::Fan { mode }) => bsp::fan(&mut client, mode),
+        Command::DrcPair(DrcPair::Start { slot, seconds }) => {
+            drc::start(&mut client, slot, seconds)
+        }
+        Command::DrcPair(DrcPair::Stop) => drc::stop(&mut client),
+        Command::DrcPair(DrcPair::Status) => drc::status(&mut client),
         Command::Watch => watch(&mut client),
         Command::DisplayTrace { arm } => display::trace(&mut client, arm),
         Command::Help => Ok(()),

@@ -243,6 +243,29 @@ int bsp_set_fan_mode (uint32_t mode)
 	return mode <= 1 ? 0 : BSP_WRITE_REFUSED;
 }
 
+static const DrcPairCode fake_pair_code = { 2301, { 0x00, 0x11, 0x22, 0x33, 0x44, 0xb1 } };
+
+int drc_pair_start (uint32_t slot, uint32_t seconds, DrcPairCode *code)
+{
+	if (slot > 1 || !seconds || seconds > DRC_PAIR_MAX_SECONDS)
+		return DRC_PAIR_REFUSED;
+	*code = fake_pair_code;
+	return slot ? 0 : (int) 0xffe31b5e;
+}
+
+int drc_pair_stop (void)
+{
+	return 0;
+}
+
+int drc_pair_status (uint32_t *wps, uint32_t *drcs, DrcPairCode *code)
+{
+	*wps = 2;
+	*drcs = 1;
+	*code = fake_pair_code;
+	return 0;
+}
+
 int led_pulse_restore (uint32_t ticket)
 {
 	return ticket == 7 ? 0 : LED_PULSE_INVALID;
@@ -756,6 +779,42 @@ int main (void)
 	for (uint32_t i = 0; i < sizeof bad_restore_lengths / sizeof bad_restore_lengths[0]; i++) {
 		used = 0;
 		assert (handle_request (42, REQUEST_SET_FAN_MODE, bsp_payload, bad_restore_lengths[i]) == 0);
+		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	}
+	put_u32 (bsp_payload, 1);
+	put_u32 (bsp_payload + 4, 120);
+	used = 0;
+	assert (handle_request (42, REQUEST_START_DRC_PAIRING, bsp_payload, 8) == 0);
+	assert (used == HEADER_SIZE + 16 && output[3] == REPLY_START_DRC_PAIRING && get_u32 (output + 4) == 16);
+	assert (!get_u32 (output + HEADER_SIZE) && get_u32 (output + HEADER_SIZE + 4) == 2301);
+	assert (!memcmp (output + HEADER_SIZE + 8, fake_pair_code.mac, 6) && !output[HEADER_SIZE + 14]);
+	put_u32 (bsp_payload, 0);
+	used = 0;
+	assert (handle_request (42, REQUEST_START_DRC_PAIRING, bsp_payload, 8) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == 0xffe31b5e && get_u32 (output + HEADER_SIZE + 4) == 2301);
+	put_u32 (bsp_payload, 2);
+	used = 0;
+	assert (handle_request (42, REQUEST_START_DRC_PAIRING, bsp_payload, 8) == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == DRC_PAIR_REFUSED && !get_u32 (output + HEADER_SIZE + 4));
+	for (uint32_t length = 0; length <= 12; length += 4) {
+		if (length == 8)
+			continue;
+		used = 0;
+		assert (handle_request (42, REQUEST_START_DRC_PAIRING, bsp_payload, length) == 0);
+		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	}
+	used = 0;
+	assert (handle_request (42, REQUEST_STOP_DRC_PAIRING, 0, 0) == 0);
+	assert (used == HEADER_SIZE + 4 && output[3] == REPLY_STOP_DRC_PAIRING && !get_u32 (output + HEADER_SIZE));
+	used = 0;
+	assert (handle_request (42, REQUEST_DRC_PAIRING_STATUS, 0, 0) == 0);
+	assert (used == HEADER_SIZE + 24 && output[3] == REPLY_DRC_PAIRING_STATUS);
+	assert (!get_u32 (output + HEADER_SIZE) && get_u32 (output + HEADER_SIZE + 4) == 2);
+	assert (get_u32 (output + HEADER_SIZE + 8) == 1 && get_u32 (output + HEADER_SIZE + 12) == 2301);
+	assert (!memcmp (output + HEADER_SIZE + 16, fake_pair_code.mac, 6));
+	for (uint32_t type = REQUEST_STOP_DRC_PAIRING; type <= REQUEST_DRC_PAIRING_STATUS; type++) {
+		used = 0;
+		assert (handle_request (42, type, bsp_payload, 4) == 0);
 		assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	}
 	used = 0;

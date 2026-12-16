@@ -29,9 +29,9 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast \
 build/agent-checks/server-test
 ```
 
-`bsp-test.c`, `led-test.c` and `config-test.c` build the same way. `screen-test.c` also needs `-Ibuild/agent`, for the
-font data that `scripts/build-mochapayload.sh` generates. Run the checks for the parts you changed,
-and say in the pull request which ones you ran.
+`bsp-test.c`, `ccr-test.c`, `led-test.c` and `config-test.c` build the same way. `screen-test.c` also
+needs `-Ibuild/agent`, for the font data that `scripts/build-mochapayload.sh` generates. Run the
+checks for the parts you changed, and say in the pull request which ones you ran.
 
 `scripts/preview-crash-screen.sh` renders the crash screen on the PC from saved syslog text, which is
 useful when changing the screen's layout.

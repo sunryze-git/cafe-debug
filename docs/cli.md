@@ -217,6 +217,30 @@ normal color, so it often looks like nothing changed.
 `bsp fan` sets the fan control to 0 or 1 until the next change or restart. Which value is fast is not
 known yet, so check the fan's sound and the console's temperature after changing it.
 
+### drc pair
+
+```sh
+cafe-debug drc pair start               # slot 1, 120 s
+cafe-debug drc pair start --slot 0 --timeout 300
+cafe-debug drc pair status
+cafe-debug drc pair stop
+```
+
+`drc pair start` opens the console's GamePad pairing window, which pressing SYNC opens, and prints the
+sync PIN the TV would show, with its symbols, the 8-digit WPS PIN and the DRH's MAC:
+
+```
+PIN: 2321 (diamond, club, diamond, heart)
+WPS PIN: 23215678
+DRH MAC: 18:2a:7b:cc:45:b9
+Pairing window open for GamePad slot 1 (DRC1) for 120 s.
+```
+
+Give the PIN to the device that pairs, for example Vanilla's sync code. The window closes when a device
+pairs, when the timeout ends, or with `drc pair stop`. Starting while a window is open fails with "a
+pairing window is already open". See [GamePad pairing](protocol.md#gamepad-pairing) for what the slots
+do to existing pairings.
+
 ### led
 
 ```sh

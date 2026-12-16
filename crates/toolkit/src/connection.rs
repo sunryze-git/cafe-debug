@@ -1148,6 +1148,9 @@ mod tests {
                 | Wire::BspLedStatus
                 | Wire::ResetDrh { .. }
                 | Wire::SetFanMode { .. }
+                | Wire::StartDrcPairing { .. }
+                | Wire::StopDrcPairing
+                | Wire::DrcPairingStatus
                 | Wire::CpuTimes
                 | Wire::WriteMemory { .. }
                 | Wire::FindThreads { .. }

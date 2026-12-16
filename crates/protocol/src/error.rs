@@ -3,6 +3,10 @@ use std::io;
 
 use crate::message::ErrorCode;
 
+/// IOS-PAD's answers to a start while a window is open, and to a stop without one, as seen on a console
+const DRC_PAIRING_BUSY: u32 = 0xffe3_1b5e;
+const DRC_PAIRING_NOT_OPEN: u32 = 0xffe3_1b5a;
+
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
@@ -39,6 +43,10 @@ pub enum Error {
     NameTooLong(usize),
     SdPathRefused(String),
     BspStatus {
+        status: i32,
+    },
+    /// The agent refused a pairing request (-1004), or IOS-PAD answered it with this status
+    DrcPairing {
         status: i32,
     },
     InvalidBspPulse {
@@ -107,6 +115,18 @@ impl fmt::Display for Error {
             ),
             Error::BspStatus { status } => {
                 write!(f, "BSP service returned {status} ({status:#010x})")
+            }
+            Error::DrcPairing { status: -1004 } => {
+                write!(f, "the agent refused the slot or timeout")
+            }
+            Error::DrcPairing { status } if *status as u32 == DRC_PAIRING_BUSY => {
+                write!(f, "a pairing window is already open ({status:#010x})")
+            }
+            Error::DrcPairing { status } if *status as u32 == DRC_PAIRING_NOT_OPEN => {
+                write!(f, "no pairing window is open ({status:#010x})")
+            }
+            Error::DrcPairing { status } => {
+                write!(f, "IOS-PAD returned {status:#010x}")
             }
             Error::InvalidBspPulse { color, duration_ms } => write!(
                 f,

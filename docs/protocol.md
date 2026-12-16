@@ -56,6 +56,9 @@ length followed by that many bytes, with no terminator.
 | `0x17` DisplayTrace | `u32` action: 0 reads the last trace, any other value arms a trace of the next title switch | `0x97` | `u32` revision, `u32` count (0 when arming, at most 64), count records of 120 bytes, `u32` revision again (see [Display trace](#display-trace)) |
 | `0x18` ResetDrh | `u32` mode: 1 release, 3 hold, 4 reset | `0x98` | `i32` status (see [DRH reset](#drh-reset)) |
 | `0x19` SetFanMode | `u32` value, 0 or 1 | `0x99` | `i32` status (see [Fan control](#fan-control)) |
+| `0x1a` StartDrcPairing | `u32` slot (0 or 1), `u32` seconds (1 to 600) | `0x9a` | `i32` status, then the pairing code (see [GamePad pairing](#gamepad-pairing)) |
+| `0x1b` StopDrcPairing | none | `0x9b` | `i32` status |
+| `0x1c` DrcPairingStatus | none | `0x9c` | `i32` status, `u32` WPS status, `u32` GamePads served, then the pairing code |
 
 Messages the agent sends without a request:
 
@@ -79,6 +82,7 @@ connects later reads `CrashReport` instead.
 | ReadBsp | 0 success, `-1002` unknown attribute, other nonzero values are the BSP service's errors |
 | PulseLed, RestoreLed, BspLedStatus error | `-1003` busy (a preview is queued or active), `-1004` invalid value, duration or ticket, `-1005` unavailable after a crash or a failed LED worker |
 | ResetDrh, SetFanMode | 0 success, `-1004` refused value, other nonzero values are the BSP service's errors |
+| StartDrcPairing, StopDrcPairing, DrcPairingStatus | 0 success, `-1004` refused slot or timeout, `-1` no shared memory, other negative values are from opening `/dev/ccr_cdc` or IOS-PAD's answer (`0xffe31b5e` a window is already open, `0xffe31b5a` no window is open) |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
 | CpuTimes, per core | 0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable. Ticks are 0 unless the status is 0 |
 | Error code | 1 unknown type, 2 bad length, 3 bad magic or version |
@@ -298,6 +302,45 @@ tested.
 which value is fast and which is slow has not been established, and the pin's polarity depends on the
 board. The value stays until the next write or restart. MCP does not name the attribute, but whether another
 process rewrites it is not known.
+
+## GamePad pairing
+
+The pairing requests send the `/dev/ccr_cdc` ioctls that nn_ccr's `CCRSysStartPairing`,
+`CCRSysStopPairing` and `CCRSysGetPincode` send through nsysccr (`console/agent/ccr.c`). IOS-PAD
+forwards them to the DRH, the console's GamePad radio:
+
+| ioctl | nsysccr | DRH service/method | Use |
+|---|---|---|---|
+| 201 | `CCRCDCGetMacAddress(DRH)` | 2/1 | The DRH's MAC, for the PIN |
+| 206 | `CCRCDCWpsStartEx` | 2/6 | Opens the WPS registrar |
+| 207 | `CCRCDCWpsStop` | 2/7 | Closes it |
+| 208 | `CCRCDCWpsStatus` | 2/8 | WPS status |
+| 212 | `CCRCDCGetMultiDrc` | 2/14 | GamePads the DRH serves |
+
+The pairing code is `u32` code, the DRH's 6-byte MAC and 2 bytes of padding. The code is the PIN the TV
+shows after SYNC: the four 2-bit fields of the MAC's last byte, high bits first, each a digit from 0 to 3
+(spade, heart, diamond, club). It is fixed for a console. The WPS PIN the registrar uses is the code
+followed by `5678`, which is also what Vanilla sends. StartDrcPairing reports the code once the MAC was
+read, even when the window did not open.
+
+WPS status is 0 while no window is open and 1 while one is open; it returns to 0 when the window times
+out, and within about 2 seconds of StopDrcPairing. wut names 0, 1 and 2 paired, searching and pairing;
+2 has not been seen.
+
+The slot is `CCRCDCWpsArgs.pairDestination` minus 2: slot 0 is `DRC0`, the main GamePad, and slot 1 is
+`DRC1`, the second GamePad of two-GamePad games. What the code shows about existing pairings, not yet
+confirmed with a device pairing:
+
+- The DRH keeps one paired MAC per slot, and nn_ccr's `CCRSysInvalidatePairing` forgets the main GamePad
+  only by setting slot 0's station ID to a dummy MAC. A device that pairs in slot 0 therefore takes the
+  main GamePad's place, and that GamePad has to be synced again. Pairing in slot 1 leaves slot 0 alone.
+- The DRH accepts the slot 1 GamePad only while it serves two GamePads (DrcPairingStatus's count is 2),
+  which games that use two GamePads set. With a count of 1, a device paired in slot 1 is not expected to
+  get a session or a video stream.
+- nn_ccr writes no pairing data to the console's settings; the pairing lives in the DRH.
+
+The agent does not show the pairing message on connected GamePads or mute their screens, which
+`CCRSysStartPairing` also does.
 
 ## CPU times
 

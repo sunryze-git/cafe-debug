@@ -205,12 +205,13 @@ flags=(-std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast
 mkdir -p "$out"
 gcc "${flags[@]}" "$agent/server-test.c" -o "$out/server-test"
 gcc "${flags[@]}" "$agent/bsp-test.c" -o "$out/bsp-test"
+gcc "${flags[@]}" "$agent/ccr-test.c" -o "$out/ccr-test"
 gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
 gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
 gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/demangle.c" -o "$out/render-test"
 gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
 gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
-for test in server bsp led screen render demangle config; do "$out/$test-test"; done
+for test in server bsp ccr led screen render demangle config; do "$out/$test-test"; done
 ```
 
 `screen-test.c` includes `screen.c`, which needs `build/agent/fonts_blob.h`, so run
@@ -221,6 +222,7 @@ checks it as an invalid memory access report.
 |---|---|
 | `server-test.c` | The readable and writable range tables, reply frames, memory writes, thread scans and storage requests, with memory mapped at its physical address |
 | `bsp-test.c` | The fixed BSP read allowlist, the DRH reset and fan writes and the shared-buffer layout |
+| `ccr-test.c` | The GamePad pairing ioctls, the nsysccr block layout, the PIN and cleanup |
 | `led-test.c` | The named-attribute requests, crash LED error handling and LED previews |
 | `screen-test.c` | POWER and EJECT handling after a crash |
 | `render-test.c` | Crash cause classification |

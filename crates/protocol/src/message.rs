@@ -41,6 +41,9 @@ pub mod kind {
     pub const DISPLAY_TRACE: u8 = 0x17;
     pub const RESET_DRH: u8 = 0x18;
     pub const SET_FAN_MODE: u8 = 0x19;
+    pub const START_DRC_PAIRING: u8 = 0x1a;
+    pub const STOP_DRC_PAIRING: u8 = 0x1b;
+    pub const DRC_PAIRING_STATUS: u8 = 0x1c;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -66,6 +69,9 @@ pub mod kind {
     pub const DISPLAY_TRACE_REPLY: u8 = 0x97;
     pub const RESET_DRH_REPLY: u8 = 0x98;
     pub const SET_FAN_MODE_REPLY: u8 = 0x99;
+    pub const START_DRC_PAIRING_REPLY: u8 = 0x9a;
+    pub const STOP_DRC_PAIRING_REPLY: u8 = 0x9b;
+    pub const DRC_PAIRING_STATUS_REPLY: u8 = 0x9c;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -128,6 +134,77 @@ impl DrhReset {
     pub fn mode(self) -> u32 {
         self as u32
     }
+}
+
+/// GamePad slots the console pairs: 0 is `CCR_CDC_DESTINATION_DRC0`, 1 is `DRC1`
+pub const DRC_PAIR_SLOTS: u32 = 2;
+/// The longest pairing window the agent opens, in seconds
+pub const DRC_PAIR_MAX_SECONDS: u32 = 600;
+/// u32 code, 6-byte MAC, 2 bytes of padding
+const DRC_PAIR_CODE_SIZE: usize = 12;
+
+/// The sync code nn_ccr's `CCRSysGetPincode` derives from the DRH's MAC, which the console shows on
+/// the TV after SYNC is pressed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrcPairCode {
+    /// Four digits from 0 to 3 read as a decimal number, such as 2301
+    pub code: u32,
+    /// The DRH's MAC address
+    pub mac: [u8; 6],
+}
+
+impl DrcPairCode {
+    /// The symbols the TV shows for the digits 0 to 3
+    pub const SYMBOLS: [&'static str; 4] = ["spade", "heart", "diamond", "club"];
+
+    pub fn digits(&self) -> [u8; 4] {
+        let code = self.code;
+        [
+            (code / 1000 % 10) as u8,
+            (code / 100 % 10) as u8,
+            (code / 10 % 10) as u8,
+            (code % 10) as u8,
+        ]
+    }
+
+    /// The symbols, or None when a digit is above 3
+    pub fn symbols(&self) -> Option<[&'static str; 4]> {
+        let digits = self.digits();
+        if self.code > 9999 || digits.iter().any(|&digit| digit > 3) {
+            return None;
+        }
+        Some(digits.map(|digit| Self::SYMBOLS[usize::from(digit)]))
+    }
+
+    /// The 8-digit WPS PIN the agent gives the DRH: the code followed by 5678
+    pub fn wps_pin(&self) -> String {
+        format!("{:04}5678", self.code)
+    }
+
+    fn to_bytes(self) -> [u8; DRC_PAIR_CODE_SIZE] {
+        let mut bytes = [0; DRC_PAIR_CODE_SIZE];
+        bytes[..4].copy_from_slice(&self.code.to_be_bytes());
+        bytes[4..10].copy_from_slice(&self.mac);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Self {
+        DrcPairCode {
+            code: word(bytes),
+            mac: bytes[4..10].try_into().unwrap(),
+        }
+    }
+}
+
+/// What the DRH reports about pairing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrcPairingStatus {
+    /// `CCRCDCWpsStatus`: 0 while no pairing window is open and 1 while one is (seen on a console);
+    /// wut names 0 paired, 1 searching, 2 pairing
+    pub wps: u32,
+    /// `CCRCDCGetMultiDrc`: how many GamePads the DRH serves, 1 or 2
+    pub drcs: u32,
+    pub code: DrcPairCode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,6 +539,14 @@ pub enum Request {
     SetFanMode {
         mode: u32,
     },
+    /// Opens the DRH's WPS registrar for a GamePad slot (below `DRC_PAIR_SLOTS`) for 1 to
+    /// `DRC_PAIR_MAX_SECONDS` seconds
+    StartDrcPairing {
+        slot: u32,
+        seconds: u32,
+    },
+    StopDrcPairing,
+    DrcPairingStatus,
     CpuTimes,
     /// Whole words into the PowerPC application area, at most `MAX_WRITE` bytes
     WriteMemory {
@@ -602,9 +687,15 @@ pub enum ThreadScan {
 /// What the agent sends: replies, and the events it sends on its own
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
-    Hello { version: u16, name: String },
+    Hello {
+        version: u16,
+        name: String,
+    },
     ReadMemory(MemoryRead),
-    CrashReport { number: u32, text: String },
+    CrashReport {
+        number: u32,
+        text: String,
+    },
     Restarting,
     PoweringOff,
     SystemLogs(LogList),
@@ -617,17 +708,44 @@ pub enum Message {
     SdRemove(SdStatus),
     SdRename(SdStatus),
     SdMakeDirectory(SdStatus),
-    BspRead { status: i32, bytes: Vec<u8> },
-    LedPulse { status: i32, ticket: u32 },
-    LedRestore { status: i32 },
-    DrhReset { status: i32 },
-    FanMode { status: i32 },
+    BspRead {
+        status: i32,
+        bytes: Vec<u8>,
+    },
+    LedPulse {
+        status: i32,
+        ticket: u32,
+    },
+    LedRestore {
+        status: i32,
+    },
+    DrhReset {
+        status: i32,
+    },
+    FanMode {
+        status: i32,
+    },
+    /// The code is set whenever the DRH's MAC was read, even if the pairing window did not open
+    DrcPairingStarted {
+        status: i32,
+        code: DrcPairCode,
+    },
+    DrcPairingStopped {
+        status: i32,
+    },
+    /// The status is all zero unless `status` is 0
+    DrcPairingStatus {
+        status: i32,
+        pairing: DrcPairingStatus,
+    },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
     WriteMemory(WriteResult),
     FindThreads(ThreadScan),
     DisplayTrace(DisplayTrace),
-    Crash { number: u32 },
+    Crash {
+        number: u32,
+    },
     Error(ErrorCode),
 }
 
@@ -932,6 +1050,13 @@ impl Request {
             Request::SetFanMode { mode } => {
                 Frame::new(kind::SET_FAN_MODE, mode.to_be_bytes().to_vec())
             }
+            Request::StartDrcPairing { slot, seconds } => {
+                let mut payload = slot.to_be_bytes().to_vec();
+                payload.extend_from_slice(&seconds.to_be_bytes());
+                Frame::new(kind::START_DRC_PAIRING, payload)
+            }
+            Request::StopDrcPairing => Frame::new(kind::STOP_DRC_PAIRING, Vec::new()),
+            Request::DrcPairingStatus => Frame::new(kind::DRC_PAIRING_STATUS, Vec::new()),
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
             Request::WriteMemory { address, bytes } => {
                 let mut payload = address.to_be_bytes().to_vec();
@@ -1043,6 +1168,12 @@ impl Request {
             (kind::SET_FAN_MODE, 4) => Ok(Request::SetFanMode {
                 mode: word(&frame.payload),
             }),
+            (kind::START_DRC_PAIRING, 8) => Ok(Request::StartDrcPairing {
+                slot: word(&frame.payload),
+                seconds: word(&frame.payload[4..]),
+            }),
+            (kind::STOP_DRC_PAIRING, 0) => Ok(Request::StopDrcPairing),
+            (kind::DRC_PAIRING_STATUS, 0) => Ok(Request::DrcPairingStatus),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
             (kind::WRITE_MEMORY, length)
                 if length >= 8 && word(&frame.payload[4..]) as usize == length - 8 =>
@@ -1112,7 +1243,10 @@ impl Request {
                 | kind::RESTORE_LED
                 | kind::BSP_LED_STATUS
                 | kind::RESET_DRH
-                | kind::SET_FAN_MODE,
+                | kind::SET_FAN_MODE
+                | kind::START_DRC_PAIRING
+                | kind::STOP_DRC_PAIRING
+                | kind::DRC_PAIRING_STATUS,
                 _,
             ) => Err(bad_payload(frame)),
             (other, _) => Err(Error::UnknownType(other)),
@@ -1266,6 +1400,21 @@ impl Message {
             }
             Message::FanMode { status } => {
                 Frame::new(kind::SET_FAN_MODE_REPLY, status.to_be_bytes().to_vec())
+            }
+            Message::DrcPairingStarted { status, code } => {
+                let mut payload = status.to_be_bytes().to_vec();
+                payload.extend_from_slice(&code.to_bytes());
+                Frame::new(kind::START_DRC_PAIRING_REPLY, payload)
+            }
+            Message::DrcPairingStopped { status } => {
+                Frame::new(kind::STOP_DRC_PAIRING_REPLY, status.to_be_bytes().to_vec())
+            }
+            Message::DrcPairingStatus { status, pairing } => {
+                let mut payload = status.to_be_bytes().to_vec();
+                payload.extend_from_slice(&pairing.wps.to_be_bytes());
+                payload.extend_from_slice(&pairing.drcs.to_be_bytes());
+                payload.extend_from_slice(&pairing.code.to_bytes());
+                Frame::new(kind::DRC_PAIRING_STATUS_REPLY, payload)
             }
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
@@ -1537,6 +1686,25 @@ impl Message {
             kind::SET_FAN_MODE_REPLY if payload.len() == 4 => Ok(Message::FanMode {
                 status: i32::from_be_bytes(payload[..4].try_into().unwrap()),
             }),
+            kind::START_DRC_PAIRING_REPLY if payload.len() == 4 + DRC_PAIR_CODE_SIZE => {
+                Ok(Message::DrcPairingStarted {
+                    status: word(payload) as i32,
+                    code: DrcPairCode::from_bytes(&payload[4..]),
+                })
+            }
+            kind::STOP_DRC_PAIRING_REPLY if payload.len() == 4 => Ok(Message::DrcPairingStopped {
+                status: word(payload) as i32,
+            }),
+            kind::DRC_PAIRING_STATUS_REPLY if payload.len() == 12 + DRC_PAIR_CODE_SIZE => {
+                Ok(Message::DrcPairingStatus {
+                    status: word(payload) as i32,
+                    pairing: DrcPairingStatus {
+                        wps: word(&payload[4..]),
+                        drcs: word(&payload[8..]),
+                        code: DrcPairCode::from_bytes(&payload[12..]),
+                    },
+                })
+            }
             kind::BSP_LED_STATUS_REPLY if payload.len() == BSP_LED_STATUS_SIZE => {
                 let state = match word(&payload[4..]) {
                     0 => BspLedState::Idle,
@@ -1620,6 +1788,9 @@ impl Message {
             | kind::RESTORE_LED_REPLY
             | kind::RESET_DRH_REPLY
             | kind::SET_FAN_MODE_REPLY
+            | kind::START_DRC_PAIRING_REPLY
+            | kind::STOP_DRC_PAIRING_REPLY
+            | kind::DRC_PAIRING_STATUS_REPLY
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
@@ -1739,6 +1910,12 @@ mod tests {
             mode: DrhReset::Hold.mode(),
         });
         request_round_trip(Request::SetFanMode { mode: 1 });
+        request_round_trip(Request::StartDrcPairing {
+            slot: 1,
+            seconds: 120,
+        });
+        request_round_trip(Request::StopDrcPairing);
+        request_round_trip(Request::DrcPairingStatus);
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {
@@ -2101,6 +2278,24 @@ mod tests {
         message_round_trip(Message::DrhReset { status: -1004 });
         message_round_trip(Message::FanMode { status: 0 });
         message_round_trip(Message::FanMode { status: -1004 });
+        let code = DrcPairCode {
+            code: 2301,
+            mac: [0x18, 0x2a, 0x7b, 1, 2, 0xb1],
+        };
+        message_round_trip(Message::DrcPairingStarted { status: 0, code });
+        message_round_trip(Message::DrcPairingStarted {
+            status: 0xffe3_1b5e_u32 as i32,
+            code,
+        });
+        message_round_trip(Message::DrcPairingStopped { status: -1004 });
+        message_round_trip(Message::DrcPairingStatus {
+            status: 0,
+            pairing: DrcPairingStatus {
+                wps: 2,
+                drcs: 1,
+                code,
+            },
+        });
         message_round_trip(Message::BspLedStatus(BspLedStatus {
             ticket: 1,
             state: BspLedState::Active,
@@ -2188,6 +2383,31 @@ mod tests {
             Request::SetFanMode { mode: 1 }.to_frame(),
             Frame::new(0x19, vec![0, 0, 0, 1])
         );
+        assert_eq!(
+            Request::StartDrcPairing {
+                slot: 1,
+                seconds: 120
+            }
+            .to_frame(),
+            Frame::new(0x1a, vec![0, 0, 0, 1, 0, 0, 0, 120])
+        );
+        assert_eq!(
+            Message::DrcPairingStarted {
+                status: 0,
+                code: DrcPairCode {
+                    code: 2301,
+                    mac: [0x18, 0x2a, 0x7b, 1, 2, 0xb1],
+                },
+            }
+            .to_frame(),
+            Frame::new(
+                0x9a,
+                vec![
+                    0, 0, 0, 0, 0, 0, 0x08, 0xfd, 0x18, 0x2a, 0x7b, 1, 2, 0xb1, 0, 0
+                ]
+            )
+        );
+        assert!(Message::from_frame(&Frame::new(0x9c, vec![0; 23])).is_err());
 
         let status = BspLedStatus {
             ticket: 7,

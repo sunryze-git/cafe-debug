@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use protocol::{
     BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus,
-    DrhReset, Error, ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead,
-    MAX_READ, MAX_SD_WRITE, MemoryRead, MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT,
-    SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
+    DrcPairCode, DrcPairingStatus, DrhReset, Error, ErrorCode, Event, Frame, LedState, LedStatus,
+    LogFile, LogList, LogRead, MAX_READ, MAX_SD_WRITE, MemoryRead, MemoryRegion, Message,
+    ReadMethod, Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan,
+    WriteResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -54,6 +55,76 @@ fn script(steps: Vec<(Request, Vec<Message>)>) -> Mock {
             }
         }
     })
+}
+
+#[test]
+fn drc_pairing_requests_return_the_code_and_status() {
+    let code = DrcPairCode {
+        code: 2301,
+        mac: [0x18, 0x2a, 0x7b, 1, 2, 0xb1],
+    };
+    let pairing = DrcPairingStatus {
+        wps: 2,
+        drcs: 1,
+        code,
+    };
+    let mock = script(vec![
+        (
+            Request::StartDrcPairing {
+                slot: 1,
+                seconds: 120,
+            },
+            vec![Message::DrcPairingStarted { status: 0, code }],
+        ),
+        (
+            Request::StartDrcPairing {
+                slot: 1,
+                seconds: 120,
+            },
+            vec![Message::DrcPairingStarted {
+                status: 0xffe3_1b5e_u32 as i32,
+                code,
+            }],
+        ),
+        (
+            Request::StopDrcPairing,
+            vec![Message::DrcPairingStopped { status: 0 }],
+        ),
+        (
+            Request::DrcPairingStatus,
+            vec![Message::DrcPairingStatus { status: 0, pairing }],
+        ),
+        (
+            Request::DrcPairingStatus,
+            vec![Message::DrcPairingStatus {
+                status: -1004,
+                pairing: DrcPairingStatus {
+                    wps: 0,
+                    drcs: 0,
+                    code: DrcPairCode {
+                        code: 0,
+                        mac: [0; 6],
+                    },
+                },
+            }],
+        ),
+    ]);
+    let mut client = mock.client();
+
+    assert_eq!(client.start_drc_pairing(1, 120).unwrap(), code);
+    let busy = client.start_drc_pairing(1, 120).unwrap_err();
+    assert!(matches!(busy, Error::DrcPairing { status } if status as u32 == 0xffe3_1b5e));
+    assert_eq!(
+        busy.to_string(),
+        "a pairing window is already open (0xffe31b5e)"
+    );
+    client.stop_drc_pairing().unwrap();
+    assert_eq!(client.drc_pairing_status().unwrap(), pairing);
+    assert!(matches!(
+        client.drc_pairing_status(),
+        Err(Error::DrcPairing { status: -1004 })
+    ));
+    mock.finish();
 }
 
 #[test]

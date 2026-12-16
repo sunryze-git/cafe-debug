@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
-    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, DrhReset,
-    LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ, MAX_SCAN_SPAN, MAX_SCAN_THREADS,
-    MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE, MIN_WRITE, MemoryRead, MemoryRegion, Message, Request,
-    SD_LIST_LIMIT, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
+    BSP_LED_MASK, BspAttribute, BspLedStatus, CPU_CORES, CpuCoreTime, DisplayTrace, DrcPairCode,
+    DrcPairingStatus, DrhReset, LedStatus, LogFile, LogList, LogRead, MAX_LOG_NAME, MAX_READ,
+    MAX_SCAN_SPAN, MAX_SCAN_THREADS, MAX_SD_PATH, MAX_SD_WRITE, MAX_WRITE, MIN_WRITE, MemoryRead,
+    MemoryRegion, Message, Request, SD_LIST_LIMIT, SdList, SdRead, SdStatus, SdWrite, ThreadScan,
+    WriteResult,
 };
 
 pub const DEFAULT_PORT: u16 = 7970;
@@ -256,6 +257,33 @@ impl Client {
         match self.request(Request::SetFanMode { mode })? {
             Message::FanMode { status: 0 } => Ok(()),
             Message::FanMode { status } => Err(Error::BspStatus { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Opens the DRH's WPS registrar for GamePad `slot` for `seconds`, as nn_ccr's
+    /// `CCRSysStartPairing` does, and returns the sync code. Older agents answer with an
+    /// unknown-request error.
+    pub fn start_drc_pairing(&mut self, slot: u32, seconds: u32) -> Result<DrcPairCode, Error> {
+        match self.request(Request::StartDrcPairing { slot, seconds })? {
+            Message::DrcPairingStarted { status: 0, code } => Ok(code),
+            Message::DrcPairingStarted { status, .. } => Err(Error::DrcPairing { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub fn stop_drc_pairing(&mut self) -> Result<(), Error> {
+        match self.request(Request::StopDrcPairing)? {
+            Message::DrcPairingStopped { status: 0 } => Ok(()),
+            Message::DrcPairingStopped { status } => Err(Error::DrcPairing { status }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub fn drc_pairing_status(&mut self) -> Result<DrcPairingStatus, Error> {
+        match self.request(Request::DrcPairingStatus)? {
+            Message::DrcPairingStatus { status: 0, pairing } => Ok(pairing),
+            Message::DrcPairingStatus { status, .. } => Err(Error::DrcPairing { status }),
             other => Err(unexpected(&other)),
         }
     }

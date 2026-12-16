@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   firmware-update mode.
 - `cafe-debug bsp fan 0|1` sets `GPIO/FanSpeed`, the fan control `bsp read fan_mode` reports
   (`SetFanMode` request). Which value is fast is not established yet.
+- `cafe-debug drc pair start [--slot 0|1] [--timeout SECONDS]` opens the console's GamePad pairing
+  window, as pressing SYNC does, and prints the sync PIN, so a device such as Vanilla can pair without
+  anyone reading the TV. `drc pair stop` closes it and `drc pair status` shows the DRH's WPS state.
+  The agent sends nn_ccr's `CCRSysStartPairing` requests to `/dev/ccr_cdc` (`StartDrcPairing`,
+  `StopDrcPairing` and `DrcPairingStatus` requests). Slot 1, the second GamePad, is the default.
 - `bsp read` reads `rtc_sram` (`RTC/RTC_SRAM`), `system_error` (`SMC/SystemError`) and
   `drh_reset_support` (`CCRH/Summary`). The desktop app and the MCP server list them too.
 - `bsp read` reads the RTC's power-on and power-off timers and their flags (`wake_timer`,

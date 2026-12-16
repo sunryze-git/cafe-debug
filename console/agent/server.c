@@ -2,6 +2,7 @@
  * that it keeps answering after the PowerPC crashed. */
 #include "server.h"
 #include "bsp.h"
+#include "ccr.h"
 #include "config.h"
 #include "fsa.h"
 #include "mcp.h"
@@ -480,6 +481,45 @@ static int handle_set_fan_mode (int client, const uint8_t *payload)
 {
 	int status = bsp_set_fan_mode (get_u32 (payload));
 	return send_with_word (client, REPLY_SET_FAN_MODE, (uint32_t) status, 0);
+}
+
+static void put_pair_code (uint8_t *bytes, const DrcPairCode *code)
+{
+	put_u32 (bytes, code->code);
+	for (uint32_t i = 0; i < 6; i++)
+		bytes[4 + i] = code->mac[i];
+	bytes[10] = bytes[11] = 0;
+}
+
+static int handle_start_drc_pairing (int client, const uint8_t *payload)
+{
+	DrcPairCode code = { 0 };
+	uint8_t reply[16];
+	put_u32 (reply, (uint32_t) drc_pair_start (get_u32 (payload), get_u32 (payload + 4), &code));
+	put_pair_code (reply + 4, &code);
+	if (send_header (client, REPLY_START_DRC_PAIRING, sizeof reply) < 0)
+		return -1;
+	return net_send_all (client, reply, sizeof reply);
+}
+
+static int handle_stop_drc_pairing (int client)
+{
+	return send_with_word (client, REPLY_STOP_DRC_PAIRING, (uint32_t) drc_pair_stop (), 0);
+}
+
+static int handle_drc_pairing_status (int client)
+{
+	DrcPairCode code = { 0 };
+	uint32_t wps = 0, drcs = 0;
+	int status = drc_pair_status (&wps, &drcs, &code);
+	uint8_t reply[24];
+	put_u32 (reply, (uint32_t) status);
+	put_u32 (reply + 4, status ? 0 : wps);
+	put_u32 (reply + 8, status ? 0 : drcs);
+	put_pair_code (reply + 12, &code);
+	if (send_header (client, REPLY_DRC_PAIRING_STATUS, sizeof reply) < 0)
+		return -1;
+	return net_send_all (client, reply, sizeof reply);
 }
 
 static int handle_bsp_led_status (int client)
@@ -1222,6 +1262,12 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_reset_drh (client, payload);
 	case REQUEST_SET_FAN_MODE:
 		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_set_fan_mode (client, payload);
+	case REQUEST_START_DRC_PAIRING:
+		return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : handle_start_drc_pairing (client, payload);
+	case REQUEST_STOP_DRC_PAIRING:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_stop_drc_pairing (client);
+	case REQUEST_DRC_PAIRING_STATUS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_drc_pairing_status (client);
 	case REQUEST_POWER_OFF:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
 	case REQUEST_CPU_TIMES:
