@@ -56,6 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The desktop app opened History on Sessions when it was last closed on Crashes or Console archive,
   while the page switch showed the saved page.
+- `scripts/build-mochapayload.sh` builds on Linux distributions whose programs load through `/lib64`,
+  such as Arch, when `bwrap` is installed.
 
 ## [0.4.0] - 2026-12-02
 
