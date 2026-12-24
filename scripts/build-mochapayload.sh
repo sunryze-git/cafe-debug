@@ -99,7 +99,7 @@ cp "$agent_work/agent_blob.h" "$agent_work/agent_layout.h" "$work/source/"
 libdirs="\$(PORTLIBS) \$(WUT_ROOT) $prefix"
 if command -v bwrap >/dev/null; then
     bwrap --tmpfs / --dev /dev --proc /proc --ro-bind /nix /nix --ro-bind /etc /etc --ro-bind /run /run \
-        --ro-bind /bin /bin --ro-bind /usr /usr --bind /tmp /tmp --bind /home /home --bind "$work" /project \
+        --ro-bind /bin /bin --ro-bind /usr /usr --ro-bind-try /lib64 /lib64 --bind /tmp /tmp --bind /home /home --bind "$work" /project \
         make -C /project LIBDIRS="$libdirs"
 elif [ -d /project ] && [ -w /project ]; then
     # Containers without bwrap provide /project themselves
