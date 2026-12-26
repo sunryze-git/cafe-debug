@@ -546,7 +546,10 @@ static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 	crash_number++;
 	for (;;) {
 		poll (ring);
-		if (count_faults (&fault) || screen_replaced (surfaces))
+		int changed = count_faults (&fault);
+		if (changed)
+			publish_fault (ring, &fault);
+		if (changed || screen_replaced (surfaces))
 			draw_fault (&fault, surfaces);
 	}
 }

@@ -126,7 +126,7 @@ switch's log screen and a display trace. On the first one it:
    without asking IOS-BSP, which may be the process that stopped. A running program puts its own tiled
    buffers on the display controllers every frame, which show as garbage in the linear mode of the screen;
 3. silences the audio and draws the screen. The first thread found is shown, with a count of the others
-   that is kept up to date;
+   that is kept up to date, also in the text `CrashReport` returns;
 4. draws again when a display controller shows another buffer, from a flip the GPU still had queued, checked
    every 250 ms;
 5. handles POWER and EJECT as after a PowerPC crash, for good, but without waiting for stored logs.

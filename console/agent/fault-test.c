@@ -265,7 +265,7 @@ void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultRep
 
 uint32_t write_fault_text (const FaultReport *report, char *out)
 {
-	return sprintf (out, "fault in %u\n", report->thread);
+	return sprintf (out, "fault in %u, stopped %u\n", report->thread, report->stopped);
 }
 
 static void hook_handler (uint32_t i)
@@ -411,7 +411,7 @@ static void one_fault (void)
 	/* The fault's sp, not the last system call's at 0xa4 */
 	assert (drawn.registers[FAULT_SP] == 0xdead1138);
 	assert (drawn.registers[FAULT_R0] == 0xdead1104 && drawn.registers[FAULT_R0 + 12] == 0xdead1134);
-	static const char text[] = "the last linefault in 17\n";
+	static const char text[] = "the last linefault in 17, stopped 1\n";
 	uint32_t length = sizeof text - 1;
 	assert (block.text_length >= length && !memcmp (block.text + block.text_length - length, text, length));
 
@@ -490,6 +490,10 @@ static void several_faults (void)
 	run_for (SHOWN_US, SETTLE_US + 2 * POLL_US, stop_usb);
 	assert (!strcmp (events, "BHADDDD"));
 	assert (drawn.thread == 9 && drawn.stopped == 3 && crash_number == 1);
+	/* The PC's copy has the new count too */
+	static const char text[] = "fault in 9, stopped 3\n";
+	uint32_t length = sizeof text - 1;
+	assert (block.text_length >= length && !memcmp (block.text + block.text_length - length, text, length));
 }
 
 static void fault_in_fs (void)
