@@ -66,6 +66,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The crash screen is drawn once. It was drawn again a few seconds later, when IOSU logged its count of
   crashes, although the count is only in the PC's crash report.
 
+### Removed
+
+- `cafe-debug display trace` and its `DisplayTrace` request. It recorded the display controllers during a title
+  switch, to find out where root draws its splash. Removing it frees 9 KB of the agent's 128 KB.
+
 ### Fixed
 
 - The desktop app opened History on Sessions when it was last closed on Crashes or Console archive,

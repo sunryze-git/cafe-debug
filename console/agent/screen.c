@@ -26,7 +26,6 @@
 enum {
 	GRPH_ENABLE = 0x6100,
 	GRPH_CONTROL = 0x6104,
-	GRPH_SWAP_CONTROL = 0x610c,
 	GRPH_PRIMARY_SURFACE_ADDRESS = 0x6110,
 	GRPH_PITCH = 0x6120,
 	GRPH_X_END = 0x6134,
@@ -81,7 +80,7 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 
 /* The priority and flag of the toolkit's other thread (toolkit.cpp) */
 /* Root's splash buffers, the TV's at 0x17500000 and the GamePad's at 0x178c0000, measured during a title
- * switch (docs/protocol.md, "Display trace"); the server's write table holds the same range */
+ * switch; the server's write table holds the same range */
 #define SPLASH_START 0x17500000
 #define SPLASH_END 0x17a64000
 /* The memory between the two, where a crash screen puts what it reads from the console's font: the PowerPC has
@@ -93,11 +92,6 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define TRANSITION_STEPS 750
 #define REDRAW_STEPS 5
 #define LOG_TEXT 0x1800
-/* A display trace samples both display controllers every 5 ms for 8 s */
-#define TRACE_STEP_US 5000
-#define TRACE_STEPS 1600
-/* A trace looks for stopped IOSU threads less often, to keep its timing */
-#define TRACE_FAULT_STEPS 8
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
@@ -128,9 +122,6 @@ static void silence_audio (void)
 Block block;
 volatile uint32_t crash_number;
 volatile uint32_t text_revision;
-DisplayTrace display_trace;
-volatile uint32_t trace_revision;
-volatile uint32_t trace_armed;
 /* Only the screen thread uses these: the transition screen's text is done with before a crash is parsed */
 static union {
 	CrashReport report;
@@ -409,51 +400,6 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 	}
 }
 
-static const uint32_t trace_registers[TRACE_REGISTERS - 1] = {
-	GRPH_ENABLE,
-	GRPH_CONTROL,
-	GRPH_SWAP_CONTROL,
-	GRPH_PRIMARY_SURFACE_ADDRESS,
-	GRPH_PITCH,
-};
-
-static void sample_heads (uint32_t heads[2][TRACE_REGISTERS])
-{
-	for (uint32_t head = 0; head < 2; head++) {
-		uint32_t offset = head ? D2_OFFSET : 0;
-		for (uint32_t i = 0; i < TRACE_REGISTERS - 1; i++)
-			heads[head][i] = gpu_read (trace_registers[i] + offset);
-		heads[head][TRACE_REGISTERS - 1] = gpu_read (GRPH_X_END + offset) << 16
-						   | (gpu_read (GRPH_Y_END + offset) & 0xffff);
-	}
-}
-
-/* The last line written before end, without its line break, cut to its last TRACE_LINE - 1 characters */
-static void last_line (const volatile SyslogRing *ring, uint32_t end, char *out)
-{
-	uint32_t p = end + ring->capacity;
-	uint32_t floor = p - ring->capacity;
-	while (p > floor && (ring_at (ring, p - 1) == '\n' || ring_at (ring, p - 1) == '\r'))
-		p--;
-	uint32_t start = p;
-	while (start > floor && p - start < TRACE_LINE - 1 && ring_at (ring, start - 1) != '\n')
-		start--;
-	uint32_t length = p - start;
-	for (uint32_t i = 0; i < length; i++)
-		out[i] = ring_at (ring, start + i);
-	for (uint32_t i = length; i < TRACE_LINE; i++)
-		out[i] = 0;
-}
-
-static int heads_differ (uint32_t a[2][TRACE_REGISTERS], uint32_t b[2][TRACE_REGISTERS])
-{
-	for (uint32_t head = 0; head < 2; head++)
-		for (uint32_t i = 0; i < TRACE_REGISTERS; i++)
-			if (a[head][i] != b[head][i])
-				return 1;
-	return 0;
-}
-
 /* Whether a title switch began in what was written since seen */
 static int switch_started (const volatile SyslogRing *ring, uint32_t seen, uint32_t now)
 {
@@ -501,45 +447,6 @@ static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
 		}
 		mcp_usleep (TRANSITION_STEP_US);
 	}
-	return seen;
-}
-
-/* Records each change of the display controllers for TRACE_STEPS, and stops early at a crash or IOSU fault. Returns the
- * ring position read up to, which stays before a crash's marker so that the caller still sees it. */
-static uint32_t trace_display (const volatile SyslogRing *ring, uint32_t seen)
-{
-	uint32_t heads[2][TRACE_REGISTERS], previous[2][TRACE_REGISTERS];
-	trace_revision++;
-	compiler_barrier ();
-	display_trace.count = 0;
-	for (uint32_t step = 0; step < TRACE_STEPS; step++) {
-		if (!(step % TRACE_FAULT_STEPS) && fault_seen ())
-			break;
-		sample_heads (heads);
-		uint32_t now = ring->write_offset;
-		if ((step == 0 || heads_differ (heads, previous)) && display_trace.count < TRACE_RECORDS) {
-			TraceRecord *record = &display_trace.records[display_trace.count];
-			record->step = step;
-			record->ring_offset = now;
-			for (uint32_t head = 0; head < 2; head++)
-				for (uint32_t i = 0; i < TRACE_REGISTERS; i++)
-					record->heads[head][i] = heads[head][i];
-			last_line (ring, now, record->line);
-			compiler_barrier ();
-			display_trace.count++;
-		}
-		for (uint32_t head = 0; head < 2; head++)
-			for (uint32_t i = 0; i < TRACE_REGISTERS; i++)
-				previous[head][i] = heads[head][i];
-		if (now != seen) {
-			if (text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1))
-				break;
-			seen = now;
-		}
-		mcp_usleep (TRACE_STEP_US);
-	}
-	compiler_barrier ();
-	trace_revision++;
 	return seen;
 }
 
@@ -664,14 +571,8 @@ static void watch (const volatile SyslogRing *ring, uint32_t seen)
 		if (now == seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
-		if (!crashed && (trace_armed || config_enabled (CONFIG_TITLE_SWITCH_LOG))
-		    && switch_started (ring, seen, now)) {
-			if (trace_armed) {
-				trace_armed = 0;
-				seen = trace_display (ring, now);
-			} else {
-				seen = show_transition (ring, now);
-			}
+		if (!crashed && config_enabled (CONFIG_TITLE_SWITCH_LOG) && switch_started (ring, seen, now)) {
+			seen = show_transition (ring, now);
 			continue;
 		}
 		seen = now;

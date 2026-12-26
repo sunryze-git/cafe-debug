@@ -71,7 +71,7 @@ initialized data.
   audio outputs and handles POWER and EJECT, but draws nothing.
 - `crash_led = off`: the LED thread reports state 4 (disabled) after a crash and leaves the LED alone.
   Previews before a crash still work.
-- `title_switch_log = off`: the screen thread ignores title switches, unless a display trace is armed.
+- `title_switch_log = off`: the screen thread ignores title switches.
 - `iosu_fault_screen = on`: see [IOSU faults](#iosu-faults).
 
 ## Threads
@@ -143,7 +143,7 @@ the thread goes to state 6 and the mask decides. If its bit is set, the kernel p
 about a bad stack. These instructions too must be the kernel's own, or the setting has no effect.
 
 It then looks through the kernel's 180 thread contexts for state 6 every 50 ms, and also during a title
-switch's log screen and a display trace. On the first one it:
+switch's log screen. On the first one it:
 
 1. ends MCP's heartbeat thread, which would store the logs through IOS-FS about 5 s after the PowerPC stops;
 2. halts the PowerPC by clearing bits `0x210` of `HW_RSTCTRL`, the same write IOS-BSP makes for MCP, but
@@ -187,11 +187,7 @@ system log's newest lines over root's splash, on each of the TV and the GamePad 
 new title takes the screen. It draws only into a linear buffer that lies wholly inside root's splash
 buffers (`0x17500000..0x17a64000`), checks the display controllers every 20 ms for up to 15 s, redraws
 at most every 100 ms when there is new text, and stops at a crash so the crash screen follows. The chime
-still plays: it is root's transition audio. When a trace is armed, that switch is traced instead.
-
-When armed by `DisplayTrace`, the screen thread records the display controllers' registers through the
-next title switch (see [protocol.md](../../docs/protocol.md#display-trace)). It reads them through the
-same indirect GPU register access as the crash screen, from the same thread.
+still plays: it is root's transition audio.
 
 `CpuTimes` reads the idle contexts that Cafe OS keeps in coreinit's data for each PowerPC core, three in
 a row tagged `iDlEcNtX`. The agent looks at the address they have in the coreinit it was developed

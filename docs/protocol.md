@@ -53,9 +53,10 @@ length followed by that many bytes, with no terminator.
 | `0x14` RemoveSd | path | `0x94` | `u32` status |
 | `0x15` RenameSd | old path, new path | `0x95` | `u32` status |
 | `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
-| `0x17` DisplayTrace | `u32` action: 0 reads the last trace, any other value arms a trace of the next title switch | `0x97` | `u32` revision, `u32` count (0 when arming, at most 64), count records of 120 bytes, `u32` revision again (see [Display trace](#display-trace)) |
 | `0x18` ResetDrh | `u32` mode: 1 release, 3 hold, 4 reset | `0x98` | `i32` status (see [DRH reset](#drh-reset)) |
 | `0x19` SetFanMode | `u32` value, 0 or 1 | `0x99` | `i32` status (see [Fan control](#fan-control)) |
+
+Type `0x17` was DisplayTrace in 0.3.0 and 0.4.0 and is not reused.
 
 Messages the agent sends without a request:
 
@@ -112,7 +113,7 @@ rejects truncated replies, wrong counts, empty or reversed ranges and unknown me
 
 `WriteMemory` has its own table: the PowerPC application area, `0x50000000..0x90000000`, and root's
 splash buffers, `0x17500000..0x17a64000` (TV at `0x17500000`, GamePad at `0x178c0000`, measured during a
-title switch; see [Display trace](#display-trace)). MCP's stores there were measured to work on
+title switch). MCP's stores there were measured to work on
 2026-11-27. The whole `[address, address + length)` must lie inside it, the address must
 be 4-byte aligned and the length 4 to 64 bytes in whole words; anything else is answered with status 1.
 A payload whose size does not match its length field is answered with error 2.
@@ -122,22 +123,6 @@ then invalidates the lines and reads the range back into the reply. The PowerPC'
 touched, so a PowerPC core can keep using a stale cached copy of the line until it is evicted. The
 read-back shows what IOSU sees, not proof that the program sees the new bytes. The client refuses a
 write of the wrong shape before sending it.
-
-### Display trace
-
-`DisplayTrace` records what the display controllers do during a title switch. Once armed, the agent waits
-for the next `KiPrepareTitleAsync` line in the system log. Then for 8 s it reads these registers of the
-TV's (D1) and the GamePad's (D2) controller every 5 ms: GRPH enable (`0x6100`), control (`0x6104`), swap
-control (`0x610c`), primary surface address (`0x6110`), pitch (`0x6120`) and X/Y end (`0x6134`,
-`0x6138`). It keeps a record whenever one of them changed, at most 64, and stops early when a crash
-starts so that the crash screen follows as usual. One arm records one switch. When not armed it reads no
-display register.
-
-A record is `u32` step (5 ms each since the switch's first line), `u32` system log ring offset, 6 `u32`
-registers for the TV then 6 for the GamePad (enable, control, swap control, surface address, pitch, and
-X end << 16 | Y end), and the system log line written before the change, zero-padded to 64 bytes. The
-revision is odd while a trace records. The two revision words differ when a new trace started while the
-reply was sent.
 
 ### Finding threads
 
