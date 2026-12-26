@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Renders the crash screen for saved syslog text into build/preview/: <name>-1080.png, <name>-720.png and
-# <name>-480.png for each input, after running the demangler test
+# <name>-480.png for each input, after running the demangler test. --fault or --panic renders the
+# screen of a made-up IOSU fault or panic into iosu-fault-*.png or iosu-panic-*.png instead.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,11 +15,19 @@ gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/demangle-test" "$agent/demangle-test.
 "$work/demangle-test"
 gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/preview" "$agent/preview.c" "$agent/render.c" "$agent/demangle.c"
 
+mode=()
+if [ "${1:-}" = --fault ] || [ "${1:-}" = --panic ]; then
+    mode=("$1")
+    set -- "iosu-${1#--}"
+    : > "$work/empty.txt"
+fi
+
 for text in "$@"; do
     name=$work/$(basename "${text%.*}")
+    [ ${#mode[@]} = 0 ] || text=$work/empty.txt
     for size in "1920 1080" "1280 720" "854 480"; do
         set -- $size
-        "$work/preview" "$fonts" "$text" "$1" "$2" "$work/out.ppm"
+        "$work/preview" "${mode[@]}" "$fonts" "$text" "$1" "$2" "$work/out.ppm"
         python3 -I "$agent/png.py" "$work/out.ppm" "$name-$2.png"
     done
 done

@@ -26,7 +26,7 @@ void led_test_usleep (uint32_t duration);
 #include "led.c"
 
 volatile uint32_t crash_number;
-volatile uint32_t config_disabled;
+volatile uint32_t config_changed;
 
 static jmp_buf stopped;
 static uint8_t registers[256];
@@ -125,8 +125,18 @@ int led_test_ioctl (int device, uint32_t command, const void *input, uint32_t in
 	return 0;
 }
 
+/* The LED thread checks the screen thread before each of its sleeps */
+static int screen_checked;
+
+void fault_check_screen_thread (void)
+{
+	screen_checked = 1;
+}
+
 void led_test_usleep (uint32_t duration)
 {
+	assert (screen_checked || duration == STATUS_RETRY_US);
+	screen_checked = 0;
 	if (finish_publication && duration == STATUS_RETRY_US) {
 		finish_publication = 0;
 		pulse_revision++;
@@ -510,12 +520,12 @@ int main (void)
 	manual_checks ();
 	/* With crash_led off, a crash leaves the LED alone and reports it disabled */
 	reset ();
-	config_disabled = CONFIG_CRASH_LED;
+	config_changed = CONFIG_CRASH_LED;
 	in_crash_test = 1;
 	if (setjmp (stopped) == 0)
 		led_run (0);
 	assert (led_state == LED_DISABLED && write_count == 0 && read_count == 0 && alloc_count == 0);
-	config_disabled = 0;
+	config_changed = 0;
 
 	puts ("BSP NotificationLED protocol, timed, held and restored pulse and recovery checks passed");
 	return 0;

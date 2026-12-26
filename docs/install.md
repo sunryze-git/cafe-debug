@@ -74,7 +74,7 @@ console ([step 2](#2-set-up-the-sd-card)) or install from the SD card zip.
 ## Agent settings
 
 The agent reads `wiiu/cafe-debug/agent.cfg` on the SD card when the console boots. Without the file,
-every feature is on. To turn one off, create the file with any of these lines:
+every feature is on except `iosu_fault_screen`. To change one, create the file with any of these lines:
 
 ```ini
 # Draw the crash report on the TV and the GamePad after a crash
@@ -83,11 +83,45 @@ crash_screen = off
 crash_led = off
 # Show the system log during title switches
 title_switch_log = off
+# Show a crash screen when a process of IOSU itself faults or panics (off by default, see below)
+iosu_fault_screen = on
 ```
 
 Each value is `on` or `off`. Lines starting with `#` are comments, and the agent skips keys and values
 it doesn't know. Changes take effect at the next boot. With `crash_screen = off` the crash report still
 reaches the PC, and POWER and EJECT still turn the console off and restart it.
+
+### IOSU fault screen
+
+IOSU is the operating system on the console's ARM processor, and the agent runs inside it. By default,
+a bad memory access or illegal instruction in any IOSU process makes IOSU panic and the console
+restarts, or freeze until you hold POWER if the console boots through Stroopwafel. So does a process that
+panics on purpose, by calling `IOS_Panic`. With `iosu_fault_screen = on`, only the thread that faulted or
+panicked stops. The agent then stops the running program, silences the sound and shows the IOSU process, the thread, its registers and
+a panic's message on the TV and the GamePad.
+When a process's system call faults inside the IOSU kernel, the screen says "in the kernel". The kernel may have
+stopped halfway through a change to its own data, so the rest of IOSU is less reliable than after other faults.
+POWER turns the console off and EJECT restarts it. There is no way to continue.
+
+With Stroopwafel, the setting also makes panics of the IOSU kernel restart the console again instead of freezing it.
+The message is then at the start of the next boot's system log.
+
+On a console, a bad read, a bad jump and a call of `IOS_Panic` in IOS-MCP have been tested. Faults and panics
+in other processes, illegal instructions and `swi` instructions have not. It is off by default because the rest of IOSU keeps running
+after the fault, where a panic would have stopped everything. Turn it on for debugging IOSU, not for everyday use.
+
+It cannot show:
+
+- a panic of the IOSU kernel itself, such as for a damaged heap, a thread that overran its stack or a memory
+  protection violation. The console restarts;
+- a fault that takes down something the agent needs. If the agent's own screen thread faults, IOSU panics
+  as without the setting;
+- the kind of fault and the address it was about, unless it was an illegal instruction. IOSU only keeps
+  the registers;
+- an IOSU fault after a PowerPC crash. The PowerPC's crash screen stays.
+
+If the setting has no effect, look for `cafe-debug: IOSU fault screen` in the system log after a boot. The
+agent leaves IOSU alone when its kernel does not look as expected, and says so there.
 
 ## Aroma updates
 

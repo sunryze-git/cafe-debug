@@ -1,6 +1,6 @@
-/* Renders the crash screen on the PC: preview [--log] <fonts.bin> <syslog text> <width> <height> <out.ppm>.
+/* Renders the crash screen on the PC: preview [--log|--fault|--panic] <fonts.bin> <syslog text> <width> <height> <out.ppm>.
  * Like the agent, it parses only the last REPORT_TEXT bytes of the text. --log renders the transition
- * screen's log instead. */
+ * screen's log instead, and --fault and --panic the screen of a made-up fault or panic in IOS-FS, without using the text. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,12 +28,14 @@ static void *read_file (const char *path, long *size)
 int main (int argc, char **argv)
 {
 	int log = argc == 7 && !strcmp (argv[1], "--log");
-	if (log) {
+	int fault = argc == 7 && !strcmp (argv[1], "--fault");
+	int panic = argc == 7 && !strcmp (argv[1], "--panic");
+	if (log || fault || panic) {
 		argv++;
 		argc--;
 	}
 	if (argc != 6) {
-		fprintf (stderr, "usage: %s [--log] fonts.bin syslog.txt width height out.ppm\n", argv[0]);
+		fprintf (stderr, "usage: %s [--log|--fault|--panic] fonts.bin syslog.txt width height out.ppm\n", argv[0]);
 		return 1;
 	}
 	long font_size, text_size;
@@ -51,6 +53,21 @@ int main (int argc, char **argv)
 
 	if (log) {
 		draw_log_screen (&canvas, fonts, text, text_size);
+	} else if (fault || panic) {
+		static FaultReport report = {
+			.process = 5,
+			.thread = 42,
+			.registers = { 0x107f1a2c, 0x107f19f8, 0x1083e2d8, 0x00000000, 0x0505a000, 0x00000200, 0x00000200,
+				       0x10834120, 0x00000000, 0x1083e340, 0x00000005, 0x10835a00, 0x00000001, 0x11f01000,
+				       0x1083e30c, 0x1083e2f0 },
+			.stopped = 3,
+		};
+		if (panic) {
+			report.panicked = 1;
+			strcpy (report.message, "FSA: made-up panic at line 1234 of a source file with a rather long name, "
+						"to show how the message wraps on each screen");
+		}
+		draw_fault_screen (&canvas, fonts, &report);
 	} else {
 		static CrashReport report;
 		parse_report (text, text_size, &report);

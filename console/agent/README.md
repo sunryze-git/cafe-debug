@@ -39,6 +39,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `agent.ld` | Links the agent at `0x05120000` and reserves its stacks: 8 KiB for the screen thread, 8 KiB for the server thread, 4 KiB for the LED thread |
 | `mcp.h` | MCP's functions and IOSU system call stubs used by the agent (threads, shared heap, device calls, cache maintenance, shutdown, kernel commands) |
 | `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER and EJECT after a crash. Starts the server and LED threads |
+| `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, makes `IOS_Panic` respect it, finds the threads that a fault or panic stopped in the kernel's thread table and reads their registers |
 | `block.h` | The crash text (up to 12 KiB) and parsed report shared by the screen and server threads |
 | `render.c`, `render.h` | The crash screen: parses the report and draws it into a 32-bit pixel canvas. Free of console calls, so it also runs on the PC (`preview.c`) |
 | `demangle.c`, `demangle.h` | Readable names for Itanium and CodeWarrior C++ symbols, for the host builds |
@@ -50,7 +51,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `fsa.c`, `fsa.h` | Read-only files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
 | `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp`, and the DRH reset and fan writes |
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
-| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash screen, crash LED and title switch log are off |
+| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash screen, crash LED and title switch log are off, and whether the IOSU fault screen is on |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |
 | `bin2h.cmake` | Turns a binary file into a C array, for the fonts and for embedding the agent |
 | `preview.c`, `png.py` | Host tool that renders the crash screen for saved log text (`scripts/preview-crash-screen.sh`) |
@@ -61,14 +62,16 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 The server thread reads `/wiiu/cafe-debug/agent.cfg` from the SD card once when it starts, before it
 listens ([install.md](../../docs/install.md#agent-settings)). It retries `/dev/fsa` for up to 10 s in
 case it is not up yet, and mounts the card as for file requests. A missing file, key or value leaves
-the feature on. The result is `config_disabled`, a set of features in `.bss`, so it starts as
-everything on, as the link has no initialized data.
+the feature at its default: on, except for `iosu_fault_screen`. The result is `config_changed`, the set of
+features that differ from their default. It is in `.bss`, so it starts as every default, as the link has no
+initialized data.
 
 - `crash_screen = off`: the screen thread still copies and parses the crash text for the PC, silences the
   audio outputs and handles POWER and EJECT, but draws nothing.
 - `crash_led = off`: the LED thread reports state 4 (disabled) after a crash and leaves the LED alone.
   Previews before a crash still work.
 - `title_switch_log = off`: the screen thread ignores title switches, unless a display trace is armed.
+- `iosu_fault_screen = on`: see [IOSU faults](#iosu-faults).
 
 ## Threads
 
@@ -92,6 +95,64 @@ are checked. A press counts only after MCP logs "MCP: Finished storing current l
 reaches `/vol/system/logs` first, or 15 seconds after the crash screen if that line never comes. When the
 thread sees the crash it reads the flag once and discards it, so a press from before the crash does not
 count. The flag is not read before a crash, so MCP keeps its events while Cafe OS runs.
+
+### IOSU faults
+
+The IOSU kernel's handlers for data aborts (`0x0812a1ac`), instruction fetch aborts (`0x0812a134`), illegal
+instructions (`0x08129e50`), bad stacks at a system call (`0x08129df8`) and `swi` instructions
+(`0x08129d80`, "sysProt IOI Fault"; IOSU's system calls are illegal instructions instead) panic when the bit of
+the thread's process is set in the mask at `0x081430c4`, which is `0xffffffff` at boot. Otherwise they leave
+the thread in state 6 and run the next one. A `swi` whose last halfword is `0xdfab` is no fault and returns.
+With `iosu_fault_screen = on`, the screen thread clears the bits of processes 1 to 13, once, after checking
+that the mask still has its boot value and that its own thread is where it expects it in the thread table. It
+logs the result. If a check fails it changes nothing.
+
+Stroopwafel overwrites the first three instructions of the first three handlers, and three in the kernel's
+panic at `0x08129aa0`, with a jump to its own code (`wafel_core/source/main.c`). That prints to a debug port
+and loops forever in the kernel, before the mask is read, so a fault or panic freezes all of IOSU. The screen
+thread first puts the kernel's instructions back. It accepts only those or that jump; with anything else there,
+the setting has no effect. A panic of the kernel itself then restarts the console, as `SetPanicBehavior(1)` asks.
+
+`IOS_Panic` (system call `0x73`, `0x08129ce0`) never reads the mask: it copies the message to the thread's kernel
+stack and calls the kernel's panic. Before it clears the mask bits, the screen thread replaces the six
+instructions from `0x08129d5c` that end it. They now turn interrupts off, store the copy's address in
+the thread's context, and go on at `0x0812de58`, where the kernel handles a bad stack at a system call:
+the thread goes to state 6 and the mask decides. If its bit is set, the kernel panics, but with its message
+about a bad stack. These instructions too must be the kernel's own, or the setting has no effect.
+
+It then looks through the kernel's 180 thread contexts for state 6 every 50 ms, and also during a title
+switch's log screen and a display trace. On the first one it:
+
+1. ends MCP's heartbeat thread, which would store the logs through IOS-FS about 5 s after the PowerPC stops;
+2. halts the PowerPC by clearing bits `0x210` of `HW_RSTCTRL`, the same write IOS-BSP makes for MCP, but
+   without asking IOS-BSP, which may be the process that stopped. A running program puts its own tiled
+   buffers on the display controllers every frame, which show as garbage in the linear mode of the screen;
+3. silences the audio and draws the screen. The first thread found is shown, with a count of the others
+   that is kept up to date, also in the text `CrashReport` returns;
+4. draws again when a display controller shows another buffer, from a flip the GPU still had queued, checked
+   every 250 ms;
+5. handles POWER and EJECT as after a PowerPC crash, for good, but without waiting for stored logs.
+
+Nothing on this path opens a file or waits for IOS-FS. When a thread of IOS-BSP has stopped,
+the buttons cannot be read, so the screen says to hold POWER. The LED thread checks on the screen thread
+and panics IOSU if that one has stopped, after putting `IOS_Panic` and the mask back.
+
+What is in a stopped thread's context (read in the kernel's code; a data abort and a fetch abort in MCP were measured):
+
+- `pc` is the processor's return address, not corrected: 8 bytes past the instruction for a data abort,
+  4 for a fetch abort, 4 or 2 (Thumb) for an illegal instruction or `swi`.
+- `sp` is at `+0x38`. The word at `+0xa4`, which the kernel's panic message prints as `sp`, is from the
+  thread's last system call.
+- An abort inside the kernel during a system call takes the same path, as system calls run on the thread's
+  kernel stack in the mode whose `sp` and `lr` the vectors save. `pc`, `sp` and `lr` are then the kernel's.
+  The screen says "in the kernel" when `pc` is in the kernel's code, `0x08120000` to `0x08135000`.
+- The fault's kind, status and address are not kept. An illegal instruction can still be told: its handler
+  leaves the system call pattern `0xe7f000f0` in r8, and the thread's own registers in the copy at `+0x6c`.
+- After a bad stack at a system call, the registers are from before the call.
+- After `IOS_Panic`, the status register at `+0x00` is the address `0x94` below the top of the thread's kernel
+  stack (`+0xb0`), which is how the agent recognizes one. The message is there, at most 127 characters, or empty if the kernel could not read it. The
+  registers of the call are in the copy at `+0x6c`.
+- The agent never follows an address from a stopped thread, since the kernel faults on unmapped memory.
 
 ### Server
 

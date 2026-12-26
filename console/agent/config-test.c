@@ -1,4 +1,4 @@
-/* Host checks of agent.cfg: parsing, defaults for a missing file or key, and the retries of /dev/fsa. */
+/* Host checks of agent.cfg: parsing, defaults for a missing file or key, the setting that is off by default, and the retries of /dev/fsa. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,7 +78,7 @@ void shared_free (void *memory)
 
 static void load (const char *contents, int failures)
 {
-	config_disabled = 0;
+	config_changed = 0;
 	open_failures = failures;
 	opens = mounts = closes = frees = sleeps = 0;
 	file = contents;
@@ -104,15 +104,26 @@ int main (void)
 	assert (config_parse (again, strlen (again), CONFIG_CRASH_LED) == 0);
 	assert (parse ("crash_screen = offx\ncrash_screens = off\n = off\n") == 0);
 
+	/* iosu_fault_screen is off unless it is turned on */
+	assert (!config_enabled (CONFIG_IOSU_FAULT_SCREEN) && config_enabled (CONFIG_CRASH_SCREEN));
+	assert (parse ("iosu_fault_screen = off\niosu_fault_screen = yes\n") == 0);
+	assert (parse ("iosu_fault_screen = on\niosu_fault_screen = off\n") == 0);
+	load ("iosu_fault_screen = on\ncrash_led = off\n", 0);
+	assert (config_enabled (CONFIG_IOSU_FAULT_SCREEN) && config_enabled (CONFIG_CRASH_SCREEN));
+	assert (!config_enabled (CONFIG_CRASH_LED));
+	load ("iosu_fault_screen = on\n", OPEN_ATTEMPTS);
+	assert (!config_enabled (CONFIG_IOSU_FAULT_SCREEN));
+
 	load (0, 0);
-	assert (config_disabled == 0 && opens == 1 && mounts == 1 && closes == 1 && frees == 0);
+	assert (!config_enabled (CONFIG_IOSU_FAULT_SCREEN));
+	assert (config_changed == 0 && opens == 1 && mounts == 1 && closes == 1 && frees == 0);
 
 	load ("crash_led = off\n", 3);
-	assert (config_disabled == CONFIG_CRASH_LED);
+	assert (config_changed == CONFIG_CRASH_LED);
 	assert (opens == 4 && sleeps == 3 && closes == 1 && frees == 1);
 
 	load ("crash_screen = off\n", OPEN_ATTEMPTS);
-	assert (config_disabled == 0 && opens == OPEN_ATTEMPTS && mounts == 0 && closes == 0);
+	assert (config_changed == 0 && opens == OPEN_ATTEMPTS && mounts == 0 && closes == 0);
 
 	puts ("config: ok");
 	return 0;

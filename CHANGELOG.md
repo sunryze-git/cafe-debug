@@ -22,6 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   **Settings** button or Ctrl+,.
 - The console picker has a **Back** button, also Esc, when opened from the app: it reconnects to the
   console it left, or returns to the app if that console was disconnected.
+- `iosu_fault_screen = on` in `agent.cfg` shows a crash screen on the TV and the GamePad when a process
+  of IOSU itself faults or calls `IOS_Panic`, where the console otherwise restarts, or freezes with
+  Stroopwafel. The program stops, and the screen has the process, thread, registers and the panic's
+  message. With Stroopwafel, panics of the IOSU kernel restart the console again too. Off by default;
+  see [what it cannot show](docs/install.md#iosu-fault-screen).
 
 ### Changed
 
@@ -51,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   blue accent.
 - Selecting a frame bar dims the others instead of drawing a thin border over the selected bar's
   colour.
+- The crash screen takes about a fifth of the processor work to draw.
 
 ### Fixed
 
@@ -58,6 +64,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   while the page switch showed the saved page.
 - `scripts/build-mochapayload.sh` builds on Linux distributions whose programs load through `/lib64`,
   such as Arch, when `bwrap` is installed.
+- The crash screen, the PC's crash report and the title switch's log screen keep the log written before
+  MCP's 256 KiB log buffer started over. A crash soon after that lost most of its log.
+- The crash screen skips a display that is off or has no usable buffer, instead of drawing to whatever
+  address its registers hold.
 
 ## [0.4.0] - 2026-12-02
 

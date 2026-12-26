@@ -101,8 +101,11 @@ static const Range writable_ranges[] = {
 static int listener;
 static uint32_t announced_crash;
 static uint8_t chunk[CHUNK_SIZE];
-static char report_text[REPORT_TEXT];
-static uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];
+/* Shared to fit the toolkit's region: the server answers one request at a time */
+static union {
+	char report_text[REPORT_TEXT];
+	uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];
+} large_reply;
 static char log_path[sizeof SYSTEM_LOGS + MAX_LOG_NAME];
 static uint8_t sd_list[SD_LIST_BUFFER];
 static uint8_t thread_reply[FIND_THREADS_HEADER + 4 * MAX_FIND_THREADS];
@@ -616,7 +619,7 @@ static uint32_t copy_report (uint32_t *number)
 		*number = crash_number;
 		uint32_t length = block.text_length < REPORT_TEXT ? block.text_length : REPORT_TEXT;
 		for (uint32_t i = 0; i < length; i++)
-			report_text[i] = block.text[i];
+			large_reply.report_text[i] = block.text[i];
 		compiler_barrier ();
 		if (text_revision == revision)
 			return length;
@@ -629,7 +632,7 @@ static int handle_crash_report (int client)
 	uint32_t length = copy_report (&number);
 	if (send_with_word (client, REPLY_CRASH_REPORT, number, length) < 0)
 		return -1;
-	return net_send_all (client, report_text, length);
+	return net_send_all (client, large_reply.report_text, length);
 }
 
 static int is_digit (uint8_t character)
@@ -1047,7 +1050,7 @@ static int handle_rename_sd (int client, const uint8_t *payload, uint32_t length
 	return send_with_word (client, REPLY_RENAME_SD, (uint32_t) status, 0);
 }
 
-/* Lists the regular files with a name log_name_allowed accepts into log_list after its count word.
+/* Lists the regular files with a name log_name_allowed accepts into large_reply.log_list after its count word.
  * The directory ending is the same failure as a broken read, so the entries read so far are kept. */
 static int list_system_logs (Fsa *fsa, uint32_t *count, uint32_t *used)
 {
@@ -1063,7 +1066,7 @@ static int list_system_logs (Fsa *fsa, uint32_t *count, uint32_t *used)
 		if ((fsa_stat_word (entry.stat, FSA_STAT_FLAGS) & FSA_FLAG_DIRECTORY)
 		    || !log_name_allowed ((const uint8_t *) entry.name, name_length))
 			continue;
-		*used += write_log_entry (log_list + 4 + *used, &entry, name_length);
+		*used += write_log_entry (large_reply.log_list + 4 + *used, &entry, name_length);
 		(*count)++;
 	}
 	fsa_close_directory (fsa, handle);
@@ -1084,10 +1087,10 @@ static int handle_list_system_logs (int client)
 		count = 0;
 		used = 0;
 	}
-	put_u32 (log_list, count);
+	put_u32 (large_reply.log_list, count);
 	if (send_with_word (client, REPLY_LIST_SYSTEM_LOGS, status, 4 + used) < 0)
 		return -1;
-	return net_send_all (client, log_list, 4 + used);
+	return net_send_all (client, large_reply.log_list, 4 + used);
 }
 
 static int send_log_status (int client, uint32_t status)

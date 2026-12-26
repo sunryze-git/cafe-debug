@@ -7,7 +7,7 @@
 #define OPEN_ATTEMPTS 10
 #define OPEN_RETRY_US 1000000
 
-volatile uint32_t config_disabled;
+volatile uint32_t config_changed;
 
 static char lower (char c)
 {
@@ -37,18 +37,18 @@ static int switch_value (const char *text, uint32_t length)
 	return -1;
 }
 
-static uint32_t parse_line (const char *line, uint32_t length, uint32_t disabled)
+static uint32_t parse_line (const char *line, uint32_t length, uint32_t changed)
 {
 	uint32_t start = 0;
 	while (start < length && is_space (line[start]))
 		start++;
 	if (start == length || line[start] == '#' || line[start] == ';')
-		return disabled;
+		return changed;
 	uint32_t equal = start;
 	while (equal < length && line[equal] != '=')
 		equal++;
 	if (equal == length)
-		return disabled;
+		return changed;
 	uint32_t key_end = equal;
 	while (key_end > start && is_space (line[key_end - 1]))
 		key_end--;
@@ -62,26 +62,28 @@ static uint32_t parse_line (const char *line, uint32_t length, uint32_t disabled
 	int on = switch_value (line + value, end - value);
 	const char *key = line + start;
 	uint32_t key_length = key_end - start;
-	uint32_t feature = equals (key, key_length, "crash_screen")       ? CONFIG_CRASH_SCREEN
-			   : equals (key, key_length, "crash_led")        ? CONFIG_CRASH_LED
-			   : equals (key, key_length, "title_switch_log") ? CONFIG_TITLE_SWITCH_LOG
-									  : 0;
+	uint32_t feature = equals (key, key_length, "crash_screen")        ? CONFIG_CRASH_SCREEN
+			   : equals (key, key_length, "crash_led")         ? CONFIG_CRASH_LED
+			   : equals (key, key_length, "title_switch_log")  ? CONFIG_TITLE_SWITCH_LOG
+			   : equals (key, key_length, "iosu_fault_screen") ? CONFIG_IOSU_FAULT_SCREEN
+									   : 0;
 	if (!feature || on < 0)
-		return disabled;
-	return on ? disabled & ~feature : disabled | feature;
+		return changed;
+	int by_default = !(feature & CONFIG_OFF_BY_DEFAULT);
+	return on == by_default ? changed & ~feature : changed | feature;
 }
 
-uint32_t config_parse (const char *text, uint32_t length, uint32_t disabled)
+uint32_t config_parse (const char *text, uint32_t length, uint32_t changed)
 {
 	uint32_t start = 0;
 	while (start < length) {
 		uint32_t end = start;
 		while (end < length && text[end] != '\n')
 			end++;
-		disabled = parse_line (text + start, end - start, disabled);
+		changed = parse_line (text + start, end - start, changed);
 		start = end + 1;
 	}
-	return disabled;
+	return changed;
 }
 
 static void read_config (Fsa *fsa)
@@ -92,7 +94,7 @@ static void read_config (Fsa *fsa)
 	char *text = shared_alloc (CONFIG_MAX);
 	int length = text ? fsa_read_file (fsa, text, CONFIG_MAX, handle) : 0;
 	if (length > 0)
-		config_disabled = config_parse (text, (uint32_t) length, config_disabled);
+		config_changed = config_parse (text, (uint32_t) length, config_changed);
 	if (text)
 		shared_free (text);
 	fsa_close_file (fsa, handle);

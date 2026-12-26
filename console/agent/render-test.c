@@ -63,9 +63,112 @@ static int check_log_screen (void)
 	return 0;
 }
 
+static uint32_t draw_fault (Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+{
+	memset (canvas->pixels, 0, canvas->pitch * canvas->height * 4);
+	draw_fault_screen (canvas, fonts, report);
+	uint32_t hash = 2166136261u;
+	for (uint32_t i = 0; i < canvas->pitch * canvas->height; i++)
+		hash = (hash ^ canvas->pixels[i]) * 16777619u;
+	return hash;
+}
+
+/* The IOSU fault screen: every value is on it at each display's size, the last register row included, and
+ * its log lines name the process and hold every register within FAULT_TEXT */
+static int check_fault_screen (void)
+{
+	static const uint32_t sizes[][2] = { { 1920, 1080 }, { 1280, 720 }, { 854, 480 } };
+	static Fonts fonts;
+	for (uint32_t i = 0; i < sizeof fonts.small; i++)
+		fonts.small[i] = i / 16 + 0x20;
+	for (uint32_t i = 0; i < sizeof fonts.large; i++)
+		fonts.large[i] = i / 64 + 0x20;
+	const FaultReport fault = { .process = 5, .thread = 42, .stopped = 1 };
+	for (uint32_t size = 0; size < 3; size++) {
+		Canvas canvas = { 0, 1920, sizes[size][0], sizes[size][1] };
+		canvas.pixels = malloc (canvas.pitch * canvas.height * 4);
+		uint32_t plain = draw_fault (&canvas, &fonts, &fault);
+		for (uint32_t i = 0; i < FAULT_REGISTERS + 7; i++) {
+			FaultReport other = fault;
+			if (i < FAULT_REGISTERS)
+				other.registers[i] = 1;
+			else if (i == FAULT_REGISTERS)
+				other.process = 14;
+			else if (i == FAULT_REGISTERS + 1)
+				other.stopped = 3;
+			else if (i == FAULT_REGISTERS + 2)
+				other.illegal = 1;
+			else if (i == FAULT_REGISTERS + 3)
+				other.agent_thread = "Cafe Debug's server thread";
+			else if (i == FAULT_REGISTERS + 4)
+				other.no_buttons = 1;
+			else if (i == FAULT_REGISTERS + 5)
+				other.in_kernel = 1;
+			else
+				other.panicked = 1;
+			if (draw_fault (&canvas, &fonts, &other) == plain) {
+				fprintf (stderr, "value %u is not on the %u line fault screen\n", i, canvas.height);
+				return 1;
+			}
+		}
+		/* The end of the longest panic message */
+		FaultReport panic = fault;
+		panic.panicked = 1;
+		memset (panic.message, 'x', PANIC_MESSAGE - 1);
+		plain = draw_fault (&canvas, &fonts, &panic);
+		panic.message[PANIC_MESSAGE - 2] = 'y';
+		if (draw_fault (&canvas, &fonts, &panic) == plain) {
+			fprintf (stderr, "a long message is cut on the %u line fault screen\n", canvas.height);
+			return 1;
+		}
+		free (canvas.pixels);
+	}
+
+	/* The longest report */
+	FaultReport longest = { .process = 11, .thread = 179, .illegal = 1, .instruction = 0xe2000000, .stopped = 180 };
+	longest.agent_thread = "Cafe Debug's server thread";
+	longest.in_kernel = 1;
+	for (uint32_t i = 0; i < FAULT_REGISTERS; i++)
+		longest.registers[i] = 0xf0000000 + i;
+	char text[FAULT_TEXT + 1];
+	uint32_t length = write_fault_text (&longest, text);
+	if (length > FAULT_TEXT)
+		return 1;
+	text[length] = 0;
+	static const char expected[] =
+		"\ncafe-debug: IOSU fault: IOS-NIM-BOSS thread 179 stopped in the kernel: illegal instruction at 0xe2000000, "
+		"pid 11, Cafe Debug's server thread, other stopped threads: 179\n"
+		"cafe-debug: pc f0000000 lr f0000001 sp f0000002 r0 f0000003\n"
+		"cafe-debug: r1 f0000004 r2 f0000005 r3 f0000006 r4 f0000007\n"
+		"cafe-debug: r5 f0000008 r6 f0000009 r7 f000000a r8 f000000b\n"
+		"cafe-debug: r9 f000000c r10 f000000d r11 f000000e r12 f000000f\n";
+	if (strcmp (text, expected)) {
+		fprintf (stderr, "unexpected fault text: %s\n", text);
+		return 1;
+	}
+
+	longest.illegal = longest.in_kernel = 0;
+	longest.panicked = 1;
+	memset (longest.message, 'x', PANIC_MESSAGE - 1);
+	length = write_fault_text (&longest, text);
+	if (length > FAULT_TEXT)
+		return 1;
+	text[length] = 0;
+	char panic[FAULT_TEXT + 1];
+	snprintf (panic, sizeof panic,
+		  "\ncafe-debug: IOSU panic: IOS-NIM-BOSS thread 179 panicked, pid 11, Cafe Debug's server thread, "
+		  "other stopped threads: 179\ncafe-debug: message: %s%s",
+		  longest.message, strstr (expected, "\ncafe-debug: pc"));
+	if (strcmp (text, panic)) {
+		fprintf (stderr, "unexpected panic text: %s\n", text);
+		return 1;
+	}
+	return 0;
+}
+
 int main (int argc, char **argv)
 {
-	if (check_log_screen ())
+	if (check_log_screen () || check_fault_screen ())
 		return 1;
 	char text[4096];
 	snprintf (text, sizeof text, "%s%s%s", memory_cause,
@@ -103,6 +206,6 @@ int main (int argc, char **argv)
 		if (result)
 			return result;
 	}
-	puts ("crash cause diagnostics and log screen passed");
+	puts ("crash cause diagnostics, log screen and IOSU fault screen passed");
 	return 0;
 }

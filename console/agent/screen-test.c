@@ -30,7 +30,7 @@ uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, u
 
 #include "screen.c"
 
-volatile uint32_t config_disabled;
+volatile uint32_t config_changed;
 static uint32_t crash_draws;
 
 static uint32_t shutdowns, shutdown_type, bsp_reads;
@@ -87,6 +87,7 @@ uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, u
 	uint32_t base = gpu_selected - head * D2_OFFSET;
 	if ((splash_heads & (1 << head)) && sleeps < splash_until_sleeps) {
 		switch (base) {
+		case GRPH_ENABLE: return 1;
 		case GRPH_CONTROL: return GRPH_CONTROL_LINEAR;
 		case GRPH_PRIMARY_SURFACE_ADDRESS: return splash_surface ? splash_surface : head ? 0x178c0000
 												 : SPLASH_START;
@@ -144,6 +145,36 @@ void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text
 	if (log_draws < 8)
 		log_heights[log_draws] = canvas->height;
 	log_draws++;
+}
+
+/* iosu_fault_screen is off here; fault-test.c covers it */
+int fault_watch (void)
+{
+	return 0;
+}
+
+FaultScan fault_scan (void)
+{
+	return (FaultScan) { 0, 0, 0 };
+}
+
+void fault_read (uint32_t context, FaultReport *report)
+{
+	(void) context, (void) report;
+	assert (0);
+}
+
+void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+{
+	(void) canvas, (void) fonts, (void) report;
+	assert (0);
+}
+
+uint32_t write_fault_text (const FaultReport *report, char *out)
+{
+	(void) report, (void) out;
+	assert (0);
+	return 0;
 }
 
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
@@ -285,6 +316,20 @@ int main (void)
 	poll (&ring);
 	assert (shutdown_type == 1);
 
+	/* The copied text goes back past the ring's start once it has wrapped, and never into what was not written */
+	char copied[CAPACITY];
+	memset (data, 0, sizeof data);
+	ring.write_offset = 0;
+	append ("first\n");
+	assert (copy_text (&ring, ring.write_offset, copied, 32) == 6 && !memcmp (copied, "first\n", 6));
+	while (ring.write_offset != CAPACITY - 4)
+		append (".");
+	append ("older\n");
+	assert (ring.write_offset == 2);
+	assert (copy_text (&ring, ring.write_offset, copied, 8) == 8 && !memcmp (copied, "..older\n", 8));
+	assert (copy_text (&ring, ring.write_offset, copied, CAPACITY) == CAPACITY && copied[0] == 'r');
+	assert (!memcmp (copied + CAPACITY - 8, "..older\n", 8));
+
 	/* A switch is seen in the new text only */
 	crash_number = 0;
 	uint32_t from = ring.write_offset;
@@ -378,13 +423,15 @@ int main (void)
 
 	/* With crash_screen off the report is still copied for the PC, but nothing is drawn */
 	crash_draws = 0;
+	splash_heads = 3;
 	uint32_t revision_before = text_revision;
 	show_report (&ring);
 	assert (crash_draws == 2 && text_revision == revision_before + 2);
-	config_disabled = CONFIG_CRASH_SCREEN;
+	config_changed = CONFIG_CRASH_SCREEN;
 	show_report (&ring);
 	assert (crash_draws == 2 && text_revision == revision_before + 4 && block.text_length > 0);
-	config_disabled = 0;
+	config_changed = 0;
+	splash_heads = 0;
 
 	puts ("display trace: armed start, change records, early stop at a crash passed");
 	puts ("transition screen: splash-only drawing, redraws, title and crash endings passed");

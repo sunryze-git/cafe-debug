@@ -20,6 +20,13 @@
 #define SYSCALL_KERNEL_COMMAND 0x81
 
 #define mcp_usleep ((void (*) (uint32_t)) 0x050564e4)
+/* Writes to the system log. MCP's printf at 0x05055438 only leads here when MochaPayload boots without
+ * Stroopwafel. */
+#define mcp_printf ((int (*) (const char *, ...)) 0x0503dcf8)
+/* Formats its message for the system log and panics IOSU */
+#define mcp_panic ((void (*) (const char *, ...)) 0x05056c2c)
+/* Ends MCP's thread that watches the PowerPC's heartbeat, as MCP does when it stops the PowerPC. Thumb code. */
+#define mcp_stop_heartbeat ((int (*) (void)) 0x050202b9)
 #define create_thread ((int (*) (int (*) (void *), void *, void *, uint32_t, uint32_t, uint32_t)) \
 			       SYSCALL_STUB (SYSCALL_CREATE_THREAD))
 #define start_thread ((int (*) (int)) SYSCALL_STUB (SYSCALL_START_THREAD))
