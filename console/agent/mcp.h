@@ -14,6 +14,7 @@
 #define SYSCALL_CLOSE 0x34
 #define SYSCALL_IOCTL 0x38
 #define SYSCALL_IOCTLV 0x39
+#define SYSCALL_RESOURCE_REPLY 0x49
 #define SYSCALL_INVALIDATE_DCACHE 0x51
 #define SYSCALL_FLUSH_DCACHE 0x52
 #define SYSCALL_SHUTDOWN 0x72
@@ -27,6 +28,22 @@
 #define mcp_panic ((void (*) (const char *, ...)) 0x05056c2c)
 /* Ends MCP's thread that watches the PowerPC's heartbeat, as MCP does when it stops the PowerPC. Thumb code. */
 #define mcp_stop_heartbeat ((int (*) (void)) 0x050202b9)
+/* MCP's power transitions, Thumb code. The requests only queue a message for MCP's power worker and return 0,
+ * or a negative error. The worker suspends every IOSU service in turn before it turns the console off or resets
+ * it. A power off is refused until mcp_enable_transitions (1) was called as often as (0), and MCP starts out as
+ * if (0) was called once. */
+#define mcp_enable_transitions ((int (*) (int)) 0x0501f1fd)
+#define mcp_transitions_enabled (*(const volatile uint32_t *) 0x05086d1c)
+#define mcp_request_power_off ((int (*) (uint32_t, uint32_t)) 0x0501f2f5)
+#define mcp_request_restart ((int (*) (void)) 0x0501f11d)
+/* Off, not standby */
+#define MCP_FULL_POWER_OFF 0x10000
+/* The request to suspend /dev/ppc_app, the first service in turn, while MCP waits for the PowerPC to answer it, or
+ * 0. In the console mode 0x1e (system call 0x7a), MCP waits for a crashed PowerPC too. */
+#define mcp_held_suspend (*(void *volatile *) 0x050a2760)
+/* Set by the thread that serves /dev/ppc_app when the PowerPC has crashed, once it has answered a request it held */
+#define mcp_powerpc_crashed (*(const volatile uint32_t *) 0x050a275c)
+#define resource_reply ((int (*) (void *, int)) SYSCALL_STUB (SYSCALL_RESOURCE_REPLY))
 #define create_thread ((int (*) (int (*) (void *), void *, void *, uint32_t, uint32_t, uint32_t)) \
 			       SYSCALL_STUB (SYSCALL_CREATE_THREAD))
 #define start_thread ((int (*) (int)) SYSCALL_STUB (SYSCALL_START_THREAD))

@@ -72,6 +72,10 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define COUNT_WAIT_US 15000000
 /* MCP stores the crash's logs about 7 s after the marker; a press waits for that, but not forever */
 #define STORE_WAIT_US 15000000
+/* How long MCP has to suspend IOSU's services and turn the console off or reset it */
+#define CLEAN_SHUTDOWN_US 15000000
+/* More than Cafe OS ever disables power transitions */
+#define MOST_TRANSITION_HOLDS 16
 
 /* The priority and flag of the toolkit's other thread (toolkit.cpp) */
 /* Root's splash buffers, the TV's at 0x17500000 and the GamePad's at 0x178c0000, measured during a title
@@ -194,7 +198,7 @@ static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_
 }
 
 /* What happened since the last crash: the ring position read up to, the time waited, the first press
- * as IOS_Shutdown's argument, and MCP having stored its logs */
+ * (0 for POWER, 1 for EJECT), and MCP having stored its logs */
 #define NO_PRESS 0xffffffff
 static uint32_t buttons_seen, since_crash_us, press;
 static int stored;
@@ -262,6 +266,59 @@ static void wait_poll (void)
 		mcp_usleep (FAULT_SCAN_US);
 }
 
+/* Asks MCP to suspend IOSU's services and then turn the console off or restart it. Returns 0 when it will try. */
+static int request_shutdown (uint32_t reboot)
+{
+	if (reboot)
+		return mcp_request_restart ();
+	/* Cafe OS disables transitions while a program must not be interrupted, and now cannot enable them */
+	for (uint32_t i = 0; i < MOST_TRANSITION_HOLDS && !mcp_transitions_enabled; i++)
+		mcp_enable_transitions (1);
+	return mcp_request_power_off (0, MCP_FULL_POWER_OFF);
+}
+
+/* Whether MCP has taken the request, or negative once it has refused */
+static volatile int shutdown_accepted;
+
+static int ask_mcp (void *reboot)
+{
+	int result = request_shutdown (reboot != 0);
+	shutdown_accepted = result ? result : 1;
+	return 0;
+}
+
+/* Answers the suspend request that MCP holds back until the PowerPC does, which it cannot any more. MCP does the
+ * same (0x05034520) for one it holds when the PowerPC crashes. Any it holds before it takes this thread's request
+ * is not this thread's to answer. */
+static void answer_for_powerpc (void)
+{
+	void *request = mcp_held_suspend;
+	if (!request || !mcp_powerpc_crashed || shutdown_accepted <= 0)
+		return;
+	mcp_held_suspend = 0;
+	resource_reply (request, 0);
+}
+
+/* Turns the console off or restarts it, cleanly if possible: IOS_Shutdown resets the hardware at once, whatever
+ * IOS-FS has not written yet. MCP would wait for good for a process stopped by a fault. It is asked on a thread
+ * of its own, since the request waits for good when MCP's worker is stuck and its queue is full. Meanwhile this
+ * thread leaves the hardware alone. */
+static void shut_down (uint32_t reboot)
+{
+	static uint8_t stack[0x1000] __attribute__ ((aligned (8)));
+	if (!fault_scan ().count) {
+		shutdown_accepted = 0;
+		int thread = create_thread (ask_mcp, (void *) reboot, stack + sizeof stack, sizeof stack, SERVER_PRIORITY,
+					    SERVER_FLAGS);
+		if (thread >= 0 && start_thread (thread) >= 0)
+			for (uint32_t waited = 0; waited < CLEAN_SHUTDOWN_US && shutdown_accepted >= 0; waited += POLL_US) {
+				mcp_usleep (POLL_US);
+				answer_for_powerpc ();
+			}
+	}
+	shutdown_ios (reboot);
+}
+
 /* Waits one poll, then after a crash turns the console off for POWER or restarts it for EJECT, once MCP
  * has stored the crash's logs */
 static void poll (const volatile SyslogRing *ring)
@@ -271,7 +328,7 @@ static void poll (const volatile SyslogRing *ring)
 		return;
 	read_buttons (ring);
 	if (press != NO_PRESS && (stored || since_crash_us >= STORE_WAIT_US))
-		shutdown_ios (press);
+		shut_down (press);
 }
 
 /* Copies the last text written before end. MCP zeroes the ring whenever it starts logging, so the ring's last

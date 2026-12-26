@@ -57,6 +57,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Selecting a frame bar dims the others instead of drawing a thin border over the selected bar's
   colour.
 - The crash screen takes about a fifth of the processor work to draw.
+- After a crash of a program, POWER and EJECT ask IOSU to finish writing to storage before the console turns off
+  or restarts. If that has not worked after 15 seconds, or IOSU itself has faulted, the
+  console is cut off as before.
 
 ### Fixed
 

@@ -12,6 +12,13 @@
 #undef start_thread
 #undef flush_dcache
 #undef shutdown_ios
+#undef mcp_enable_transitions
+#undef mcp_transitions_enabled
+#undef mcp_request_power_off
+#undef mcp_request_restart
+#undef mcp_held_suspend
+#undef mcp_powerpc_crashed
+#undef resource_reply
 #undef kernel_command
 #undef mcp_printf
 #undef mcp_panic
@@ -21,6 +28,13 @@
 #define start_thread test_start_thread
 #define flush_dcache test_flush
 #define shutdown_ios test_shutdown
+#define mcp_enable_transitions test_enable_transitions
+#define mcp_transitions_enabled transitions_enabled
+#define mcp_request_power_off test_request_power_off
+#define mcp_request_restart test_request_restart
+#define mcp_held_suspend held_suspend
+#define mcp_powerpc_crashed powerpc_crashed
+#define resource_reply test_resource_reply
 #define kernel_command test_kernel_command
 #define mcp_printf test_printf
 #define mcp_panic test_panic
@@ -32,6 +46,13 @@ int test_create_thread (int (*entry) (void *), void *argument, void *stack, uint
 int test_start_thread (int thread);
 void test_flush (const volatile void *address, uint32_t length);
 void test_shutdown (uint32_t reboot);
+int test_enable_transitions (int enable);
+int test_request_power_off (uint32_t standby_seconds, uint32_t flags);
+int test_request_restart (void);
+int test_resource_reply (void *request, int result);
+static uint32_t transitions_enabled;
+static void *held_suspend;
+static uint32_t powerpc_crashed = 1;
 uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c);
 int test_printf (const char *format, ...);
 void test_panic (const char *format, ...);
@@ -58,8 +79,8 @@ static uint32_t kernel_stack[MESSAGE_BELOW_TOP / 4];
 static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4], tv_draws;
 
 /* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
- * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, 0 and 1 are
- * IOS_Shutdown */
+ * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, O asks MCP for
+ * a power off, 0 and 1 are IOS_Shutdown */
 static char events[64];
 static uint32_t slept, drawn_at, longest_sleep, messages, bsp_reads;
 static uint8_t smc_events;
@@ -171,17 +192,22 @@ void test_usleep (uint32_t microseconds)
 		longjmp (stopped, 1);
 }
 
+static int (*thread_entry) (void *);
+static void *thread_argument;
+
 int test_create_thread (int (*entry) (void *), void *argument, void *stack, uint32_t size, uint32_t priority,
 			uint32_t flags)
 {
-	(void) entry, (void) argument, (void) stack, (void) size, (void) priority, (void) flags;
-	return -1;
+	(void) stack, (void) size, (void) priority, (void) flags;
+	thread_entry = entry;
+	thread_argument = argument;
+	return 7;
 }
 
 int test_start_thread (int thread)
 {
-	(void) thread;
-	return -1;
+	assert (thread == 7);
+	return thread_entry (thread_argument);
 }
 
 void test_flush (const volatile void *address, uint32_t length)
@@ -194,6 +220,33 @@ void test_shutdown (uint32_t reboot)
 {
 	event (reboot ? '1' : '0');
 	longjmp (stopped, 1);
+}
+
+int test_enable_transitions (int enable)
+{
+	assert (enable == 1);
+	transitions_enabled = 1;
+	return 0;
+}
+
+int test_request_power_off (uint32_t standby_seconds, uint32_t flags)
+{
+	assert (!standby_seconds && flags == 0x10000);
+	event ('O');
+	return 0;
+}
+
+int test_resource_reply (void *request, int result)
+{
+	(void) request, (void) result;
+	assert (0);
+	return 0;
+}
+
+int test_request_restart (void)
+{
+	assert (0);
+	return 0;
 }
 
 int test_printf (const char *format, ...)
@@ -713,6 +766,13 @@ static void during_other_work (void)
 	assert (!strcmp (events, "ASCC"));
 	run_for (4 * SETTLE_US, 0, stop_fs);
 	assert (!strcmp (events, "ASCC") && crash_number == 1);
+	/* But MCP would wait for the stopped process, so a press does not ask it */
+	run_for (2 * STORE_WAIT_US, 0, press_power);
+	assert (!strcmp (events, "ASCC0"));
+	reset (1);
+	run_for (4 * SETTLE_US, 0, crash_powerpc);
+	run_for (4 * STORE_WAIT_US, 0, press_power);
+	assert (!strcmp (events, "ASCCO0"));
 }
 
 int main (void)

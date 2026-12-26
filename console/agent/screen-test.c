@@ -12,12 +12,26 @@
 #undef start_thread
 #undef flush_dcache
 #undef shutdown_ios
+#undef mcp_enable_transitions
+#undef mcp_transitions_enabled
+#undef mcp_request_power_off
+#undef mcp_request_restart
+#undef mcp_held_suspend
+#undef mcp_powerpc_crashed
+#undef resource_reply
 #undef kernel_command
 #define mcp_usleep screen_test_usleep
 #define create_thread screen_test_create_thread
 #define start_thread screen_test_start_thread
 #define flush_dcache screen_test_flush
 #define shutdown_ios screen_test_shutdown
+#define mcp_enable_transitions test_enable_transitions
+#define mcp_transitions_enabled transitions_enabled
+#define mcp_request_power_off test_request_power_off
+#define mcp_request_restart test_request_restart
+#define mcp_held_suspend held_suspend
+#define mcp_powerpc_crashed powerpc_crashed
+#define resource_reply test_resource_reply
 #define kernel_command screen_test_kernel_command
 
 void screen_test_usleep (uint32_t microseconds);
@@ -26,6 +40,13 @@ int screen_test_create_thread (int (*entry) (void *), void *argument, void *stac
 int screen_test_start_thread (int thread);
 void screen_test_flush (const volatile void *address, uint32_t length);
 void screen_test_shutdown (uint32_t reboot);
+int test_enable_transitions (int enable);
+int test_request_power_off (uint32_t standby_seconds, uint32_t flags);
+int test_request_restart (void);
+int test_resource_reply (void *request, int result);
+static uint32_t transitions_enabled;
+static void *held_suspend;
+static uint32_t powerpc_crashed = 1;
 uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c);
 
 #include "screen.c"
@@ -34,6 +55,20 @@ volatile uint32_t config_changed;
 static uint32_t crash_draws;
 
 static uint32_t shutdowns, shutdown_type, bsp_reads;
+/* MCP's power transitions: how many times mcp_enable_transitions must be called, what was asked for (O off, R
+ * restart), what a request returns, and the time slept in all, at the last request and at the last shutdown */
+static uint32_t transition_holds, enable_calls, slept, requested_at, shutdown_at;
+static char requests[8];
+static int request_result;
+/* The thread that asks MCP: created or not, and stuck in MCP or not */
+static int thread_error, thread_stuck, start_error;
+/* Sleeps until the thread gets to run, or 0 for at once */
+static uint32_t thread_delay;
+/* The suspend request MCP holds back once it was asked, and how often it was answered */
+static void *hold_suspend;
+static uint32_t replies;
+static int (*thread_entry) (void *);
+static void *thread_argument;
 /* A fake GPU: the register selected through LT_GPUINDADDR reads as gpu_base + its offset, and the TV's
  * surface address becomes surface_after once the trace has slept change_after_sleeps times */
 static uint32_t gpu_selected, gpu_base, sleeps, change_after_sleeps, surface_after;
@@ -52,8 +87,10 @@ static int bsp_status;
 
 void screen_test_usleep (uint32_t microseconds)
 {
-	(void) microseconds;
+	slept += microseconds;
 	sleeps++;
+	if (thread_delay && !--thread_delay)
+		thread_entry (thread_argument);
 	if (append_text && sleeps == append_at_sleep)
 		append (append_text);
 }
@@ -61,14 +98,20 @@ void screen_test_usleep (uint32_t microseconds)
 int screen_test_create_thread (int (*entry) (void *), void *argument, void *stack, uint32_t size,
 			       uint32_t priority, uint32_t flags)
 {
-	(void) entry, (void) argument, (void) stack, (void) size, (void) priority, (void) flags;
-	return -1;
+	(void) stack, (void) size, (void) priority, (void) flags;
+	thread_entry = entry;
+	thread_argument = argument;
+	return thread_error ? thread_error : 7;
 }
 
 int screen_test_start_thread (int thread)
 {
-	(void) thread;
-	return -1;
+	assert (thread == 7);
+	if (start_error)
+		return start_error;
+	if (!thread_stuck && !thread_delay)
+		thread_entry (thread_argument);
+	return 0;
 }
 
 void screen_test_flush (const volatile void *address, uint32_t length)
@@ -107,6 +150,45 @@ void screen_test_shutdown (uint32_t reboot)
 {
 	shutdowns++;
 	shutdown_type = reboot;
+	shutdown_at = slept;
+}
+
+int test_enable_transitions (int enable)
+{
+	assert (enable == 1);
+	enable_calls++;
+	if (transition_holds)
+		transition_holds--;
+	transitions_enabled = !transition_holds;
+	return 0;
+}
+
+static int request (char what)
+{
+	uint32_t n = strlen (requests);
+	assert (n + 1 < sizeof requests);
+	requests[n] = what;
+	requested_at = slept;
+	held_suspend = hold_suspend;
+	return request_result;
+}
+
+int test_request_power_off (uint32_t standby_seconds, uint32_t flags)
+{
+	assert (!standby_seconds && flags == 0x10000);
+	return transitions_enabled ? request ('O') : -0x1f;
+}
+
+int test_resource_reply (void *request, int result)
+{
+	assert (request == hold_suspend && !result);
+	replies++;
+	return 0;
+}
+
+int test_request_restart (void)
+{
+	return request ('R');
 }
 
 int bsp_read_system_events (uint8_t *flags)
@@ -203,6 +285,11 @@ static void reset (void)
 	shutdown_type = 0xff;
 	flag = 0;
 	bsp_status = 0;
+	transitions_enabled = 1;
+	transition_holds = enable_calls = request_result = thread_error = thread_stuck = start_error = replies = 0;
+	powerpc_crashed = 1;
+	hold_suspend = held_suspend = 0;
+	memset (requests, 0, sizeof requests);
 }
 
 /* A crash shown up to the ring's current end */
@@ -217,6 +304,108 @@ static void polls (uint32_t count)
 {
 	while (count--)
 		poll (&ring);
+}
+
+/* A press of the button behind the flag, once MCP has stored its logs */
+static void press_stored (uint8_t button)
+{
+	append ("MCP: Finished storing current logs\n");
+	flag = button;
+	poll (&ring);
+}
+
+static void clean_shutdowns (void)
+{
+	/* MCP is asked first, and IOS_Shutdown ends it only when that has not worked for a while */
+	crash ();
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!strcmp (requests, "O") && !enable_calls);
+	assert (shutdowns == 1 && shutdown_type == 0 && shutdown_at - requested_at == 15000000);
+	crash ();
+	press_stored (SMC_EVENT_EJECT_BUTTON);
+	assert (!strcmp (requests, "R"));
+	assert (shutdowns == 1 && shutdown_type == 1 && shutdown_at - requested_at == 15000000);
+
+	/* One read to discard old events and one that finds the press, and none after MCP was asked */
+	assert (bsp_reads == 2);
+
+	/* MCP waits for the crashed PowerPC's answer to its first suspend request, which it gets once */
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		crash ();
+		hold_suspend = &ring;
+		press_stored (reboot ? SMC_EVENT_EJECT_BUTTON : SMC_EVENT_POWER_BUTTON);
+		assert (replies == 1 && !held_suspend && shutdowns == 1);
+	}
+	crash ();
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!replies);
+
+	/* A suspend that was held before MCP took the request is not answered until then, nor when MCP refuses or never
+	 * returns, nor while MCP does not know of a crash */
+	crash ();
+	hold_suspend = held_suspend = &ring;
+	thread_stuck = 1;
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!replies && held_suspend && shutdowns == 1);
+	crash ();
+	append ("MCP: Finished storing current logs\n");
+	hold_suspend = held_suspend = &ring;
+	thread_delay = 4;
+	uint32_t pressed_at = slept;
+	flag = SMC_EVENT_POWER_BUTTON;
+	poll (&ring);
+	assert (replies == 1 && requested_at == pressed_at + 4 * POLL_US && shutdowns == 1);
+	crash ();
+	hold_suspend = held_suspend = &ring;
+	request_result = -0x16;
+	press_stored (SMC_EVENT_EJECT_BUTTON);
+	assert (!replies && shutdowns == 1);
+	crash ();
+	hold_suspend = &ring;
+	powerpc_crashed = 0;
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!replies && held_suspend && shutdowns == 1);
+
+	/* Transitions that the crashed Cafe OS had disabled more than once are enabled */
+	crash ();
+	transitions_enabled = 0;
+	transition_holds = 3;
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!strcmp (requests, "O") && enable_calls == 3 && shutdowns == 1);
+
+	/* When they stay disabled, or MCP takes no request, there is nothing to wait for */
+	crash ();
+	transitions_enabled = 0;
+	transition_holds = 1000;
+	uint32_t before = slept;
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!requests[0] && shutdowns == 1 && shutdown_at - before == POLL_US);
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		crash ();
+		request_result = -0x16;
+		press_stored (reboot ? SMC_EVENT_EJECT_BUTTON : SMC_EVENT_POWER_BUTTON);
+		assert (requests[0] && shutdowns == 1 && shutdown_type == reboot && shutdown_at == requested_at);
+	}
+
+	/* A request that MCP never returns from does not hold up the end, and one that no thread can make is skipped */
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		crash ();
+		thread_stuck = 1;
+		before = slept;
+		press_stored (reboot ? SMC_EVENT_EJECT_BUTTON : SMC_EVENT_POWER_BUTTON);
+		assert (!requests[0] && shutdowns == 1 && shutdown_type == reboot);
+		assert (shutdown_at - before == POLL_US + 15000000);
+	}
+	crash ();
+	thread_error = -5;
+	before = slept;
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!requests[0] && shutdowns == 1 && shutdown_at - before == POLL_US);
+	crash ();
+	start_error = -5;
+	before = slept;
+	press_stored (SMC_EVENT_POWER_BUTTON);
+	assert (!requests[0] && shutdowns == 1 && shutdown_at - before == POLL_US);
 }
 
 int main (void)
@@ -315,6 +504,8 @@ int main (void)
 	append ("MCP: Finished storing current logs\n");
 	poll (&ring);
 	assert (shutdown_type == 1);
+
+	clean_shutdowns ();
 
 	/* The copied text goes back past the ring's start once it has wrapped, and never into what was not written */
 	char copied[CAPACITY];

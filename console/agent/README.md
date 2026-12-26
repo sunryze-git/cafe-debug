@@ -86,8 +86,8 @@ reset (otherwise both keep repeating their last few milliseconds of sound), pars
 it. The display controllers are reached through Latte's indirect GPU register access with MochaPayload's
 kernel commands. It then increments `crash_number`, which the server and LED threads watch.
 
-After a crash, one press of POWER turns the console off with `IOS_Shutdown(0)` and one press of EJECT
-restarts it with `IOS_Shutdown(1)`, since Cafe OS is no longer there to do it. Every 250 ms the thread
+After a crash, one press of POWER turns the console off and one press of EJECT restarts it, since Cafe OS is no
+longer there to do it. Every 250 ms the thread
 reads SMC's `SystemEventFlag` through BSP and looks for the power (0x40) and eject (0x20) button bits, and
 it also scans the log ring for MCP's "MCP: Power button pressed" and "MCP: Eject button pressed" written
 since the crash. The first press decides. MCP's own event handling reads and clears the same flag on some events, which is why both sources
@@ -95,6 +95,27 @@ are checked. A press counts only after MCP logs "MCP: Finished storing current l
 reaches `/vol/system/logs` first, or 15 seconds after the crash screen if that line never comes. When the
 thread sees the crash it reads the flag once and discards it, so a press from before the crash does not
 count. The flag is not read before a crash, so MCP keeps its events while Cafe OS runs.
+
+The thread asks MCP's power worker (`0x0501f514`) to do it, with the functions MCP uses itself. These only queue
+a message. The worker suspends IOSU's services in turn, IOS-FS among them, so that they can write what they still
+hold. If a service fails to suspend, MCP may stop there:
+
+- POWER queues message `0x104` (`0x0501f2f4`) with the flag for off instead of standby. MCP refuses it while
+  power transitions are disabled, which Cafe OS does and can no longer undo, so the thread enables them first
+  (`0x0501f1fc`).
+- EJECT queues message `0x106` (`0x0501f11c`), the restart MCP uses after a system update.
+
+The first service in turn is MCP's own `/dev/ppc_app`, which holds the suspend request (`0x050a2760`) until the
+PowerPC answers. MCP skips that after a crash, but not in the console mode `0x1e` (system call `0x7a`), where
+MochaPayload also patches out its panic after a crash. The thread then answers for the PowerPC, once MCP has taken
+its request and only if MCP has seen the crash (`0x050a275c`).
+
+If MCP takes no request, or the console still runs 15 seconds later, the thread calls `IOS_Shutdown`, which
+resets the hardware at once. It does so without asking MCP when a thread of IOSU was stopped by a fault, since MCP
+would wait for that process. In those 15 seconds the thread only answers for the PowerPC, and leaves
+the hardware to MCP.
+The request is made on a fourth thread, started for it, since MCP's functions wait without a limit for a lock and for room in
+the worker's queue.
 
 ### IOSU faults
 
@@ -131,7 +152,7 @@ switch's log screen and a display trace. On the first one it:
    that is kept up to date, also in the text `CrashReport` returns;
 4. draws again when a display controller shows another buffer, from a flip the GPU still had queued, checked
    every 250 ms;
-5. handles POWER and EJECT as after a PowerPC crash, for good, but without waiting for stored logs.
+5. handles POWER and EJECT, for good, without waiting for stored logs and with `IOS_Shutdown` only.
 
 Nothing on this path opens a file or waits for IOS-FS. When a thread of IOS-BSP has stopped,
 the buttons cannot be read, so the screen says to hold POWER. The LED thread checks on the screen thread
