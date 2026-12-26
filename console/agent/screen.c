@@ -12,7 +12,7 @@
 #include "bsp.h"
 #include "config.h"
 #include "fault.h"
-#include "fonts_blob.h"
+#include "font_blob.h"
 #include "mcp.h"
 #include "server.h"
 #include "led.h"
@@ -174,9 +174,9 @@ static void show (const FaultReport *fault, uint32_t surfaces[2])
 		if (outlines)
 			truetype_cache (outlines, outlines + 1, SPARE_END - SPARE_START - sizeof *outlines);
 		if (fault)
-			draw_fault_screen (canvas, (const Fonts *) fonts_blob, outlines, fault);
+			draw_fault_screen (canvas, (const Font *) font_blob, outlines, fault);
 		else
-			draw_crash_screen (canvas, (const Fonts *) fonts_blob, outlines, &scratch.report);
+			draw_crash_screen (canvas, (const Font *) font_blob, outlines, &scratch.report);
 		flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
 	}
 	for (uint32_t head = 0; head < 2; head++) {
@@ -492,7 +492,7 @@ static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
 			for (uint32_t head = 0; head < 2; head++)
 				if (heads & (1 << head)) {
 					const Canvas *canvas = &canvases[head];
-					draw_log_screen (canvas, (const Fonts *) fonts_blob, scratch.log_text, length);
+					draw_log_screen (canvas, (const Font *) font_blob, scratch.log_text, length);
 					flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
 				}
 			drawn_heads = heads;

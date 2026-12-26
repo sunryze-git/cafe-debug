@@ -41,7 +41,7 @@ its 0.6 em advance for aligned columns. Both are bundled in `crates/toolkit/asse
 Open Font License 1.1, in Regular, Medium and Bold. If they fail to load, the app uses system fonts and
 prints a diagnostic on stderr. A user-supplied `CafeStd.ttf` can replace the interface font
 ([toolkit.md](toolkit.md#settings)); it does not change the data font or the console crash
-screen's Spleen fonts.
+screen's Spleen font.
 
 ## Navigation and motion
 
@@ -161,6 +161,6 @@ frame sits on a grey band. The line at the bottom has the program's facts on the
 EJECT do on the right. The IOSU fault screen has the same frame.
 
 The font is `CafeStd.ttf`, read from where Cafe OS keeps it in memory for every program, so the toolkit does
-not contain it. Without it the screen uses Spleen, which the agent has built in.
+not contain it. Without it the screen uses Spleen 8x16, which the agent has built in, with doubled pixels on a 1080 line display.
 `scripts/preview-crash-screen.sh` renders the screen on the PC at 1080, 720 and 480 lines
 ([building.md](building.md#previewing-the-crash-screen)).

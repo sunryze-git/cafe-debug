@@ -32,17 +32,17 @@ static int check (const char *text, ReportKind kind, uint32_t address)
 
 static int check_log_screen (void)
 {
-	static Fonts fonts;
-	memset (fonts.small, 0xff, sizeof fonts.small);
+	static Font font;
+	memset (font.glyphs, 0xff, sizeof font.glyphs);
 	static uint32_t first[LOG_PITCH * LOG_HEIGHT], second[LOG_PITCH * LOG_HEIGHT];
 	for (uint32_t i = 0; i < LOG_PITCH * LOG_HEIGHT; i++)
 		first[i] = second[i] = 0x12345678;
 	Canvas a = { first, LOG_PITCH, LOG_WIDTH, LOG_HEIGHT }, b = { second, LOG_PITCH, LOG_WIDTH, LOG_HEIGHT };
 	static const char text[] = "cut\nolder\nsecond line\n";
-	draw_log_screen (&a, &fonts, text, strlen (text));
+	draw_log_screen (&a, &font, text, strlen (text));
 	static const char other[] = "\nsomething else entirely\n";
-	draw_log_screen (&b, &fonts, other, strlen (other));
-	draw_log_screen (&b, &fonts, text, strlen (text));
+	draw_log_screen (&b, &font, other, strlen (other));
+	draw_log_screen (&b, &font, text, strlen (text));
 	for (uint32_t i = 0; i < LOG_PITCH * LOG_HEIGHT; i++)
 		if (first[i] != LOG_BACKGROUND && first[i] != LOG_TEXT) {
 			fprintf (stderr, "log pixel %u not written: %08x\n", i, first[i]);
@@ -63,10 +63,10 @@ static int check_log_screen (void)
 	return 0;
 }
 
-static uint32_t draw_fault (Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+static uint32_t draw_fault (Canvas *canvas, const Font *font, const FaultReport *report)
 {
 	memset (canvas->pixels, 0, canvas->pitch * canvas->height * 4);
-	draw_fault_screen (canvas, fonts, 0, report);
+	draw_fault_screen (canvas, font, 0, report);
 	uint32_t hash = 2166136261u;
 	for (uint32_t i = 0; i < canvas->pitch * canvas->height; i++)
 		hash = (hash ^ canvas->pixels[i]) * 16777619u;
@@ -78,16 +78,14 @@ static uint32_t draw_fault (Canvas *canvas, const Fonts *fonts, const FaultRepor
 static int check_fault_screen (void)
 {
 	static const uint32_t sizes[][2] = { { 1920, 1080 }, { 1280, 720 }, { 854, 480 } };
-	static Fonts fonts;
-	for (uint32_t i = 0; i < sizeof fonts.small; i++)
-		fonts.small[i] = i / 16 + 0x20;
-	for (uint32_t i = 0; i < sizeof fonts.large; i++)
-		fonts.large[i] = i / 64 + 0x20;
+	static Font font;
+	for (uint32_t i = 0; i < sizeof font.glyphs; i++)
+		font.glyphs[i / GLYPH_HEIGHT][i % GLYPH_HEIGHT] = i / GLYPH_HEIGHT + 0x20;
 	const FaultReport fault = { .process = 5, .thread = 42, .stopped = 1 };
 	for (uint32_t size = 0; size < 3; size++) {
 		Canvas canvas = { 0, 1920, sizes[size][0], sizes[size][1] };
 		canvas.pixels = malloc (canvas.pitch * canvas.height * 4);
-		uint32_t plain = draw_fault (&canvas, &fonts, &fault);
+		uint32_t plain = draw_fault (&canvas, &font, &fault);
 		for (uint32_t i = 0; i < FAULT_REGISTERS + 7; i++) {
 			FaultReport other = fault;
 			if (i < FAULT_REGISTERS)
@@ -106,7 +104,7 @@ static int check_fault_screen (void)
 				other.in_kernel = 1;
 			else
 				other.panicked = 1;
-			if (draw_fault (&canvas, &fonts, &other) == plain) {
+			if (draw_fault (&canvas, &font, &other) == plain) {
 				fprintf (stderr, "value %u is not on the %u line fault screen\n", i, canvas.height);
 				return 1;
 			}
@@ -115,9 +113,9 @@ static int check_fault_screen (void)
 		FaultReport panic = fault;
 		panic.panicked = 1;
 		memset (panic.message, 'x', PANIC_MESSAGE - 1);
-		plain = draw_fault (&canvas, &fonts, &panic);
+		plain = draw_fault (&canvas, &font, &panic);
 		panic.message[PANIC_MESSAGE - 2] = 'y';
-		if (draw_fault (&canvas, &fonts, &panic) == plain) {
+		if (draw_fault (&canvas, &font, &panic) == plain) {
 			fprintf (stderr, "a long message is cut on the %u line fault screen\n", canvas.height);
 			return 1;
 		}

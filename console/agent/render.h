@@ -10,13 +10,13 @@ typedef struct {
 	uint32_t pitch, width, height;
 } Canvas;
 
-/* fonts.py: glyphs 0x20 to 0x7e, rows of 1 (8x16) or 2 (16x32) bytes, most significant bit left */
+#define GLYPH_WIDTH 8
+#define GLYPH_HEIGHT 16
+
+/* font.py: glyphs 0x20 to 0x7e, a byte per row, most significant bit left */
 typedef struct {
-	uint32_t magic, length;
-	uint8_t small[95 * 16];
-	uint8_t large[95 * 32 * 2];
-} Fonts;
-#define FONTS_MAGIC 0x464e5431
+	uint8_t glyphs[95][GLYPH_HEIGHT];
+} Font;
 
 #define FRAME_COUNT 24
 #define RAW_LINES 12
@@ -69,7 +69,7 @@ typedef struct {
 void parse_report (const char *text, uint32_t length, CrashReport *report);
 
 /* The screens use the console's own font, or with outlines 0 the built-in one */
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const CrashReport *report);
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report);
 
 /* pc, lr and sp, then r0 to r12. pc is as saved, past the instruction that faulted. */
 enum { FAULT_PC,
@@ -102,11 +102,11 @@ typedef struct {
 	int no_buttons;
 } FaultReport;
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const FaultReport *report);
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report);
 
 /* Writes the report as log lines, at most FAULT_TEXT bytes, and returns their length */
 #define FAULT_TEXT 704
 uint32_t write_fault_text (const FaultReport *report, char *out);
 
 /* The newest syslog lines of text, wrapped, newest at the bottom, on a dark background */
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length);
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length);

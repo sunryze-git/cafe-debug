@@ -114,7 +114,7 @@ libraries, then builds the agent:
 
 1. The Rust part as a static library for the big-endian ARM926 target in
    `console/agent/rust/armebv5te-mcp.json`.
-2. The Spleen fonts converted by `console/agent/fonts.py` into `build/agent/fonts.bin`.
+2. The Spleen font converted by `console/agent/font.py` into `build/agent/font.bin`.
 3. The C sources linked by `console/agent/agent.ld` into `build/agent/agent.elf`, then a raw
    `agent.bin`, embedded as `agent_blob.h` with its entry points in `agent_layout.h`.
 
@@ -215,7 +215,7 @@ gcc "${flags[@]}" "$agent/truetype-test.c" "$agent/truetype.c" -o "$out/truetype
 for test in server bsp led screen fault render demangle config truetype; do "$out/$test-test"; done
 ```
 
-`screen-test.c` and `fault-test.c` include `screen.c`, which needs `build/agent/fonts_blob.h`, so run
+`screen-test.c` and `fault-test.c` include `screen.c`, which needs `build/agent/font_blob.h`, so run
 `scripts/build-mochapayload.sh` first. `render-test` also accepts a saved system log as its argument and
 checks it as an invalid memory access report.
 
@@ -243,7 +243,7 @@ bash scripts/preview-crash-screen.sh saved-syslog.txt
 
 Runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host, and renders the
 crash screen for each saved system log text file into `build/preview/<name>-1080.png`, `-720.png` and
-`-480.png`. It needs `build/agent/fonts.bin` from `scripts/build-mochapayload.sh`. Like the agent, the
+`-480.png`. It needs `build/agent/font.bin` from `scripts/build-mochapayload.sh`. Like the agent, the
 preview parses only the last 12 KiB of the text. With `--fault` or `--panic` in place of the files, it
 renders the screen of a made-up IOSU fault or panic into `build/preview/iosu-fault-*.png` or `iosu-panic-*.png`. These are host renders, not captures
 of the console. Set `WIIU_FONT` to a copy of the console's

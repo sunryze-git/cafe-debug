@@ -235,9 +235,9 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) report;
 }
 
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
 {
-	(void) fonts, (void) text, (void) length;
+	(void) font, (void) text, (void) length;
 	if (log_draws < 8)
 		log_heights[log_draws] = canvas->height;
 	log_draws++;
@@ -260,9 +260,9 @@ void fault_read (uint32_t context, FaultReport *report)
 	assert (0);
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report)
 {
-	(void) canvas, (void) fonts, (void) outlines, (void) report;
+	(void) canvas, (void) font, (void) outlines, (void) report;
 	assert (0);
 }
 
@@ -273,12 +273,12 @@ uint32_t write_fault_text (const FaultReport *report, char *out)
 	return 0;
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const CrashReport *report)
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
 {
 	(void) outlines;
 	(void) outlines;
 	(void) canvas;
-	(void) fonts;
+	(void) font;
 	(void) report;
 	crash_draws++;
 }

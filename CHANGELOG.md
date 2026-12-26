@@ -62,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   console is cut off as before.
 - The crash screen is white on black in the console's own font, like the console's error screens. The kind of
   crash, its cause and its place are together at the top, the program and what POWER and EJECT do at the bottom.
+  Without that font it uses a small built-in one, enlarged.
 - The crash screen is drawn once. It was drawn again a few seconds later, when IOSU logged its count of
   crashes, although the count is only in the PC's crash report.
 

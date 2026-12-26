@@ -7,10 +7,10 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 agent=$root/console/agent
-fonts=$root/build/agent/fonts.bin
+font=$root/build/agent/font.bin
 work=$root/build/preview
 
-[ -f "$fonts" ] || { echo "$fonts is missing: run scripts/build-mochapayload.sh first" >&2; exit 1; }
+[ -f "$font" ] || { echo "$font is missing: run scripts/build-mochapayload.sh first" >&2; exit 1; }
 mkdir -p "$work"
 gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/demangle-test" "$agent/demangle-test.c" "$agent/demangle.c"
 "$work/demangle-test"
@@ -28,7 +28,7 @@ for text in "$@"; do
     [ ${#mode[@]} = 0 ] || text=$work/empty.txt
     for size in "1920 1080" "1280 720" "854 480"; do
         set -- $size
-        "$work/preview" "${mode[@]}" "$fonts" "$text" "$1" "$2" "$work/out.ppm"
+        "$work/preview" "${mode[@]}" "$font" "$text" "$1" "$2" "$work/out.ppm"
         python3 -I "$agent/png.py" "$work/out.ppm" "$name-$2.png"
     done
 done

@@ -52,8 +52,8 @@ typedef struct {
 /* Letters of the console's own font at size pixels in lines of the given height, or without outlines those of
  * Spleen, each pixel drawn scale times as large */
 typedef struct {
-	const uint8_t *glyphs;
-	uint32_t width, height, row_bytes, scale;
+	const Font *font;
+	uint32_t scale;
 	TrueType *outlines;
 	uint32_t size, line;
 } Style;
@@ -61,7 +61,7 @@ typedef struct {
 /* Of a letter, or of the widest digit */
 static uint32_t letter_width (const Style *style, char c)
 {
-	return style->outlines ? truetype_advance (style->outlines, c, style->size) : style->width * style->scale;
+	return style->outlines ? truetype_advance (style->outlines, c, style->size) : GLYPH_WIDTH * style->scale;
 }
 
 static uint32_t digit_width (const Style *style)
@@ -71,7 +71,7 @@ static uint32_t digit_width (const Style *style)
 
 static uint32_t line_height (const Style *style)
 {
-	return style->outlines ? style->line : style->height * style->scale;
+	return style->outlines ? style->line : GLYPH_HEIGHT * style->scale;
 }
 
 static uint32_t text_width (const Style *style, const char *text)
@@ -126,13 +126,10 @@ static void draw_glyph (const Canvas *canvas, const Style *style, int32_t x, int
 		draw_outline (canvas, style, x, y, c, color);
 		return;
 	}
-	const uint8_t *glyph = style->glyphs + (c - 0x20) * style->height * style->row_bytes;
-	for (uint32_t row = 0; row < style->height; row++) {
-		uint32_t bits = glyph[row * style->row_bytes];
-		if (style->row_bytes == 2)
-			bits = (bits << 8) | glyph[row * 2 + 1];
-		for (uint32_t column = 0; column < style->width; column++)
-			if (bits & (1u << (style->width - 1 - column)))
+	const uint8_t *glyph = style->font->glyphs[c - 0x20];
+	for (uint32_t row = 0; row < GLYPH_HEIGHT; row++) {
+		for (uint32_t column = 0; column < GLYPH_WIDTH; column++)
+			if (glyph[row] & (0x80 >> column))
 				fill_rect (canvas, x + column * style->scale, y + row * style->scale,
 					   x + (column + 1) * style->scale, y + (row + 1) * style->scale, color);
 	}
@@ -528,10 +525,10 @@ static void describe_facts (Line *line, const CrashReport *report)
 	}
 }
 
-static Layout make_layout (const Canvas *canvas, const Fonts *fonts, TrueType *outlines)
+static Layout make_layout (const Canvas *canvas, const Font *font, TrueType *outlines)
 {
-	Style large = { fonts->large, 16, 32, 2, 1, 0, 0, 0 }, small = { fonts->small, 8, 16, 1, 1, 0, 0, 0 };
-	Layout layout = { canvas, large, small, S (60), S (24) };
+	uint32_t scale = canvas->height >= 1000 ? 2 : 1;
+	Layout layout = { canvas, { font, 2 * scale, 0, 0, 0 }, { font, scale, 0, 0, 0 }, S (60), S (24) };
 	if (outlines) {
 		/* No smaller than on the GamePad, where 32 rows of 1080 would be hard to read */
 		uint32_t line = S (32) > 16 ? S (32) : 16;
@@ -541,9 +538,6 @@ static Layout make_layout (const Canvas *canvas, const Fonts *fonts, TrueType *o
 		layout.title.line = 2 * line;
 		layout.title.size = (line * 7) >> 2;
 		layout.body.outlines = layout.title.outlines = outlines;
-	} else if (canvas->height >= 1000) {
-		layout.title.scale = 2;
-		layout.body = large;
 	}
 	return layout;
 }
@@ -583,9 +577,9 @@ static Box split_right (const Layout *layout, Box *room, uint32_t width)
 
 #define BUTTONS "POWER: turn off   EJECT: restart"
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const CrashReport *report)
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
 {
-	Layout layout = make_layout (canvas, fonts, outlines);
+	Layout layout = make_layout (canvas, font, outlines);
 	const Style *body = &layout.body;
 	Line detail, facts;
 	describe_detail (&detail, body, report, canvas->width - 2 * layout.margin);
@@ -690,9 +684,9 @@ static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *
 		draw_text (layout->canvas, &layout->body, box.x0, y, box.x1, notes[i], report->panicked ? MUTED : TEXT);
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report)
 {
-	Layout layout = make_layout (canvas, fonts, outlines);
+	Layout layout = make_layout (canvas, font, outlines);
 	Line detail, facts;
 	line_clear (&detail);
 	line_clear (&facts);
@@ -1222,12 +1216,11 @@ static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_
 	for (; x < (uint32_t) left && x < canvas->width; x++)
 		pixels[x] = LOG_BACKGROUND;
 	for (uint32_t i = 0; i < count; i++) {
-		const uint8_t *glyph = style->glyphs + ((text[i] >= 0x20 && text[i] <= 0x7e ? text[i] : '?') - 0x20) * style->height * style->row_bytes;
-		uint32_t bits = glyph[glyph_row * style->row_bytes];
+		uint32_t bits = style->font->glyphs[(text[i] >= 0x20 && text[i] <= 0x7e ? text[i] : '?') - 0x20][glyph_row];
 		uint32_t color = i < time ? LOG_TIME : LOG_TEXT;
-		for (uint32_t column = 0; column < style->width; column++)
+		for (uint32_t column = 0; column < GLYPH_WIDTH; column++)
 			for (uint32_t k = 0; k < style->scale && x < canvas->width; k++, x++)
-				pixels[x] = bits & (1u << (style->width - 1 - column)) ? color : LOG_BACKGROUND;
+				pixels[x] = bits & (0x80 >> column) ? color : LOG_BACKGROUND;
 	}
 	for (; x < canvas->width; x++)
 		pixels[x] = LOG_BACKGROUND;
@@ -1235,9 +1228,9 @@ static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_
 
 /* Every pixel is written once, with its final value, from the top: the screen shows this buffer while it
  * is drawn, and clearing it first would flash */
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
 {
-	Style style = { fonts->small, 8, 16, 1, canvas->height >= 1000 ? 2 : 1, 0, 0, 0 };
+	Style style = { font, canvas->height >= 1000 ? 2 : 1, 0, 0, 0 };
 	int32_t margin = S (24);
 	int32_t room = canvas->width - 2 * margin;
 	uint32_t columns = room > 0 ? divide (room, digit_width (&style)) : 0;

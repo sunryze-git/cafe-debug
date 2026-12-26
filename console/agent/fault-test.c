@@ -317,9 +317,9 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) text, (void) length, (void) report;
 }
 
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
 {
-	(void) canvas, (void) fonts, (void) text, (void) length;
+	(void) canvas, (void) font, (void) text, (void) length;
 }
 
 /* The program's buffer is tiled, so linear pixels in it look scrambled until the display reads it as linear: it
@@ -330,9 +330,9 @@ static void check_hidden (const Canvas *canvas)
 	assert (slept - hidden_at >= 1000000 / 50);
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const CrashReport *report)
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
 {
-	(void) fonts, (void) report;
+	(void) font, (void) report;
 	check_hidden (canvas);
 	/* Neither appears before the other */
 	assert (!*gpu_register (GRPH_ENABLE) && !*gpu_register (GRPH_ENABLE + D2_OFFSET));
@@ -340,9 +340,9 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outl
 	event ('C');
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report)
 {
-	(void) fonts;
+	(void) font;
 	assert (!outlines == !font_loaded);
 	check_hidden (canvas);
 	tv_draws += canvas->height == 720;

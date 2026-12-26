@@ -69,8 +69,8 @@ build_rust() {
 build_agent() {
     mkdir -p "$agent_work"
     build_rust
-    python3 -I "$agent/fonts.py" "$deps/spleen/spleen-8x16.bdf" "$deps/spleen/spleen-16x32.bdf" "$agent_work/fonts.bin"
-    bin2h "$agent_work/fonts.bin" "$agent_work/fonts_blob.h" fonts_blob
+    python3 -I "$agent/font.py" "$deps/spleen/spleen-8x16.bdf" "$agent_work/font.bin"
+    bin2h "$agent_work/font.bin" "$agent_work/font_blob.h" font_blob
     arm-none-eabi-gcc -mbig-endian -mcpu=arm926ej-s -marm -msoft-float -mfloat-abi=soft -Os -std=gnu11 \
         -Wall -Wextra -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -nostartfiles \
         -Wl,-EB,--no-warn-rwx-segments -T "$agent/agent.ld" -I"$agent_work" \
