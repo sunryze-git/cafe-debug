@@ -64,6 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   while the page switch showed the saved page.
 - `scripts/build-mochapayload.sh` builds on Linux distributions whose programs load through `/lib64`,
   such as Arch, when `bwrap` is installed.
+- The crash screen, the PC's crash report and the title switch's log screen keep the log written before
+  MCP's 256 KiB log buffer started over. A crash soon after that lost most of its log.
 
 ## [0.4.0] - 2026-12-02
 

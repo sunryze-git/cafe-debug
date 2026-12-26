@@ -315,6 +315,20 @@ int main (void)
 	poll (&ring);
 	assert (shutdown_type == 1);
 
+	/* The copied text goes back past the ring's start once it has wrapped, and never into what was not written */
+	char copied[CAPACITY];
+	memset (data, 0, sizeof data);
+	ring.write_offset = 0;
+	append ("first\n");
+	assert (copy_text (&ring, ring.write_offset, copied, 32) == 6 && !memcmp (copied, "first\n", 6));
+	while (ring.write_offset != CAPACITY - 4)
+		append (".");
+	append ("older\n");
+	assert (ring.write_offset == 2);
+	assert (copy_text (&ring, ring.write_offset, copied, 8) == 8 && !memcmp (copied, "..older\n", 8));
+	assert (copy_text (&ring, ring.write_offset, copied, CAPACITY) == CAPACITY && copied[0] == 'r');
+	assert (!memcmp (copied + CAPACITY - 8, "..older\n", 8));
+
 	/* A switch is seen in the new text only */
 	crash_number = 0;
 	uint32_t from = ring.write_offset;

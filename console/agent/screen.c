@@ -259,9 +259,12 @@ static void poll (const volatile SyslogRing *ring)
 		shutdown_ios (press);
 }
 
+/* Copies the last text written before end. MCP zeroes the ring whenever it starts logging, so the ring's last
+ * byte is set only once the ring has wrapped. */
 static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *out, uint32_t capacity)
 {
-	uint32_t length = end >= capacity ? capacity : end;
+	uint32_t written = ring->data[ring->capacity - 1] ? ring->capacity : end;
+	uint32_t length = written >= capacity ? capacity : written;
 	uint32_t start = end + ring->capacity - length;
 	for (uint32_t i = 0; i < length; i++)
 		out[i] = ring_at (ring, start + i);
