@@ -51,13 +51,13 @@ volatile uint32_t led_state;
 
 /* The fake kernel */
 static uint32_t threads[KERNEL_THREADS][CONTEXT_SIZE / 4], mask, current, hw_reset, lt_reset;
-static uint32_t kernel_calls, mask_writes, gpu_selected;
+static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4];
 
-/* What the screen thread did, one letter each: H halts the PowerPC, A silences audio, S sleeps for
- * SETTLE_US, D draws a fault, C draws a crash, B stops MCP's heartbeat thread, P panics, 0 and 1 are
+/* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
+ * D draws a fault, C draws a crash, B stops MCP's heartbeat thread, P panics, 0 and 1 are
  * IOS_Shutdown */
 static char events[64];
-static uint32_t slept, halted_at, longest_sleep, messages, bsp_reads;
+static uint32_t slept, drawn_at, longest_sleep, messages, bsp_reads;
 static uint8_t smc_events;
 static FaultReport drawn;
 
@@ -102,6 +102,11 @@ static uint32_t *kernel_word (uint32_t address)
 	return 0;
 }
 
+static uint32_t *gpu_register (uint32_t offset)
+{
+	return &gpu[offset % sizeof gpu / 4];
+}
+
 uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c)
 {
 	(void) c;
@@ -111,17 +116,13 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 		return 0;
 	}
 	if (a == LT_GPUINDDATA)
-		return command == KERNEL_READ32 ? gpu_selected : 0;
+		return command == KERNEL_READ32 ? *gpu_register (gpu_selected) : (*gpu_register (gpu_selected) = b);
 	uint32_t *word = kernel_word (a);
 	if (command == KERNEL_READ32)
 		return *word;
 	assert (command == KERNEL_WRITE32 && (a < THREAD_TABLE));
 	if (a == PANIC_MASK)
 		mask_writes++;
-	if (a == HW_RSTCTRL && *word & ~b & RSTB_CPU) {
-		halted_at = slept;
-		event ('H');
-	}
 	if (a == HW_RSTCTRL && *word & ~b & RSTB_AI_I2S3)
 		event ('A');
 	*word = b;
@@ -227,6 +228,7 @@ void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultRep
 {
 	(void) canvas, (void) fonts;
 	drawn = *report;
+	drawn_at = slept;
 	event ('D');
 }
 
@@ -245,6 +247,7 @@ static void reset (int setting)
 	mask = PANIC_MASK_DEFAULT;
 	hw_reset = lt_reset = RESET_BITS;
 	memset (threads, 0, sizeof threads);
+	memset (gpu, 0, sizeof gpu);
 	for (uint32_t id = 0; id <= SCREEN_THREAD; id++) {
 		threads[id][STATE / 4] = 4;
 		threads[id][PID / 4] = id % 14;
@@ -315,7 +318,7 @@ static void setting_off (void)
 
 	/* The server thread reads agent.cfg some seconds after the start */
 	run_for (SHOWN_US, 2 * POLL_US, setting_on);
-	assert (!strcmp (events, "HASDD"));
+	assert (!strcmp (events, "ADD"));
 }
 
 static void no_fault (void)
@@ -331,9 +334,9 @@ static void one_fault (void)
 	reset (1);
 	append ("the last line");
 	run_for (SHOWN_US, POLL_US, stop_usb);
-	/* The PowerPC stops first and the screens are drawn once each */
-	assert (!strcmp (events, "HASDD"));
-	assert (hw_reset == (RESET_BITS & ~(RSTB_CPU | RSTB_AI_I2S3)));
+	/* The screens are drawn once each */
+	assert (!strcmp (events, "ADD"));
+	assert (hw_reset == (RESET_BITS & ~RSTB_AI_I2S3));
 	assert (lt_reset == (RESET_BITS & ~RSTB_AI_I2S5));
 	assert (crash_number == 1 && drawn.stopped == 1 && !drawn.illegal && !drawn.agent_thread && !drawn.no_buttons);
 	assert (drawn.process == 4 && drawn.thread == 17);
@@ -346,10 +349,32 @@ static void one_fault (void)
 	uint32_t length = sizeof text - 1;
 	assert (block.text_length >= length && !memcmp (block.text + block.text_length - length, text, length));
 
-	/* The PowerPC is halted at the next scan, not at the end of the poll */
+	/* The screen is drawn at the next scan, not at the end of the poll */
 	reset (1);
 	run_for (SHOWN_US, POLL_US + FAULT_SCAN_US, stop_usb);
-	assert (events[0] == 'H' && halted_at <= POLL_US + 2 * FAULT_SCAN_US);
+	assert (!strcmp (events, "ADD") && drawn_at <= POLL_US + 2 * FAULT_SCAN_US);
+}
+
+static void flip_gamepad (void)
+{
+	*gpu_register (GRPH_PRIMARY_SURFACE_ADDRESS + D2_OFFSET) += 0x1000;
+}
+
+static void tile_tv (void)
+{
+	*gpu_register (GRPH_CONTROL) = 0;
+}
+
+static void program_draws (void)
+{
+	/* The PowerPC still runs, so its next buffer on either head gets the screen again, once */
+	void (*const changes[]) (void) = { flip_gamepad, tile_tv };
+	for (uint32_t i = 0; i < 2; i++) {
+		reset (1);
+		stop_fs ();
+		run_for (SHOWN_US, SETTLE_US, changes[i]);
+		assert (!strcmp (events, "ABDDDD") && crash_number == 1);
+	}
 }
 
 static void several_faults (void)
@@ -359,18 +384,18 @@ static void several_faults (void)
 	stop_thread (9, 7);
 	stop_thread (30, 8);
 	run_for (SHOWN_US, SETTLE_US + 2 * POLL_US, stop_usb);
-	assert (!strcmp (events, "HASDDDD"));
+	assert (!strcmp (events, "ADDDD"));
 	assert (drawn.thread == 9 && drawn.stopped == 3 && crash_number == 1);
 }
 
 static void fault_in_fs (void)
 {
-	/* MCP must not write logs without IOS-FS, so a press waits for them only until the wait ends */
+	/* MCP must not write logs without IOS-FS. A press has none to wait for. */
 	reset (1);
 	stop_fs ();
 	run_for (2 * STORE_WAIT_US, 2 * SETTLE_US, press_power);
-	assert (!strcmp (events, "HABSDD0") && drawn.process == PID_FS);
-	assert (slept >= STORE_WAIT_US && slept <= STORE_WAIT_US + SETTLE_US + POLL_US);
+	assert (!strcmp (events, "ABDD0") && drawn.process == PID_FS);
+	assert (slept <= 2 * SETTLE_US + 2 * POLL_US);
 }
 
 static void fault_in_bsp (void)
@@ -379,7 +404,7 @@ static void fault_in_bsp (void)
 	reset (1);
 	stop_thread (12, PID_BSP);
 	run_for (STORE_WAIT_US, 0, 0);
-	assert (!strcmp (events, "HASDD") && !bsp_reads && drawn.no_buttons);
+	assert (!strcmp (events, "ADD") && !bsp_reads && drawn.no_buttons);
 }
 
 static void table_end (void)
@@ -387,7 +412,7 @@ static void table_end (void)
 	reset (1);
 	stop_thread (KERNEL_THREADS - 1, 12);
 	run_for (SHOWN_US, 0, 0);
-	assert (!strcmp (events, "HASDD") && drawn.thread == KERNEL_THREADS - 1);
+	assert (!strcmp (events, "ADD") && drawn.thread == KERNEL_THREADS - 1);
 }
 
 static void unexpected_kernel (void)
@@ -435,7 +460,7 @@ static void own_threads (void)
 	server_thread = 3;
 	stop_thread (3, PID_MCP);
 	run_for (SHOWN_US, 0, 0);
-	assert (!strcmp (events, "HASDD") && strstr (drawn.agent_thread, "server"));
+	assert (!strcmp (events, "ADD") && strstr (drawn.agent_thread, "server"));
 
 	/* The LED thread's check: nothing with the setting off or the screen thread running */
 	reset (0);
@@ -465,7 +490,7 @@ static void during_other_work (void)
 		reset (1);
 		trace_armed = trace;
 		run_for (3 * SETTLE_US, POLL_US, switch_title);
-		assert (!strcmp (events, "HASDD"));
+		assert (!strcmp (events, "ADD"));
 	}
 
 	/* A PowerPC crash stays on screen: its fault screen would hide what came first */
@@ -481,6 +506,7 @@ int main (void)
 	setting_off ();
 	no_fault ();
 	one_fault ();
+	program_draws ();
 	several_faults ();
 	fault_in_fs ();
 	fault_in_bsp ();
@@ -489,7 +515,7 @@ int main (void)
 	illegal_instruction ();
 	own_threads ();
 	during_other_work ();
-	puts ("IOSU faults: setting off, no, one and several faults, IOS-FS, IOS-BSP, the table's end, an unexpected "
+	puts ("IOSU faults: setting off, no, one and several faults, a program that draws, IOS-FS, IOS-BSP, the table's end, an unexpected "
 	      "kernel, illegal instructions, own threads and other work passed");
 	return 0;
 }

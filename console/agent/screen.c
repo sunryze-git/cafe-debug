@@ -5,8 +5,8 @@
  * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
  * After a crash, a press of POWER turns the console off and a press of EJECT restarts it, since Cafe OS is
  * no longer there to do it.
- * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c), halts the PowerPC and
- * shows them the same way.
+ * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c) and shows them the same
+ * way, while the PowerPC keeps running.
  * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
  * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
 #include "bsp.h"
@@ -43,9 +43,6 @@ enum {
 #define RSTB_AI_I2S5 0x8
 #define HW_RSTCTRL 0x0d800194
 #define RSTB_AI_I2S3 0x4000
-/* The PowerPC's hard and soft resets. IOS-BSP clears the same two bits when MCP halts the PowerPC with
- * bspWrite("PPC", 0, "Exe", 1, 2), but may be the process that stopped. */
-#define RSTB_CPU 0x210
 
 /* MochaPayload's syslogserver.h */
 typedef struct {
@@ -464,10 +461,22 @@ static void start_led (void)
 	}
 }
 
-static void draw_fault (const FaultReport *fault)
+static void draw_fault (const FaultReport *fault, uint32_t surfaces[2])
 {
-	show (0, fault);
-	show (D2_OFFSET, fault);
+	for (uint32_t head = 0; head < 2; head++) {
+		surfaces[head] = gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + head * D2_OFFSET);
+		show (head * D2_OFFSET, fault);
+	}
+}
+
+/* Whether the running program has put another buffer on a head since draw_fault */
+static int screen_replaced (const uint32_t surfaces[2])
+{
+	for (uint32_t head = 0; head < 2; head++)
+		if (gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + head * D2_OFFSET) != surfaces[head]
+		    || gpu_read (GRPH_CONTROL + head * D2_OFFSET) != GRPH_CONTROL_LINEAR)
+			return 1;
+	return 0;
 }
 
 static int heartbeat_stopped;
@@ -501,11 +510,10 @@ static void publish_fault (const volatile SyslogRing *ring, const FaultReport *f
 	text_revision++;
 }
 
-/* Halts the PowerPC, shows the stopped IOSU thread at context, and waits for POWER or EJECT for good.
- * The stopped process may be any of them, IOS-FS included, so nothing here may wait for one. */
+/* Shows the stopped IOSU thread at context, and waits for POWER or EJECT for good. The PowerPC keeps
+ * running. The stopped process may be any of them, IOS-FS included, so nothing here may wait for one. */
 static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 {
-	hold_in_reset (HW_RSTCTRL, RSTB_CPU);
 	silence_audio ();
 	FaultReport fault;
 	fault_read (context, &fault);
@@ -514,16 +522,17 @@ static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 	else if ((int) fault.thread == led_thread)
 		fault.agent_thread = "Cafe Debug's LED thread";
 	count_faults (&fault);
-	mcp_usleep (SETTLE_US);
-	count_faults (&fault);
 	publish_fault (ring, &fault);
-	draw_fault (&fault);
+	uint32_t surfaces[2];
+	draw_fault (&fault, surfaces);
 	watch_buttons (ring->write_offset);
+	/* MCP stores logs only after a PowerPC crash, so a press has nothing to wait for */
+	stored = 1;
 	crash_number++;
 	for (;;) {
 		poll (ring);
-		if (count_faults (&fault))
-			draw_fault (&fault);
+		if (count_faults (&fault) || screen_replaced (surfaces))
+			draw_fault (&fault, surfaces);
 	}
 }
 

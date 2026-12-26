@@ -726,7 +726,7 @@ static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *
 		report->illegal ? "pc is just past the instruction."
 				: "IOSU did not record what kind of fault this was, or its address.",
 		report->illegal ? "" : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
-		"The PowerPC was halted. The rest of IOSU is still running.",
+		"The rest of the console is still running, so the program may draw over this.",
 		report->no_buttons ? "IOS-BSP stopped, so hold POWER to turn the console off."
 				   : "Press POWER to turn the console off, or EJECT to restart it.",
 	};

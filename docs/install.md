@@ -95,14 +95,14 @@ reaches the PC, and POWER and EJECT still turn the console off and restart it.
 
 IOSU is the operating system on the console's ARM processor, and the agent runs inside it. By default,
 a bad memory access or illegal instruction in any IOSU process makes IOSU panic and the console
-restarts. With `iosu_fault_screen = on`, only the thread that faulted stops. The agent then halts the
-PowerPC, which ends the running program, and shows the IOSU process, the thread and its registers on the
-TV and the GamePad. POWER turns the console off and EJECT restarts it; a press can take up to 15 seconds
-to act. There is no way to continue.
+restarts. With `iosu_fault_screen = on`, only the thread that faulted stops. The agent then
+silences the sound and shows the IOSU process, the thread and its registers on the TV and the GamePad.
+POWER turns the console off and EJECT restarts it. There is no way to continue.
 
 This has not been tested on a console yet. It is off by default because the rest of IOSU keeps running
-after the fault, where a panic would have stopped everything. The PowerPC is usually halted within 50 ms, but
-until then the program can still use the storage. Turn it on for debugging IOSU, not for everyday use.
+after the fault, where a panic would have stopped everything. The running program is not stopped
+either: it can still use the storage, and one that keeps drawing can cover the screen between the agent's
+redraws, four times a second. Turn it on for debugging IOSU, not for everyday use.
 
 It cannot show:
 
