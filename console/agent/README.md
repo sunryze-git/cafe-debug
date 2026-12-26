@@ -121,16 +121,17 @@ about a bad stack. These instructions too must be the kernel's own, or the setti
 It then looks through the kernel's 180 thread contexts for state 6 every 50 ms, and also during a title
 switch's log screen and a display trace. On the first one it:
 
-1. silences the audio and draws the screen. The first thread found is shown, with a count of the others
+1. ends MCP's heartbeat thread, which would store the logs through IOS-FS about 5 s after the PowerPC stops;
+2. halts the PowerPC by clearing bits `0x210` of `HW_RSTCTRL`, the same write IOS-BSP makes for MCP, but
+   without asking IOS-BSP, which may be the process that stopped. A running program puts its own tiled
+   buffers on the display controllers every frame, which show as garbage in the linear mode of the screen;
+3. silences the audio and draws the screen. The first thread found is shown, with a count of the others
    that is kept up to date;
-2. draws again when the running program puts another buffer on a display controller, checked every 250 ms;
-3. handles POWER and EJECT as after a PowerPC crash, for good, but without waiting for stored logs.
+4. draws again when a display controller shows another buffer, from a flip the GPU still had queued, checked
+   every 250 ms;
+5. handles POWER and EJECT as after a PowerPC crash, for good, but without waiting for stored logs.
 
-The PowerPC keeps running.
-
-Nothing on this path opens a file or waits for IOS-FS. If the PowerPC hangs, MCP misses its heartbeat and
-stores the logs, which would write through IOS-FS, so the agent ends that MCP thread when a thread of IOS-FS
-has stopped. When a thread of IOS-BSP has stopped,
+Nothing on this path opens a file or waits for IOS-FS. When a thread of IOS-BSP has stopped,
 the buttons cannot be read, so the screen says to hold POWER. The LED thread checks on the screen thread
 and panics IOSU if that one has stopped, after putting `IOS_Panic` and the mask back.
 

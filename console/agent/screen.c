@@ -5,8 +5,8 @@
  * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
  * After a crash, a press of POWER turns the console off and a press of EJECT restarts it, since Cafe OS is
  * no longer there to do it.
- * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c) and shows them the same
- * way, while the PowerPC keeps running.
+ * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c), halts the PowerPC and
+ * shows them the same way.
  * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
  * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
 #include "bsp.h"
@@ -43,6 +43,9 @@ enum {
 #define RSTB_AI_I2S5 0x8
 #define HW_RSTCTRL 0x0d800194
 #define RSTB_AI_I2S3 0x4000
+/* The PowerPC's hard and soft resets. IOS-BSP clears the same two bits when MCP halts the PowerPC with
+ * bspWrite("PPC", 0, "Exe", 1, 2), but may be the process that stopped. */
+#define RSTB_CPU 0x210
 
 /* MochaPayload's syslogserver.h */
 typedef struct {
@@ -469,7 +472,7 @@ static void draw_fault (const FaultReport *fault, uint32_t surfaces[2])
 	}
 }
 
-/* Whether the running program has put another buffer on a head since draw_fault */
+/* Whether a head shows another buffer since draw_fault: the GPU may still finish flips the program queued */
 static int screen_replaced (const uint32_t surfaces[2])
 {
 	for (uint32_t head = 0; head < 2; head++)
@@ -479,18 +482,10 @@ static int screen_replaced (const uint32_t surfaces[2])
 	return 0;
 }
 
-static int heartbeat_stopped;
-
 /* Takes the threads stopped so far into the report, and returns whether it changed */
 static int count_faults (FaultReport *fault)
 {
 	FaultScan scan = fault_scan ();
-	/* MCP stores its logs once it misses the PowerPC's heartbeat. Without IOS-FS that could hang or write
-	 * with damaged state, so it is stopped first. */
-	if (scan.processes & (1 << PID_FS) && !heartbeat_stopped) {
-		heartbeat_stopped = 1;
-		mcp_stop_heartbeat ();
-	}
 	int no_buttons = !!(scan.processes & (1 << PID_BSP));
 	if (scan.count == fault->stopped && no_buttons == fault->no_buttons)
 		return 0;
@@ -510,10 +505,13 @@ static void publish_fault (const volatile SyslogRing *ring, const FaultReport *f
 	text_revision++;
 }
 
-/* Shows the stopped IOSU thread at context, and waits for POWER or EJECT for good. The PowerPC keeps
- * running. The stopped process may be any of them, IOS-FS included, so nothing here may wait for one. */
+/* Halts the PowerPC, whose program would keep putting its own buffers on the display controllers, shows the
+ * stopped IOSU thread at context, and waits for POWER or EJECT for good. The stopped process may be any of them, IOS-FS included, so nothing here may wait for one. */
 static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 {
+	/* MCP would store its logs once it misses the PowerPC's heartbeat, which could hang or write damaged state */
+	mcp_stop_heartbeat ();
+	hold_in_reset (HW_RSTCTRL, RSTB_CPU);
 	silence_audio ();
 	FaultReport fault;
 	fault_read (context, &fault);
@@ -526,7 +524,7 @@ static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 	uint32_t surfaces[2];
 	draw_fault (&fault, surfaces);
 	watch_buttons (ring->write_offset);
-	/* MCP stores logs only after a PowerPC crash, so a press has nothing to wait for */
+	/* MCP stores no logs without the heartbeat, so a press has nothing to wait for */
 	stored = 1;
 	crash_number++;
 	for (;;) {

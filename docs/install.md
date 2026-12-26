@@ -97,7 +97,7 @@ IOSU is the operating system on the console's ARM processor, and the agent runs 
 a bad memory access or illegal instruction in any IOSU process makes IOSU panic and the console
 restarts, or freeze until you hold POWER if the console boots through Stroopwafel. So does a process that
 panics on purpose, by calling `IOS_Panic`. With `iosu_fault_screen = on`, only the thread that faulted or
-panicked stops. The agent then silences the sound and shows the IOSU process, the thread, its registers and
+panicked stops. The agent then stops the running program, silences the sound and shows the IOSU process, the thread, its registers and
 a panic's message on the TV and the GamePad.
 POWER turns the console off and EJECT restarts it. There is no way to continue.
 
@@ -106,9 +106,7 @@ The message is then at the start of the next boot's system log.
 
 On a console, a bad read, a bad jump and a call of `IOS_Panic` in IOS-MCP have been tested. Faults and panics
 in other processes and illegal instructions have not. It is off by default because the rest of IOSU keeps running
-after the fault, where a panic would have stopped everything. The running program is not stopped
-either: it can still use the storage, and one that keeps drawing can cover the screen between the agent's
-redraws, four times a second. Turn it on for debugging IOSU, not for everyday use.
+after the fault, where a panic would have stopped everything. Turn it on for debugging IOSU, not for everyday use.
 
 It cannot show:
 

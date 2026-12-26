@@ -744,7 +744,7 @@ static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *
 		report->panicked  ? "The registers are from that call."
 		: report->illegal ? ""
 				  : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
-		"The rest of the console is still running, so the program may draw over this.",
+		"The running program was stopped. The rest of IOSU is still running.",
 		report->no_buttons ? "IOS-BSP stopped, so hold POWER to turn the console off."
 				   : "Press POWER to turn the console off, or EJECT to restart it.",
 	};

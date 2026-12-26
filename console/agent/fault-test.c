@@ -58,7 +58,7 @@ static uint32_t kernel_stack[MESSAGE_BELOW_TOP / 4];
 static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4];
 
 /* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
- * D draws a fault, C draws a crash, B stops MCP's heartbeat thread, P panics, 0 and 1 are
+ * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, 0 and 1 are
  * IOS_Shutdown */
 static char events[64];
 static uint32_t slept, drawn_at, longest_sleep, messages, bsp_reads;
@@ -144,6 +144,11 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 	for (uint32_t i = 1; i < PANIC_EXIT_WORDS; i++)
 		if (a == panic_exit[i].address)
 			assert (exit_code[0] == panic_exit[0].original && (i == 1 || exit_code[1] == PANIC_DIRECTLY));
+	if (a == HW_RSTCTRL && *word & ~b & RSTB_CPU) {
+		/* Or MCP misses the heartbeat and writes its logs */
+		assert (strchr (events, 'B') && !(b & RSTB_CPU));
+		event ('H');
+	}
 	if (a == HW_RSTCTRL && *word & ~b & RSTB_AI_I2S3)
 		event ('A');
 	*word = b;
@@ -277,7 +282,7 @@ static void reset (int setting)
 		exit_code[i] = panic_exit[i].original;
 	memset (kernel_stack, 0, sizeof kernel_stack);
 	config_changed = setting ? CONFIG_IOSU_FAULT_SCREEN : 0;
-	watching = tried = heartbeat_stopped = 0;
+	watching = tried = 0;
 	screen_thread = crash_number = kernel_calls = mask_writes = 0;
 	server_thread = led_thread = -1;
 	trace_armed = 0;
@@ -369,7 +374,7 @@ static void setting_off (void)
 
 	/* The server thread reads agent.cfg some seconds after the start */
 	run_for (SHOWN_US, 2 * POLL_US, setting_on);
-	assert (!strcmp (events, "ADD"));
+	assert (!strcmp (events, "BHADD"));
 }
 
 static void no_fault (void)
@@ -386,8 +391,8 @@ static void one_fault (void)
 	append ("the last line");
 	run_for (SHOWN_US, POLL_US, stop_usb);
 	/* The screens are drawn once each */
-	assert (!strcmp (events, "ADD"));
-	assert (hw_reset == (RESET_BITS & ~RSTB_AI_I2S3));
+	assert (!strcmp (events, "BHADD"));
+	assert (hw_reset == (RESET_BITS & ~RSTB_AI_I2S3 & ~RSTB_CPU));
 	assert (lt_reset == (RESET_BITS & ~RSTB_AI_I2S5));
 	assert (crash_number == 1 && drawn.stopped == 1 && !drawn.illegal && !drawn.agent_thread && !drawn.no_buttons);
 	assert (drawn.process == 4 && drawn.thread == 17);
@@ -403,7 +408,7 @@ static void one_fault (void)
 	/* The screen is drawn at the next scan, not at the end of the poll */
 	reset (1);
 	run_for (SHOWN_US, POLL_US + FAULT_SCAN_US, stop_usb);
-	assert (!strcmp (events, "ADD") && drawn_at <= POLL_US + 2 * FAULT_SCAN_US);
+	assert (!strcmp (events, "BHADD") && drawn_at <= POLL_US + 2 * FAULT_SCAN_US);
 }
 
 static void flip_gamepad (void)
@@ -416,15 +421,15 @@ static void tile_tv (void)
 	*gpu_register (GRPH_CONTROL) = 0;
 }
 
-static void program_draws (void)
+static void queued_flips (void)
 {
-	/* The PowerPC still runs, so its next buffer on either head gets the screen again, once */
+	/* A flip that was still queued on either head gets the screen again, once */
 	void (*const changes[]) (void) = { flip_gamepad, tile_tv };
 	for (uint32_t i = 0; i < 2; i++) {
 		reset (1);
 		stop_fs ();
 		run_for (SHOWN_US, SETTLE_US, changes[i]);
-		assert (!strcmp (events, "ABDDDD") && crash_number == 1);
+		assert (!strcmp (events, "BHADDDD") && crash_number == 1);
 	}
 }
 
@@ -435,17 +440,17 @@ static void several_faults (void)
 	stop_thread (9, 7);
 	stop_thread (30, 8);
 	run_for (SHOWN_US, SETTLE_US + 2 * POLL_US, stop_usb);
-	assert (!strcmp (events, "ADDDD"));
+	assert (!strcmp (events, "BHADDDD"));
 	assert (drawn.thread == 9 && drawn.stopped == 3 && crash_number == 1);
 }
 
 static void fault_in_fs (void)
 {
-	/* MCP must not write logs without IOS-FS. A press has none to wait for. */
+	/* A press has no logs to wait for */
 	reset (1);
 	stop_fs ();
 	run_for (2 * STORE_WAIT_US, 2 * SETTLE_US, press_power);
-	assert (!strcmp (events, "ABDD0") && drawn.process == PID_FS);
+	assert (!strcmp (events, "BHADD0") && drawn.process == PID_FS);
 	assert (slept <= 2 * SETTLE_US + 2 * POLL_US);
 }
 
@@ -455,7 +460,7 @@ static void fault_in_bsp (void)
 	reset (1);
 	stop_thread (12, PID_BSP);
 	run_for (STORE_WAIT_US, 0, 0);
-	assert (!strcmp (events, "ADD") && !bsp_reads && drawn.no_buttons);
+	assert (!strcmp (events, "BHADD") && !bsp_reads && drawn.no_buttons);
 }
 
 static void table_end (void)
@@ -463,7 +468,7 @@ static void table_end (void)
 	reset (1);
 	stop_thread (KERNEL_THREADS - 1, 12);
 	run_for (SHOWN_US, 0, 0);
-	assert (!strcmp (events, "ADD") && drawn.thread == KERNEL_THREADS - 1);
+	assert (!strcmp (events, "BHADD") && drawn.thread == KERNEL_THREADS - 1);
 }
 
 static void unexpected_kernel (void)
@@ -494,7 +499,7 @@ static void stroopwafel (void)
 	reset (1);
 	memcpy (code[1], handlers[1].code, sizeof code[1]);
 	run_for (SHOWN_US, POLL_US, stop_usb);
-	assert (mask_writes == 1 && !strcmp (events, "ADD"));
+	assert (mask_writes == 1 && !strcmp (events, "BHADD"));
 
 	/* Any other code in any word of any handler, and nothing is touched */
 	for (uint32_t i = 0; i < HANDLERS * HOOK_WORDS; i++) {
@@ -550,7 +555,7 @@ static void panics (void)
 		reset (1);
 		panic_text = messages_shown[i][0];
 		run_for (SHOWN_US, POLL_US, panic_fs);
-		assert (!strcmp (events, "ABDD") && drawn.panicked && !drawn.illegal);
+		assert (!strcmp (events, "BHADD") && drawn.panicked && !drawn.illegal);
 		assert (drawn.process == PID_FS && drawn.thread == 42 && !strcmp (drawn.message, messages_shown[i][1]));
 		/* The registers of the system call */
 		assert (drawn.registers[FAULT_PC] == 0xdead2aac && drawn.registers[FAULT_LR] == 0xdead2aa8);
@@ -583,7 +588,7 @@ static void own_threads (void)
 	server_thread = 3;
 	stop_thread (3, PID_MCP);
 	run_for (SHOWN_US, 0, 0);
-	assert (!strcmp (events, "ADD") && strstr (drawn.agent_thread, "server"));
+	assert (!strcmp (events, "BHADD") && strstr (drawn.agent_thread, "server"));
 
 	/* The LED thread's check: nothing with the setting off or the screen thread running */
 	reset (0);
@@ -613,7 +618,7 @@ static void during_other_work (void)
 		reset (1);
 		trace_armed = trace;
 		run_for (3 * SETTLE_US, POLL_US, switch_title);
-		assert (!strcmp (events, "ADD"));
+		assert (!strcmp (events, "BHADD"));
 	}
 
 	/* A PowerPC crash stays on screen: its fault screen would hide what came first */
@@ -629,7 +634,7 @@ int main (void)
 	setting_off ();
 	no_fault ();
 	one_fault ();
-	program_draws ();
+	queued_flips ();
 	several_faults ();
 	fault_in_fs ();
 	fault_in_bsp ();
@@ -640,7 +645,7 @@ int main (void)
 	panics ();
 	own_threads ();
 	during_other_work ();
-	puts ("IOSU faults: setting off, no, one and several faults, a program that draws, IOS-FS, IOS-BSP, the table's end, an unexpected "
+	puts ("IOSU faults: setting off, no, one and several faults, queued flips, IOS-FS, IOS-BSP, the table's end, an unexpected "
 	      "kernel, Stroopwafel's hooks, illegal instructions, panics, own threads and other work passed");
 	return 0;
 }

@@ -24,8 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   console it left, or returns to the app if that console was disconnected.
 - `iosu_fault_screen = on` in `agent.cfg` shows a crash screen on the TV and the GamePad when a process
   of IOSU itself faults or calls `IOS_Panic`, where the console otherwise restarts, or freezes with
-  Stroopwafel. The screen has the process, thread, registers and the panic's message. With Stroopwafel,
-  panics of the IOSU kernel restart the console again too. Off by default;
+  Stroopwafel. The program stops, and the screen has the process, thread, registers and the panic's
+  message. With Stroopwafel, panics of the IOSU kernel restart the console again too. Off by default;
   see [what it cannot show](docs/install.md#iosu-fault-screen).
 
 ### Changed
