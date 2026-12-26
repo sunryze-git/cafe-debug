@@ -120,10 +120,14 @@ volatile uint32_t text_revision;
 DisplayTrace display_trace;
 volatile uint32_t trace_revision;
 volatile uint32_t trace_armed;
-static char log_text[LOG_TEXT];
+/* Only the screen thread uses these: the transition screen's text is done with before a crash is parsed */
+static union {
+	CrashReport report;
+	char log_text[LOG_TEXT];
+} scratch;
 uint32_t agent_ready;
 
-/* Shows an IOSU fault, or the PowerPC crash in block when fault is 0 */
+/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0 */
 static void show (uint32_t offset, const FaultReport *fault)
 {
 	Canvas canvas = {
@@ -135,7 +139,7 @@ static void show (uint32_t offset, const FaultReport *fault)
 	if (fault)
 		draw_fault_screen (&canvas, (const Fonts *) fonts_blob, fault);
 	else
-		draw_crash_screen (&canvas, (const Fonts *) fonts_blob, &block.report);
+		draw_crash_screen (&canvas, (const Fonts *) fonts_blob, &scratch.report);
 	flush_dcache (canvas.pixels, canvas.pitch * canvas.height * 4);
 	gpu_write (GRPH_UPDATE + offset, GRPH_UPDATE_LOCK);
 	gpu_write (GRPH_CONTROL + offset, GRPH_CONTROL_LINEAR);
@@ -273,7 +277,7 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	block.text_length = copy_text (ring, end, block.text, REPORT_TEXT);
 	compiler_barrier ();
 	text_revision++;
-	parse_report (block.text, block.text_length, &block.report);
+	parse_report (block.text, block.text_length, &scratch.report);
 	if (config_enabled (CONFIG_CRASH_SCREEN)) {
 		show (0, 0);
 		show (D2_OFFSET, 0);
@@ -383,11 +387,11 @@ static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
 			seen = now;
 		}
 		if (heads && since_draw >= REDRAW_STEPS && (heads != drawn_heads || now != drawn_at)) {
-			uint32_t length = copy_text (ring, now, log_text, LOG_TEXT);
+			uint32_t length = copy_text (ring, now, scratch.log_text, LOG_TEXT);
 			for (uint32_t head = 0; head < 2; head++)
 				if (heads & (1 << head)) {
 					const Canvas *canvas = &canvases[head];
-					draw_log_screen (canvas, (const Fonts *) fonts_blob, log_text, length);
+					draw_log_screen (canvas, (const Fonts *) fonts_blob, scratch.log_text, length);
 					flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
 				}
 			drawn_heads = heads;
