@@ -153,11 +153,14 @@ recordings and timings would need the original assets and a direct comparison ag
 
 ## Console crash screen
 
-The crash screen that the agent draws on the TV and GamePad (`console/agent/render.c`) uses the same
-light colours, but flat: no dots, gradients, shadows or panels. A cyan strip holds the kind of crash and,
-in one line below it, the cause and the place. Under it the stack trace, or the log, stands beside the
-registers, with a thin line between them. The first program frame sits on a pale cyan band. The line at the
-bottom has the program's facts on the left and what POWER and EJECT do on the right. The IOSU fault screen
-has the same frame. Spleen is the only font, and nothing is drawn twice to look bold, which smears it.
+The crash screen that the agent draws on the TV and GamePad (`console/agent/render.c`) follows the console's
+own error screens rather than the toolkit: white text on black in the console's font, with grey for what
+matters less. The kind of crash is at the top, with the cause and the place in one line below it. Under them
+the stack trace, or the log, stands beside the registers, with a thin line between them. The first program
+frame sits on a grey band. The line at the bottom has the program's facts on the left and what POWER and
+EJECT do on the right. The IOSU fault screen has the same frame.
+
+The font is `CafeStd.ttf`, read from where Cafe OS keeps it in memory for every program, so the toolkit does
+not contain it. Without it the screen uses Spleen, which the agent has built in.
 `scripts/preview-crash-screen.sh` renders the screen on the PC at 1080, 720 and 480 lines
 ([building.md](building.md#previewing-the-crash-screen)).

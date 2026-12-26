@@ -66,7 +66,7 @@ static int check_log_screen (void)
 static uint32_t draw_fault (Canvas *canvas, const Fonts *fonts, const FaultReport *report)
 {
 	memset (canvas->pixels, 0, canvas->pitch * canvas->height * 4);
-	draw_fault_screen (canvas, fonts, report);
+	draw_fault_screen (canvas, fonts, 0, report);
 	uint32_t hash = 2166136261u;
 	for (uint32_t i = 0; i < canvas->pitch * canvas->height; i++)
 		hash = (hash ^ canvas->pixels[i]) * 16777619u;

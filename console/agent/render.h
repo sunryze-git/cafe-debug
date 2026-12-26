@@ -3,6 +3,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "truetype.h"
+
 typedef struct {
 	uint32_t *pixels;
 	uint32_t pitch, width, height;
@@ -66,7 +68,8 @@ typedef struct {
  * and may go on after it */
 void parse_report (const char *text, uint32_t length, CrashReport *report);
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report);
+/* The screens use the console's own font, or with outlines 0 the built-in one */
+void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const CrashReport *report);
 
 /* pc, lr and sp, then r0 to r12. pc is as saved, past the instruction that faulted. */
 enum { FAULT_PC,
@@ -99,7 +102,7 @@ typedef struct {
 	int no_buttons;
 } FaultReport;
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report);
+void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const FaultReport *report);
 
 /* Writes the report as log lines, at most FAULT_TEXT bytes, and returns their length */
 #define FAULT_TEXT 704

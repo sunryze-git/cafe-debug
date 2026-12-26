@@ -17,6 +17,7 @@
 #undef mcp_request_power_off
 #undef mcp_request_restart
 #undef mcp_held_suspend
+#undef mcp_shared_data
 #undef mcp_powerpc_crashed
 #undef resource_reply
 #undef kernel_command
@@ -33,6 +34,7 @@
 #define mcp_request_power_off test_request_power_off
 #define mcp_request_restart test_request_restart
 #define mcp_held_suspend held_suspend
+#define mcp_shared_data shared_data
 #define mcp_powerpc_crashed powerpc_crashed
 #define resource_reply test_resource_reply
 #define kernel_command test_kernel_command
@@ -52,6 +54,7 @@ int test_request_restart (void);
 int test_resource_reply (void *request, int result);
 static uint32_t transitions_enabled;
 static void *held_suspend;
+static const uint8_t shared_data[4];
 static uint32_t powerpc_crashed = 1;
 uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c);
 int test_printf (const char *format, ...);
@@ -60,6 +63,22 @@ int test_stop_heartbeat (void);
 
 #include "fault.c"
 #include "screen.c"
+
+static int font_loaded;
+
+int truetype_open_shared (TrueType *font, const uint8_t *shared, uint32_t length)
+{
+	/* Between root's splash buffers, which the displays may still show */
+	assert ((uintptr_t) font == 0x17500000 + 1280 * 720 * 4);
+	assert (shared == shared_data && length == SHARED_DATA_SIZE);
+	return font_loaded;
+}
+
+void truetype_cache (TrueType *font, void *memory, uint32_t length)
+{
+	assert (memory == font + 1);
+	assert ((uint32_t) (uintptr_t) memory + length == 0x178c0000);
+}
 
 /* The kernel's own limit, compared at 0x0812cb34 */
 #define KERNEL_THREADS 180
@@ -311,18 +330,20 @@ static void check_hidden (const Canvas *canvas)
 	assert (slept - hidden_at >= 1000000 / 50);
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
+void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const CrashReport *report)
 {
 	(void) fonts, (void) report;
 	check_hidden (canvas);
 	/* Neither appears before the other */
 	assert (!*gpu_register (GRPH_ENABLE) && !*gpu_register (GRPH_ENABLE + D2_OFFSET));
+	assert (!outlines == !font_loaded);
 	event ('C');
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, TrueType *outlines, const FaultReport *report)
 {
 	(void) fonts;
+	assert (!outlines == !font_loaded);
 	check_hidden (canvas);
 	tv_draws += canvas->height == 720;
 	drawn = *report;
@@ -807,6 +828,7 @@ static void during_other_work (void)
 	/* MCP prints its count of fatal errors seconds later: the PC's text gets it, and the screen stays as it is */
 	reset (1);
 	uint32_t revision = text_revision;
+	font_loaded = 1;
 	run_for (8 * SETTLE_US, 0, crash_and_count);
 	assert (!strcmp (events, "ASCC") && text_revision == revision + 4);
 	assert (!memcmp (block.text + block.text_length - 17, "fatal errors - 7\n", 17));

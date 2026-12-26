@@ -84,6 +84,10 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
  * switch (docs/protocol.md, "Display trace"); the server's write table holds the same range */
 #define SPLASH_START 0x17500000
 #define SPLASH_END 0x17a64000
+/* The memory between the two, where a crash screen puts what it reads from the console's font: the PowerPC has
+ * stopped by then */
+#define SPARE_START 0x17884000
+#define SPARE_END 0x178c0000
 /* The transition screen checks the heads every 20 ms for up to 15 s and redraws at most every 100 ms */
 #define TRANSITION_STEP_US 20000
 #define TRANSITION_STEPS 750
@@ -153,6 +157,9 @@ static uint32_t head_canvas (uint32_t offset, Canvas *canvas)
  * unless it has no graphics of its own, so the displays are black while linear pixels go into them. */
 static void show (const FaultReport *fault, uint32_t surfaces[2])
 {
+	TrueType *font = (TrueType *) SPARE_START, *outlines = 0;
+	if (truetype_open_shared (font, mcp_shared_data, SHARED_DATA_SIZE))
+		outlines = font;
 	Canvas canvases[2];
 	for (uint32_t head = 0; head < 2; head++) {
 		surfaces[head] = head_canvas (head * D2_OFFSET, &canvases[head]);
@@ -164,10 +171,12 @@ static void show (const FaultReport *fault, uint32_t surfaces[2])
 		const Canvas *canvas = &canvases[head];
 		if (!surfaces[head])
 			continue;
+		if (outlines)
+			truetype_cache (outlines, outlines + 1, SPARE_END - SPARE_START - sizeof *outlines);
 		if (fault)
-			draw_fault_screen (canvas, (const Fonts *) fonts_blob, fault);
+			draw_fault_screen (canvas, (const Fonts *) fonts_blob, outlines, fault);
 		else
-			draw_crash_screen (canvas, (const Fonts *) fonts_blob, &scratch.report);
+			draw_crash_screen (canvas, (const Fonts *) fonts_blob, outlines, &scratch.report);
 		flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
 	}
 	for (uint32_t head = 0; head < 2; head++) {
