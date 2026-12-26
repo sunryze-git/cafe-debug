@@ -5,10 +5,13 @@
  * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
  * After a crash, a press of POWER turns the console off and a press of EJECT restarts it, since Cafe OS is
  * no longer there to do it.
+ * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c), halts the PowerPC and
+ * shows them the same way.
  * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
  * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
 #include "bsp.h"
 #include "config.h"
+#include "fault.h"
 #include "fonts_blob.h"
 #include "mcp.h"
 #include "server.h"
@@ -40,6 +43,9 @@ enum {
 #define RSTB_AI_I2S5 0x8
 #define HW_RSTCTRL 0x0d800194
 #define RSTB_AI_I2S3 0x4000
+/* The PowerPC's hard and soft resets. IOS-BSP clears the same two bits when MCP halts the PowerPC with
+ * bspWrite("PPC", 0, "Exe", 1, 2), but may be the process that stopped. */
+#define RSTB_CPU 0x210
 
 /* MochaPayload's syslogserver.h */
 typedef struct {
@@ -56,6 +62,8 @@ static const char power_pressed[] = "MCP: Power button pressed";
 static const char eject_pressed[] = "MCP: Eject button pressed";
 static const char logs_stored[] = "MCP: Finished storing current logs";
 #define POLL_US 250000
+/* How often stopped IOSU threads are looked for between two polls */
+#define FAULT_SCAN_US 50000
 /* MCP stops the PowerPC as it prints the marker */
 #define SETTLE_US 1000000
 /* MCP prints its count of fatal errors a few seconds after the marker */
@@ -77,6 +85,8 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 /* A display trace samples both display controllers every 5 ms for 8 s */
 #define TRACE_STEP_US 5000
 #define TRACE_STEPS 1600
+/* A trace looks for stopped IOSU threads less often, to keep its timing */
+#define TRACE_FAULT_STEPS 8
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
@@ -113,7 +123,8 @@ volatile uint32_t trace_armed;
 static char log_text[LOG_TEXT];
 uint32_t agent_ready;
 
-static void show (uint32_t offset)
+/* Shows an IOSU fault, or the PowerPC crash in block when fault is 0 */
+static void show (uint32_t offset, const FaultReport *fault)
 {
 	Canvas canvas = {
 		(uint32_t *) gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + offset),
@@ -121,7 +132,10 @@ static void show (uint32_t offset)
 		gpu_read (GRPH_X_END + offset),
 		gpu_read (GRPH_Y_END + offset),
 	};
-	draw_crash_screen (&canvas, (const Fonts *) fonts_blob, &block.report);
+	if (fault)
+		draw_fault_screen (&canvas, (const Fonts *) fonts_blob, fault);
+	else
+		draw_crash_screen (&canvas, (const Fonts *) fonts_blob, &block.report);
 	flush_dcache (canvas.pixels, canvas.pitch * canvas.height * 4);
 	gpu_write (GRPH_UPDATE + offset, GRPH_UPDATE_LOCK);
 	gpu_write (GRPH_CONTROL + offset, GRPH_CONTROL_LINEAR);
@@ -166,6 +180,12 @@ static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_
 static uint32_t buttons_seen, since_crash_us, press;
 static int stored;
 
+/* SMC SystemEventFlag, unless IOS-BSP is stopped and would never answer */
+static int read_events (uint8_t *events)
+{
+	return fault_scan ().processes & (1 << PID_BSP) ? -1 : bsp_read_system_events (events);
+}
+
 /* Starts counting from the crash screen's text up to shown, and discards any SMC event from before */
 static void watch_buttons (uint32_t shown)
 {
@@ -174,7 +194,7 @@ static void watch_buttons (uint32_t shown)
 	press = NO_PRESS;
 	stored = 0;
 	uint8_t events;
-	bsp_read_system_events (&events);
+	read_events (&events);
 }
 
 static void pressed (uint32_t reboot)
@@ -197,7 +217,7 @@ static void read_buttons (const volatile SyslogRing *ring)
 		buttons_seen = now;
 	}
 	uint8_t events;
-	if (!bsp_read_system_events (&events)) {
+	if (!read_events (&events)) {
 		if (events & SMC_EVENT_POWER_BUTTON)
 			pressed (0);
 		if (events & SMC_EVENT_EJECT_BUTTON)
@@ -207,11 +227,27 @@ static void read_buttons (const volatile SyslogRing *ring)
 		since_crash_us += POLL_US;
 }
 
+static int fault_seen (void)
+{
+	return fault_watch () && fault_scan ().count;
+}
+
+/* Waits one poll, or until an IOSU thread is stopped by a fault before any crash */
+static void wait_poll (void)
+{
+	if (crash_number || !fault_watch ()) {
+		mcp_usleep (POLL_US);
+		return;
+	}
+	for (uint32_t waited = 0; waited < POLL_US && !fault_seen (); waited += FAULT_SCAN_US)
+		mcp_usleep (FAULT_SCAN_US);
+}
+
 /* Waits one poll, then after a crash turns the console off for POWER or restarts it for EJECT, once MCP
  * has stored the crash's logs */
 static void poll (const volatile SyslogRing *ring)
 {
-	mcp_usleep (POLL_US);
+	wait_poll ();
 	if (!crash_number)
 		return;
 	read_buttons (ring);
@@ -239,8 +275,8 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	text_revision++;
 	parse_report (block.text, block.text_length, &block.report);
 	if (config_enabled (CONFIG_CRASH_SCREEN)) {
-		show (0);
-		show (D2_OFFSET);
+		show (0, 0);
+		show (D2_OFFSET, 0);
 	}
 	return end;
 }
@@ -331,14 +367,14 @@ static int splash_canvas (uint32_t offset, Canvas *canvas)
 
 /* Draws the syslog's newest lines over root's splash on each head that shows it, at most every
  * REDRAW_STEPS steps and only when something changed, until no head shows it after one did, a crash
- * starts, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
+ * or an IOSU fault starts, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
 static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
 {
 	uint32_t drawn_heads = 0, drawn_at = 0, since_draw = REDRAW_STEPS;
 	for (uint32_t step = 0; step < TRANSITION_STEPS; step++, since_draw++) {
 		Canvas canvases[2];
 		uint32_t heads = splash_canvas (0, &canvases[0]) | splash_canvas (D2_OFFSET, &canvases[1]) << 1;
-		if (drawn_heads && !heads)
+		if ((drawn_heads && !heads) || fault_seen ())
 			break;
 		uint32_t now = ring->write_offset;
 		if (now != seen) {
@@ -363,7 +399,7 @@ static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
 	return seen;
 }
 
-/* Records each change of the display controllers for TRACE_STEPS, and stops early at a crash. Returns the
+/* Records each change of the display controllers for TRACE_STEPS, and stops early at a crash or IOSU fault. Returns the
  * ring position read up to, which stays before a crash's marker so that the caller still sees it. */
 static uint32_t trace_display (const volatile SyslogRing *ring, uint32_t seen)
 {
@@ -372,6 +408,8 @@ static uint32_t trace_display (const volatile SyslogRing *ring, uint32_t seen)
 	compiler_barrier ();
 	display_trace.count = 0;
 	for (uint32_t step = 0; step < TRACE_STEPS; step++) {
+		if (!(step % TRACE_FAULT_STEPS) && fault_seen ())
+			break;
 		sample_heads (heads);
 		uint32_t now = ring->write_offset;
 		if ((step == 0 || heads_differ (heads, previous)) && display_trace.count < TRACE_RECORDS) {
@@ -404,24 +442,92 @@ extern uint32_t __bss_start[], __bss_end[];
 extern char __server_stack_start[], __server_stack_end[];
 extern char __led_stack_start[], __led_stack_end[];
 
+/* The agent's own threads, to name them after a fault */
+static int server_thread, led_thread;
+
 static void start_server (void)
 {
-	int thread = create_thread (server_run, 0, __server_stack_end, __server_stack_end - __server_stack_start,
-				    SERVER_PRIORITY, SERVER_FLAGS);
+	int thread = server_thread = create_thread (server_run, 0, __server_stack_end, __server_stack_end - __server_stack_start,
+						    SERVER_PRIORITY, SERVER_FLAGS);
 	if (thread >= 0)
 		start_thread (thread);
 }
 
 static void start_led (void)
 {
-	int thread = create_thread (led_run, 0, __led_stack_end, __led_stack_end - __led_stack_start,
-				    SERVER_PRIORITY, SERVER_FLAGS);
+	int thread = led_thread = create_thread (led_run, 0, __led_stack_end, __led_stack_end - __led_stack_start,
+						 SERVER_PRIORITY, SERVER_FLAGS);
 	int result = thread < 0 ? thread : start_thread (thread);
 	if (result < 0) {
 		led_last_error = result;
 		led_state = LED_FAILED;
 	}
 }
+
+static void draw_fault (const FaultReport *fault)
+{
+	show (0, fault);
+	show (D2_OFFSET, fault);
+}
+
+static int heartbeat_stopped;
+
+/* Takes the threads stopped so far into the report, and returns whether it changed */
+static int count_faults (FaultReport *fault)
+{
+	FaultScan scan = fault_scan ();
+	/* MCP stores its logs once it misses the PowerPC's heartbeat. Without IOS-FS that could hang or write
+	 * with damaged state, so it is stopped first. */
+	if (scan.processes & (1 << PID_FS) && !heartbeat_stopped) {
+		heartbeat_stopped = 1;
+		mcp_stop_heartbeat ();
+	}
+	int no_buttons = !!(scan.processes & (1 << PID_BSP));
+	if (scan.count == fault->stopped && no_buttons == fault->no_buttons)
+		return 0;
+	fault->stopped = scan.count;
+	fault->no_buttons = no_buttons;
+	return 1;
+}
+
+/* Copies the log's text with the fault's lines after it, for the PC */
+static void publish_fault (const volatile SyslogRing *ring, const FaultReport *fault)
+{
+	text_revision++;
+	compiler_barrier ();
+	uint32_t length = copy_text (ring, ring->write_offset, block.text, REPORT_TEXT - FAULT_TEXT);
+	block.text_length = length + write_fault_text (fault, block.text + length);
+	compiler_barrier ();
+	text_revision++;
+}
+
+/* Halts the PowerPC, shows the stopped IOSU thread at context, and waits for POWER or EJECT for good.
+ * The stopped process may be any of them, IOS-FS included, so nothing here may wait for one. */
+static void show_fault (const volatile SyslogRing *ring, uint32_t context)
+{
+	hold_in_reset (HW_RSTCTRL, RSTB_CPU);
+	silence_audio ();
+	FaultReport fault;
+	fault_read (context, &fault);
+	if ((int) fault.thread == server_thread)
+		fault.agent_thread = "Cafe Debug's server thread";
+	else if ((int) fault.thread == led_thread)
+		fault.agent_thread = "Cafe Debug's LED thread";
+	count_faults (&fault);
+	mcp_usleep (SETTLE_US);
+	count_faults (&fault);
+	publish_fault (ring, &fault);
+	draw_fault (&fault);
+	watch_buttons (ring->write_offset);
+	crash_number++;
+	for (;;) {
+		poll (ring);
+		if (count_faults (&fault))
+			draw_fault (&fault);
+	}
+}
+
+static void watch (const volatile SyslogRing *ring, uint32_t seen);
 
 __attribute__ ((section (".text.entry"))) int run (void)
 {
@@ -433,9 +539,17 @@ __attribute__ ((section (".text.entry"))) int run (void)
 	start_led ();
 	agent_ready = 1;
 	flush_dcache (&agent_ready, sizeof agent_ready);
+	watch (ring, seen);
+	return 0;
+}
 
+static void watch (const volatile SyslogRing *ring, uint32_t seen)
+{
 	for (;;) {
 		poll (ring);
+		uint32_t stopped_thread = crash_number ? 0 : fault_scan ().context;
+		if (stopped_thread)
+			show_fault (ring, stopped_thread);
 		uint32_t now = ring->write_offset;
 		if (now == seen)
 			continue;
@@ -461,5 +575,4 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		wait_for_count (ring, shown);
 		seen = ring->write_offset;
 	}
-	return 0;
 }

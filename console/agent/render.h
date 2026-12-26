@@ -68,5 +68,34 @@ void parse_report (const char *text, uint32_t length, CrashReport *report);
 
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report);
 
+/* pc, lr and sp, then r0 to r12. pc is as saved, past the instruction that faulted. */
+enum { FAULT_PC,
+       FAULT_LR,
+       FAULT_SP,
+       FAULT_R0,
+       FAULT_REGISTERS = FAULT_R0 + 13 };
+
+/* An IOSU thread the kernel stopped after a fault. The kernel keeps neither the fault's kind nor its
+ * address, except that an illegal instruction leaves a trace in the registers (fault.c). */
+typedef struct {
+	uint32_t process, thread;
+	uint32_t registers[FAULT_REGISTERS];
+	/* An illegal instruction, and its address */
+	int illegal;
+	uint32_t instruction;
+	/* The agent's own thread, by name, or 0 */
+	const char *agent_thread;
+	/* All the threads stopped so far, this one included */
+	uint32_t stopped;
+	/* IOS-BSP is among them, so the agent cannot read POWER and EJECT */
+	int no_buttons;
+} FaultReport;
+
+void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report);
+
+/* Writes the report as log lines, at most FAULT_TEXT bytes, and returns their length */
+#define FAULT_TEXT 512
+uint32_t write_fault_text (const FaultReport *report, char *out);
+
 /* The newest syslog lines of text, wrapped, newest at the bottom, on a dark background */
 void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length);

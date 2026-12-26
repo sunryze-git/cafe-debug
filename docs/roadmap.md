@@ -14,8 +14,8 @@ crashes, with everything also available to scripts and AI agents. None of this h
 - Crash dump files: a whole crash (memory regions, threads, logs, modules) saved to the PC and opened
   later like a core file.
 - A hang detector that notices a PowerPC that stops and an IOSU that stops, and says which.
-- An IOSU panic screen, and a report at the next boot of the panic line the system log keeps across the
-  reset.
+- A screen for IOSU panics that are not faults (`iosu_fault_screen` covers those), and a
+  report at the next boot of the panic line the system log keeps across the reset.
 - Restarting only the PowerPC side instead of the whole console.
 - Catching more kinds of failure: aborts and panics (`OSFatal`, `KeAppPanic`), system fatal errors with an
   error screen, and hard locks.

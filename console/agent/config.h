@@ -1,4 +1,4 @@
-/* The agent's settings from agent.cfg on the SD card. A missing file or key keeps the default, on. */
+/* The agent's settings from agent.cfg on the SD card. A missing file or key keeps the default. */
 #pragma once
 #include <stdint.h>
 
@@ -13,19 +13,24 @@ enum {
 	CONFIG_CRASH_LED = 2,
 	/* Draw the system log over root's splash during title switches */
 	CONFIG_TITLE_SWITCH_LOG = 4,
+	/* Keep IOSU running after a fault in one of its processes and draw it on the TV and the GamePad */
+	CONFIG_IOSU_FAULT_SCREEN = 8,
 };
 
-/* The features turned off. It lives in .bss, which run() zeroes, so everything starts on. */
-extern volatile uint32_t config_disabled;
+/* Every other feature is on by default */
+#define CONFIG_OFF_BY_DEFAULT CONFIG_IOSU_FAULT_SCREEN
+
+/* The features set against their default. It lives in .bss, which run() zeroes, so all start at it. */
+extern volatile uint32_t config_changed;
 
 static inline int config_enabled (uint32_t feature)
 {
-	return !(config_disabled & feature);
+	return !(config_changed & feature) == !(CONFIG_OFF_BY_DEFAULT & feature);
 }
 
-/* Applies each "key = on|off" line of text to disabled, a set of CONFIG_ features. Lines starting with
+/* Applies each "key = on|off" line of text to changed, a set of CONFIG_ features. Lines starting with
  * # or ; are comments, and unknown keys or values are skipped. */
-uint32_t config_parse (const char *text, uint32_t length, uint32_t disabled);
+uint32_t config_parse (const char *text, uint32_t length, uint32_t changed);
 
-/* Reads agent.cfg into config_disabled once, at boot */
+/* Reads agent.cfg into config_changed once, at boot */
 void config_load (void);

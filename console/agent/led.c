@@ -1,4 +1,5 @@
 #include "config.h"
+#include "fault.h"
 #include "led.h"
 #include "mcp.h"
 #include "server.h"
@@ -120,6 +121,13 @@ int led_pulse_restore (uint32_t ticket)
 	return 0;
 }
 
+/* This thread also notices when the screen thread is stopped */
+static void rest (uint32_t microseconds)
+{
+	fault_check_screen_thread ();
+	mcp_usleep (microseconds);
+}
+
 static void put_u32_be (uint8_t *bytes, uint32_t value)
 {
 	bytes[0] = value >> 24;
@@ -212,7 +220,7 @@ static void stop_after_error (Led *led, int error, uint8_t original, int restore
 		led_value = original;
 	led_close (led);
 	for (;;)
-		mcp_usleep (ERROR_SLEEP_US);
+		rest (ERROR_SLEEP_US);
 }
 
 static void pulse_failed (Led *led, LedPulseStatus *status, int error, int restore)
@@ -274,7 +282,7 @@ static void run_pulse (LedPulseStatus *status)
 	uint32_t remaining = status->duration_ms * 1000;
 	while ((hold || remaining) && !crash_number && !restore_requested (status)) {
 		uint32_t delay = hold || remaining > POLL_US ? POLL_US : remaining;
-		mcp_usleep (delay);
+		rest (delay);
 		if (!hold)
 			remaining -= delay;
 	}
@@ -295,7 +303,7 @@ int led_run (void *argument)
 		if (status.state == LED_PULSE_QUEUED)
 			run_pulse (&status);
 		else
-			mcp_usleep (POLL_US);
+			rest (POLL_US);
 	}
 	led_state = LED_STARTING;
 	LedPulseStatus status;
@@ -307,7 +315,7 @@ int led_run (void *argument)
 	if (!config_enabled (CONFIG_CRASH_LED)) {
 		led_state = LED_DISABLED;
 		for (;;)
-			mcp_usleep (POLL_US);
+			rest (POLL_US);
 	}
 
 	Led led = { -1, 0 };
@@ -329,6 +337,6 @@ int led_run (void *argument)
 		led_transitions++;
 		led_state = LED_ALTERNATING;
 		value = value == LED_BLUE ? LED_RED : LED_BLUE;
-		mcp_usleep (PHASE_US);
+		rest (PHASE_US);
 	}
 }

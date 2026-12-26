@@ -578,7 +578,7 @@ static void describe_facts (Line *line, const CrashReport *report)
 }
 
 /* The cyan strip across the top with the title, as the toolkit's header. Returns its lower edge. */
-static int32_t draw_strip (const Layout *layout, const CrashReport *report)
+static int32_t draw_strip (const Layout *layout, const char *text)
 {
 	const Canvas *canvas = layout->canvas;
 	const Style *title = &layout->title;
@@ -589,9 +589,9 @@ static int32_t draw_strip (const Layout *layout, const CrashReport *report)
 	int32_t x = layout->margin, y = (bottom - (int32_t) line_height (title)) / 2;
 	/* Scaled twice, the title is heavy enough already */
 	if (title->scale > 1)
-		draw_text (canvas, title, x, y, right, title_text (report->kind), WHITE);
+		draw_text (canvas, title, x, y, right, text, WHITE);
 	else
-		draw_bold (canvas, title, x, y, right, title_text (report->kind), WHITE);
+		draw_bold (canvas, title, x, y, right, text, WHITE);
 	return bottom;
 }
 
@@ -631,7 +631,7 @@ static int32_t draw_summary (const Layout *layout, const CrashReport *report, in
 	return y > top ? y - line_gap : top;
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
+static Layout make_layout (const Canvas *canvas, const Fonts *fonts)
 {
 	Style large = { fonts->large, 16, 32, 2, 1 }, small = { fonts->small, 8, 16, 1, 1 };
 	Layout layout = { canvas, large, small, S (60), S (28), S (24), S (24) };
@@ -639,10 +639,16 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashRep
 		layout.title.scale = 2;
 		layout.body = large;
 	}
+	return layout;
+}
+
+void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
+{
+	Layout layout = make_layout (canvas, fonts);
 	draw_backdrop (canvas);
 
 	int32_t left = layout.margin, right = canvas->width - layout.margin;
-	int32_t summary_top = draw_strip (&layout, report) + S (36);
+	int32_t summary_top = draw_strip (&layout, title_text (report->kind)) + S (36);
 	int32_t panels_top = draw_summary (&layout, report, summary_top) + S (36);
 	int32_t panels_bottom = canvas->height - S (48);
 	if (report->kind == REPORT_STOPPED) {
@@ -658,6 +664,128 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashRep
 		draw_registers (&layout, registers, report);
 	}
 	draw_stack (&layout, stack, report);
+}
+
+/* The screen for a fault in IOSU */
+
+static const char *process_name (uint32_t process)
+{
+	static const char *const names[] = { "IOS-KERNEL", "IOS-MCP", "IOS-BSP", "IOS-CRYPTO", "IOS-USB",
+					     "IOS-FS", "IOS-PAD", "IOS-NET", "IOS-ACP", "IOS-NSEC",
+					     "IOS-AUXIL", "IOS-NIM-BOSS", "IOS-FPD", "IOS-TEST" };
+	return process < sizeof names / sizeof names[0] ? names[process] : "Unknown process";
+}
+
+/* "IOS-FS thread 42 stopped", and an illegal instruction's address */
+static void describe_fault (Line *line, const FaultReport *report)
+{
+	line_add (line, process_name (report->process));
+	line_add (line, " thread ");
+	line_add_decimal (line, report->thread);
+	line_add (line, " stopped");
+	if (report->illegal) {
+		line_add (line, ": illegal instruction at ");
+		line_add_address (line, report->instruction);
+	}
+}
+
+static void describe_fault_facts (Line *line, const FaultReport *report)
+{
+	line_add (line, "pid ");
+	line_add_decimal (line, report->process);
+	if (report->agent_thread)
+		line_add_fact (line, report->agent_thread);
+	if (report->stopped > 1) {
+		line_add (line, ", other stopped threads: ");
+		line_add_decimal (line, report->stopped - 1);
+	}
+}
+
+static const char fault_registers[FAULT_REGISTERS][4] = { "pc", "lr", "sp", "r0", "r1", "r2", "r3", "r4",
+							  "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12" };
+/* Width of "r12 0502038c" */
+#define FAULT_REGISTER_CHARS 12
+
+static void draw_fault_registers (const Layout *layout, Box box, const FaultReport *report)
+{
+	const Style *body = &layout->body;
+	int32_t x = box.x0 + layout->padding, y = draw_panel (layout, box, "Registers");
+	for (uint32_t i = 0; i < FAULT_REGISTERS; i++, y += line_height (body)) {
+		Line value;
+		line_clear (&value);
+		line_add_hex (&value, report->registers[i], 8);
+		draw_string (layout->canvas, body, x, y, fault_registers[i], MUTED);
+		draw_string (layout->canvas, body, x + 4 * glyph_width (body), y, value.data, TEXT);
+	}
+}
+
+/* What the registers do not say, in lines of at most 80 characters to fit the GamePad */
+static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *report)
+{
+	const char *const notes[] = {
+		report->illegal ? "pc is just past the instruction."
+				: "IOSU did not record what kind of fault this was, or its address.",
+		report->illegal ? "" : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
+		"The PowerPC was halted. The rest of IOSU is still running.",
+		report->no_buttons ? "IOS-BSP stopped, so hold POWER to turn the console off."
+				   : "Press POWER to turn the console off, or EJECT to restart it.",
+	};
+	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
+	int32_t y = draw_panel (layout, box, "What happened");
+	for (uint32_t i = 0; i < sizeof notes / sizeof notes[0]; i++, y += line_height (&layout->body))
+		draw_text (layout->canvas, &layout->body, x, y, right, notes[i], TEXT);
+}
+
+void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+{
+	Layout layout = make_layout (canvas, fonts);
+	const Style *body = &layout.body;
+	draw_backdrop (canvas);
+
+	int32_t left = layout.margin, right = canvas->width - layout.margin;
+	int32_t y = draw_strip (&layout, "IOSU fault") + S (36);
+	Line line;
+	line_clear (&line);
+	describe_fault (&line, report);
+	draw_text (canvas, body, left, y, right, line.data, VALUE);
+	y += line_height (body) + S (10);
+	line_clear (&line);
+	describe_fault_facts (&line, report);
+	draw_text (canvas, body, left, y, right, line.data, MUTED);
+	y += line_height (body) + S (36);
+
+	int32_t bottom = canvas->height - S (48);
+	int32_t split = right - FAULT_REGISTER_CHARS * glyph_width (body) - 2 * layout.padding;
+	draw_fault_notes (&layout, (Box) { left, y, split - layout.gap, bottom }, report);
+	draw_fault_registers (&layout, (Box) { split, y, right, bottom }, report);
+}
+
+uint32_t write_fault_text (const FaultReport *report, char *out)
+{
+	uint32_t length = 0;
+	Line line;
+	line_clear (&line);
+	/* The log before it may end inside a line */
+	line_add (&line, "\ncafe-debug: IOSU fault: ");
+	describe_fault (&line, report);
+	line_add (&line, ", ");
+	describe_fault_facts (&line, report);
+	for (uint32_t i = 0; i < FAULT_REGISTERS; i++) {
+		if (i & 3)
+			line_add_char (&line, ' ');
+		else
+			line_add (&line, "\ncafe-debug: ");
+		line_add (&line, fault_registers[i]);
+		line_add_char (&line, ' ');
+		line_add_hex (&line, report->registers[i], 8);
+		if ((i & 3) == 3) {
+			copy_bytes (out + length, line.data, line.length);
+			length += line.length;
+			line_clear (&line);
+		}
+	}
+	out[length++] = '\n';
+	return length;
 }
 
 /* Parsing the kernel's report */

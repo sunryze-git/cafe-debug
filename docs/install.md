@@ -74,7 +74,7 @@ console ([step 2](#2-set-up-the-sd-card)) or install from the SD card zip.
 ## Agent settings
 
 The agent reads `wiiu/cafe-debug/agent.cfg` on the SD card when the console boots. Without the file,
-every feature is on. To turn one off, create the file with any of these lines:
+every feature is on except `iosu_fault_screen`. To change one, create the file with any of these lines:
 
 ```ini
 # Draw the crash report on the TV and the GamePad after a crash
@@ -83,11 +83,39 @@ crash_screen = off
 crash_led = off
 # Show the system log during title switches
 title_switch_log = off
+# Show a crash screen when a process of IOSU itself faults (off by default, see below)
+iosu_fault_screen = on
 ```
 
 Each value is `on` or `off`. Lines starting with `#` are comments, and the agent skips keys and values
 it doesn't know. Changes take effect at the next boot. With `crash_screen = off` the crash report still
 reaches the PC, and POWER and EJECT still turn the console off and restart it.
+
+### IOSU fault screen
+
+IOSU is the operating system on the console's ARM processor, and the agent runs inside it. By default,
+a bad memory access or illegal instruction in any IOSU process makes IOSU panic and the console
+restarts. With `iosu_fault_screen = on`, only the thread that faulted stops. The agent then halts the
+PowerPC, which ends the running program, and shows the IOSU process, the thread and its registers on the
+TV and the GamePad. POWER turns the console off and EJECT restarts it; a press can take up to 15 seconds
+to act. There is no way to continue.
+
+This has not been tested on a console yet. It is off by default because the rest of IOSU keeps running
+after the fault, where a panic would have stopped everything. The PowerPC is usually halted within 50 ms, but
+until then the program can still use the storage. Turn it on for debugging IOSU, not for everyday use.
+
+It cannot show:
+
+- code in IOSU that panics on purpose, by calling `IOS_Panic`;
+- a fault inside the IOSU kernel;
+- a fault that takes down something the agent needs. If the agent's own screen thread faults, IOSU panics
+  as without the setting;
+- the kind of fault and the address it was about, unless it was an illegal instruction. IOSU only keeps
+  the registers;
+- an IOSU fault after a PowerPC crash. The PowerPC's crash screen stays.
+
+If the setting has no effect, look for `cafe-debug: IOSU fault screen` in the system log after a boot. The
+agent leaves IOSU alone when its kernel does not look as expected, and says so there.
 
 ## Aroma updates
 

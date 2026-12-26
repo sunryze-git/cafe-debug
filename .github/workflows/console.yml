@@ -46,10 +46,11 @@ jobs:
           gcc "${flags[@]}" "$agent/bsp-test.c" -o "$out/bsp-test"
           gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
           gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
+          gcc "${flags[@]}" -Ibuild/agent "$agent/fault-test.c" -o "$out/fault-test"
           gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/demangle.c" -o "$out/render-test"
           gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
           gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
-          for test in server bsp led screen render demangle config; do
+          for test in server bsp led screen fault render demangle config; do
             "$out/$test-test"
           done
 
