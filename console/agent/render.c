@@ -692,6 +692,8 @@ static void describe_fault (Line *line, const FaultReport *report)
 	line_add (line, " thread ");
 	line_add_decimal (line, report->thread);
 	line_add (line, report->panicked ? " panicked" : " stopped");
+	if (report->in_kernel)
+		line_add (line, " in the kernel");
 	if (report->illegal) {
 		line_add (line, ": illegal instruction at ");
 		line_add_address (line, report->instruction);
@@ -753,7 +755,8 @@ static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *
 		report->panicked  ? "The registers are from that call."
 		: report->illegal ? ""
 				  : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
-		"The running program was stopped. The rest of IOSU is still running.",
+		report->in_kernel ? "It was in a system call, so the kernel's own data may be damaged now."
+				  : "The running program was stopped. The rest of IOSU is still running.",
 		report->no_buttons ? "IOS-BSP stopped, so hold POWER to turn the console off."
 				   : "Press POWER to turn the console off, or EJECT to restart it.",
 	};

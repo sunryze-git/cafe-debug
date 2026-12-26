@@ -49,6 +49,10 @@ static const struct {
 /* The copy's place below the top of the thread's kernel stack. It always ends in a zero byte. */
 #define MESSAGE_BELOW_TOP 0x94
 
+/* The kernel's code. System calls run there on the thread that made them, so a fault in one stops that thread. */
+#define KERNEL_CODE_START 0x08120000
+#define KERNEL_CODE_END 0x08135000
+
 #define CURRENT_THREAD 0x08173ba0
 /* The kernel's thread table: a thread's id is its slot, and a slot stays in use while its thread is stopped */
 #define THREAD_TABLE 0xffff4d78
@@ -223,6 +227,8 @@ void fault_read (uint32_t context, FaultReport *report)
 	report->thread = kernel_read (context + ID);
 	for (uint32_t i = 0; i < FAULT_REGISTERS; i++)
 		report->registers[i] = kernel_read (saved + (i < FAULT_R0 ? PC - 4 * i : R0 + 4 * (i - FAULT_R0)));
+	report->in_kernel = report->registers[FAULT_PC] >= KERNEL_CODE_START
+			    && report->registers[FAULT_PC] < KERNEL_CODE_END;
 	if (report->illegal)
 		report->instruction = report->registers[FAULT_PC] - (kernel_read (saved) & THUMB_STATE ? 2 : 4);
 }

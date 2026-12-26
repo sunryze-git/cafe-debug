@@ -86,6 +86,8 @@ typedef struct {
 	/* An illegal instruction, and its address */
 	int illegal;
 	uint32_t instruction;
+	/* The fault was in the kernel, during a system call of the thread */
+	int in_kernel;
 	/* A call of IOS_Panic, and its message */
 	int panicked;
 	char message[PANIC_MESSAGE];

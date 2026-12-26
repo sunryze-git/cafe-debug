@@ -99,6 +99,8 @@ restarts, or freeze until you hold POWER if the console boots through Stroopwafe
 panics on purpose, by calling `IOS_Panic`. With `iosu_fault_screen = on`, only the thread that faulted or
 panicked stops. The agent then stops the running program, silences the sound and shows the IOSU process, the thread, its registers and
 a panic's message on the TV and the GamePad.
+When a process's system call faults inside the IOSU kernel, the screen says "in the kernel". The kernel may have
+stopped halfway through a change to its own data, so the rest of IOSU is less reliable than after other faults.
 POWER turns the console off and EJECT restarts it. There is no way to continue.
 
 With Stroopwafel, the setting also makes panics of the IOSU kernel restart the console again instead of freezing it.
@@ -112,9 +114,6 @@ It cannot show:
 
 - a panic of the IOSU kernel itself, such as for a damaged heap, a thread that overran its stack or a memory
   protection violation. The console restarts;
-- that a fault was inside the IOSU kernel. When a process's system call faults there, the screen shows that
-  process, with a `pc` in the kernel (`0x0812xxxx` or `0x0813xxxx`). The kernel may have stopped halfway through
-  a change to its own data, so the rest of IOSU is less reliable than after other faults;
 - a fault that takes down something the agent needs. If the agent's own screen thread faults, IOSU panics
   as without the setting;
 - the kind of fault and the address it was about, unless it was an illegal instruction. IOSU only keeps

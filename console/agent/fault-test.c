@@ -597,6 +597,25 @@ static void swi_instruction (void)
 	assert (drawn.registers[FAULT_R0] == 0xdead1404 && drawn.registers[FAULT_R0 + 12] == 0xdead1434);
 }
 
+static void fault_in_kernel (void)
+{
+	/* The kernel's code is from 0x08120000 up to 0x08135000 */
+	static const uint32_t pcs[][2] = {
+		{ 0x0811fffc, 0 },
+		{ 0x08120000, 1 },
+		{ 0x08134ffc, 1 },
+		{ 0x08135000, 0 },
+		{ 0x05020104, 0 },
+	};
+	for (uint32_t i = 0; i < sizeof pcs / sizeof *pcs; i++) {
+		reset (1);
+		stop_thread (20, 7);
+		threads[20][PC / 4] = pcs[i][0];
+		run_for (SHOWN_US, 0, 0);
+		assert (drawn.process == 7 && drawn.in_kernel == (int) pcs[i][1]);
+	}
+}
+
 static const char *panic_text;
 
 static void panic_fs (void)
@@ -711,6 +730,7 @@ int main (void)
 	stroopwafel ();
 	illegal_instruction ();
 	swi_instruction ();
+	fault_in_kernel ();
 	panics ();
 	own_threads ();
 	during_other_work ();

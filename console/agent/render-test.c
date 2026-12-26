@@ -88,7 +88,7 @@ static int check_fault_screen (void)
 		Canvas canvas = { 0, 1920, sizes[size][0], sizes[size][1] };
 		canvas.pixels = malloc (canvas.pitch * canvas.height * 4);
 		uint32_t plain = draw_fault (&canvas, &fonts, &fault);
-		for (uint32_t i = 0; i < FAULT_REGISTERS + 6; i++) {
+		for (uint32_t i = 0; i < FAULT_REGISTERS + 7; i++) {
 			FaultReport other = fault;
 			if (i < FAULT_REGISTERS)
 				other.registers[i] = 1;
@@ -102,6 +102,8 @@ static int check_fault_screen (void)
 				other.agent_thread = "Cafe Debug's server thread";
 			else if (i == FAULT_REGISTERS + 4)
 				other.no_buttons = 1;
+			else if (i == FAULT_REGISTERS + 5)
+				other.in_kernel = 1;
 			else
 				other.panicked = 1;
 			if (draw_fault (&canvas, &fonts, &other) == plain) {
@@ -125,6 +127,7 @@ static int check_fault_screen (void)
 	/* The longest report */
 	FaultReport longest = { .process = 11, .thread = 179, .illegal = 1, .instruction = 0xe2000000, .stopped = 180 };
 	longest.agent_thread = "Cafe Debug's server thread";
+	longest.in_kernel = 1;
 	for (uint32_t i = 0; i < FAULT_REGISTERS; i++)
 		longest.registers[i] = 0xf0000000 + i;
 	char text[FAULT_TEXT + 1];
@@ -133,8 +136,8 @@ static int check_fault_screen (void)
 		return 1;
 	text[length] = 0;
 	static const char expected[] =
-		"\ncafe-debug: IOSU fault: IOS-NIM-BOSS thread 179 stopped: illegal instruction at 0xe2000000, pid 11, "
-		"Cafe Debug's server thread, other stopped threads: 179\n"
+		"\ncafe-debug: IOSU fault: IOS-NIM-BOSS thread 179 stopped in the kernel: illegal instruction at 0xe2000000, "
+		"pid 11, Cafe Debug's server thread, other stopped threads: 179\n"
 		"cafe-debug: pc f0000000 lr f0000001 sp f0000002 r0 f0000003\n"
 		"cafe-debug: r1 f0000004 r2 f0000005 r3 f0000006 r4 f0000007\n"
 		"cafe-debug: r5 f0000008 r6 f0000009 r7 f000000a r8 f000000b\n"
@@ -144,7 +147,7 @@ static int check_fault_screen (void)
 		return 1;
 	}
 
-	longest.illegal = 0;
+	longest.illegal = longest.in_kernel = 0;
 	longest.panicked = 1;
 	memset (longest.message, 'x', PANIC_MESSAGE - 1);
 	length = write_fault_text (&longest, text);
