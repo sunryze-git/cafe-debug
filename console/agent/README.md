@@ -143,6 +143,8 @@ What is in a stopped thread's context (read in the kernel's code; a data abort a
   4 for a fetch abort, 4 or 2 (Thumb) for an illegal instruction or `swi`.
 - `sp` is at `+0x38`. The word at `+0xa4`, which the kernel's panic message prints as `sp`, is from the
   thread's last system call.
+- An abort inside the kernel during a system call takes the same path, as system calls run on the thread's
+  kernel stack in the mode whose `sp` and `lr` the vectors save. `pc`, `sp` and `lr` are then the kernel's.
 - The fault's kind, status and address are not kept. An illegal instruction can still be told: its handler
   leaves the system call pattern `0xe7f000f0` in r8, and the thread's own registers in the copy at `+0x6c`.
 - After a bad stack at a system call, the registers are from before the call.

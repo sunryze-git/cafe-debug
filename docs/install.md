@@ -110,8 +110,11 @@ after the fault, where a panic would have stopped everything. Turn it on for deb
 
 It cannot show:
 
-- a fault inside the IOSU kernel, or a panic of the kernel itself, such as for a damaged heap, a thread that
-  overran its stack or a memory protection violation. The console restarts;
+- a panic of the IOSU kernel itself, such as for a damaged heap, a thread that overran its stack or a memory
+  protection violation. The console restarts;
+- that a fault was inside the IOSU kernel. When a process's system call faults there, the screen shows that
+  process, with a `pc` in the kernel (`0x0812xxxx` or `0x0813xxxx`). The kernel may have stopped halfway through
+  a change to its own data, so the rest of IOSU is less reliable than after other faults;
 - a fault that takes down something the agent needs. If the agent's own screen thread faults, IOSU panics
   as without the setting;
 - the kind of fault and the address it was about, unless it was an illegal instruction. IOSU only keeps
