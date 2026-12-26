@@ -82,7 +82,7 @@ static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4],
  * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, O asks MCP for
  * a power off, 0 and 1 are IOS_Shutdown */
 static char events[64];
-static uint32_t slept, drawn_at, longest_sleep, messages, bsp_reads;
+static uint32_t slept, hidden_at, drawn_at, longest_sleep, messages, bsp_reads;
 static uint8_t smc_events;
 static FaultReport drawn;
 
@@ -149,6 +149,8 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 		gpu_selected = b;
 		return 0;
 	}
+	if (a == LT_GPUINDDATA && command == KERNEL_WRITE32 && (gpu_selected & ~D2_OFFSET) == GRPH_ENABLE && !b)
+		hidden_at = slept;
 	if (a == LT_GPUINDDATA)
 		return command == KERNEL_READ32 ? *gpu_register (gpu_selected) : (*gpu_register (gpu_selected) = b);
 	uint32_t *word = kernel_word (a);
@@ -301,15 +303,27 @@ void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text
 	(void) canvas, (void) fonts, (void) text, (void) length;
 }
 
+/* The program's buffer is tiled, so linear pixels in it look scrambled until the display reads it as linear: it
+ * has to be off, for longer than the frame in which that takes effect */
+static void check_hidden (const Canvas *canvas)
+{
+	assert (!*gpu_register (GRPH_ENABLE + (canvas->height == 480 ? D2_OFFSET : 0)));
+	assert (slept - hidden_at >= 1000000 / 50);
+}
+
 void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
 {
-	(void) canvas, (void) fonts, (void) report;
+	(void) fonts, (void) report;
+	check_hidden (canvas);
+	/* Neither appears before the other */
+	assert (!*gpu_register (GRPH_ENABLE) && !*gpu_register (GRPH_ENABLE + D2_OFFSET));
 	event ('C');
 }
 
 void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
 {
 	(void) fonts;
+	check_hidden (canvas);
 	tv_draws += canvas->height == 720;
 	drawn = *report;
 	drawn_at = slept;
@@ -522,6 +536,7 @@ static void head_without_picture (void)
 		stop_fs ();
 		run_for (SHOWN_US, 0, 0);
 		assert (!strcmp (events, "BHAD") && tv_draws == 1);
+		assert (*gpu_register (GRPH_ENABLE + D2_OFFSET) == !!i);
 		assert (!*gpu_register (GRPH_CONTROL + D2_OFFSET) && *gpu_register (GRPH_CONTROL) == GRPH_CONTROL_LINEAR);
 
 		reset (1);
@@ -776,6 +791,9 @@ static void during_other_work (void)
 	reset (1);
 	run_for (4 * SETTLE_US, 0, crash_powerpc);
 	assert (!strcmp (events, "ASCC"));
+	for (uint32_t head = 0; head < 2; head++)
+		assert (*gpu_register (GRPH_ENABLE + head * D2_OFFSET) == 1
+			&& *gpu_register (GRPH_CONTROL + head * D2_OFFSET) == GRPH_CONTROL_LINEAR);
 	run_for (4 * SETTLE_US, 0, stop_fs);
 	assert (!strcmp (events, "ASCC") && crash_number == 1);
 	/* But MCP would wait for the stopped process, so a press does not ask it */

@@ -68,6 +68,8 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define FAULT_SCAN_US 50000
 /* MCP stops the PowerPC as it prints the marker */
 #define SETTLE_US 1000000
+/* A display turns off at the end of its frame, at most 1/50 s away */
+#define HIDE_US 40000
 /* MCP prints its count of fatal errors a few seconds after the marker */
 #define COUNT_WAIT_US 15000000
 /* MCP stores the crash's logs about 7 s after the marker; a press waits for that, but not forever */
@@ -146,23 +148,37 @@ static uint32_t head_canvas (uint32_t offset, Canvas *canvas)
 	return surface;
 }
 
-/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0. Returns the
- * address of the buffer it drew into, or 0 when the head shows none. */
-static uint32_t show (uint32_t offset, const FaultReport *fault)
+/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0, on both displays, and stores the addresses
+ * of the buffers it drew into, 0 for a display that shows none. The buffers are the program's, which are tiled
+ * unless it has no graphics of its own, so the displays are black while linear pixels go into them. */
+static void show (const FaultReport *fault, uint32_t surfaces[2])
 {
-	Canvas canvas;
-	uint32_t surface = head_canvas (offset, &canvas);
-	if (!surface)
-		return 0;
-	if (fault)
-		draw_fault_screen (&canvas, (const Fonts *) fonts_blob, fault);
-	else
-		draw_crash_screen (&canvas, (const Fonts *) fonts_blob, &scratch.report);
-	flush_dcache (canvas.pixels, canvas.pitch * canvas.height * 4);
-	gpu_write (GRPH_UPDATE + offset, GRPH_UPDATE_LOCK);
-	gpu_write (GRPH_CONTROL + offset, GRPH_CONTROL_LINEAR);
-	gpu_write (GRPH_UPDATE + offset, 0);
-	return surface;
+	Canvas canvases[2];
+	for (uint32_t head = 0; head < 2; head++) {
+		surfaces[head] = head_canvas (head * D2_OFFSET, &canvases[head]);
+		if (surfaces[head])
+			gpu_write (GRPH_ENABLE + head * D2_OFFSET, 0);
+	}
+	mcp_usleep (HIDE_US);
+	for (uint32_t head = 0; head < 2; head++) {
+		const Canvas *canvas = &canvases[head];
+		if (!surfaces[head])
+			continue;
+		if (fault)
+			draw_fault_screen (canvas, (const Fonts *) fonts_blob, fault);
+		else
+			draw_crash_screen (canvas, (const Fonts *) fonts_blob, &scratch.report);
+		flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
+	}
+	for (uint32_t head = 0; head < 2; head++) {
+		uint32_t offset = head * D2_OFFSET;
+		if (!surfaces[head])
+			continue;
+		gpu_write (GRPH_UPDATE + offset, GRPH_UPDATE_LOCK);
+		gpu_write (GRPH_CONTROL + offset, GRPH_CONTROL_LINEAR);
+		gpu_write (GRPH_ENABLE + offset, 1);
+		gpu_write (GRPH_UPDATE + offset, 0);
+	}
 }
 
 /* Positions run up to twice the capacity, so that one subtraction wraps them */
@@ -361,8 +377,8 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	uint32_t end = publish_text (ring);
 	parse_report (block.text, block.text_length, &scratch.report);
 	if (config_enabled (CONFIG_CRASH_SCREEN)) {
-		show (0, 0);
-		show (D2_OFFSET, 0);
+		uint32_t surfaces[2];
+		show (0, surfaces);
 	}
 	return end;
 }
@@ -544,13 +560,7 @@ static void start_led (void)
 	}
 }
 
-static void draw_fault (const FaultReport *fault, uint32_t surfaces[2])
-{
-	for (uint32_t head = 0; head < 2; head++)
-		surfaces[head] = show (head * D2_OFFSET, fault);
-}
-
-/* Whether a head shows another buffer since draw_fault: the GPU may still finish flips the program queued */
+/* Whether a head shows another buffer since show: the GPU may still finish flips the program queued */
 static int screen_replaced (const uint32_t surfaces[2])
 {
 	for (uint32_t head = 0; head < 2; head++) {
@@ -603,7 +613,7 @@ static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 	count_faults (&fault);
 	publish_fault (ring, &fault);
 	uint32_t surfaces[2];
-	draw_fault (&fault, surfaces);
+	show (&fault, surfaces);
 	watch_buttons (ring->write_offset);
 	/* MCP stores no logs without the heartbeat, so a press has nothing to wait for */
 	stored = 1;
@@ -614,7 +624,7 @@ static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 		if (changed)
 			publish_fault (ring, &fault);
 		if (changed || screen_replaced (surfaces))
-			draw_fault (&fault, surfaces);
+			show (&fault, surfaces);
 	}
 }
 

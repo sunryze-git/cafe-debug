@@ -75,6 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   MCP's 256 KiB log buffer started over. A crash soon after that lost most of its log.
 - The crash screen skips a display that is off or has no usable buffer, instead of drawing to whatever
   address its registers hold.
+- The TV and the GamePad no longer show scrambled pixels while the crash screen is drawn. They go black for that
+  moment and then show it together.
 
 ## [0.4.0] - 2026-12-02
 
