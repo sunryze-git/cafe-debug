@@ -103,7 +103,13 @@ instructions (`0x08129e50`) and bad stacks at a system call (`0x08129df8`) panic
 thread's process is set in the mask at `0x081430c4`, which is `0xffffffff` at boot. Otherwise they leave the
 thread in state 6 and run the next one. With `iosu_fault_screen = on`, the screen thread clears the bits of
 processes 1 to 13, once, after checking that the mask still has its boot value and that its own thread is
-where it expects it in the thread table. It logs the result. If either check fails it changes nothing.
+where it expects it in the thread table. It logs the result. If a check fails it changes nothing.
+
+Stroopwafel overwrites the first three instructions of the first three handlers, and three in the kernel's
+panic at `0x08129aa0`, with a jump to its own code (`wafel_core/source/main.c`). That prints to a debug port
+and loops forever in the kernel, before the mask is read, so a fault or panic freezes all of IOSU. The screen
+thread first puts the kernel's instructions back. It accepts only those or that jump; with anything else there,
+the setting has no effect. A panic then restarts the console, as `SetPanicBehavior(1)` asks.
 
 It then looks through the kernel's 180 thread contexts for state 6 every 50 ms, and also during a title
 switch's log screen and a display trace. On the first one it:
@@ -121,7 +127,7 @@ has stopped. When a thread of IOS-BSP has stopped,
 the buttons cannot be read, so the screen says to hold POWER. The LED thread checks on the screen thread
 and panics IOSU if that one has stopped.
 
-What is in a stopped thread's context (read in the kernel's code; only a data abort in MCP was measured):
+What is in a stopped thread's context (read in the kernel's code; a data abort and a fetch abort in MCP were measured):
 
 - `pc` is the processor's return address, not corrected: 8 bytes past the instruction for a data abort,
   4 for a fetch abort, 4 or 2 (Thumb) for an illegal instruction.

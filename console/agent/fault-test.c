@@ -51,6 +51,7 @@ volatile uint32_t led_state;
 
 /* The fake kernel */
 static uint32_t threads[KERNEL_THREADS][CONTEXT_SIZE / 4], mask, current, hw_reset, lt_reset;
+static uint32_t code[HANDLERS][HOOK_WORDS];
 static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4];
 
 /* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
@@ -91,6 +92,9 @@ static uint32_t *kernel_word (uint32_t address)
 	uint32_t offset = address - THREAD_TABLE;
 	if (address >= THREAD_TABLE && offset < sizeof threads)
 		return &threads[offset / CONTEXT_SIZE][offset % CONTEXT_SIZE / 4];
+	for (uint32_t i = 0; i < HANDLERS; i++)
+		if (address >= handlers[i].address && address < handlers[i].address + 4 * HOOK_WORDS)
+			return &code[i][(address - handlers[i].address) / 4];
 	switch (address) {
 	case PANIC_MASK: return &mask;
 	case CURRENT_THREAD: return &current;
@@ -121,8 +125,12 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 	if (command == KERNEL_READ32)
 		return *word;
 	assert (command == KERNEL_WRITE32 && (a < THREAD_TABLE));
-	if (a == PANIC_MASK)
+	if (a == PANIC_MASK) {
+		/* A fault before the handlers are the kernel's own must not find the bits clear */
+		for (uint32_t i = 0; i < HANDLERS; i++)
+			assert (!memcmp (code[i], handlers[i].code, sizeof code[i]));
 		mask_writes++;
+	}
 	if (a == HW_RSTCTRL && *word & ~b & RSTB_AI_I2S3)
 		event ('A');
 	*word = b;
@@ -237,8 +245,17 @@ uint32_t write_fault_text (const FaultReport *report, char *out)
 	return sprintf (out, "fault in %u\n", report->thread);
 }
 
+static void hook_handler (uint32_t i)
+{
+	code[i][0] = HOOK_LOAD;
+	code[i][1] = HOOK_JUMP;
+	code[i][2] = 0x27f01960;
+}
+
 static void reset (int setting)
 {
+	for (uint32_t i = 0; i < HANDLERS; i++)
+		hook_handler (i);
 	config_changed = setting ? CONFIG_IOSU_FAULT_SCREEN : 0;
 	watching = tried = heartbeat_stopped = 0;
 	screen_thread = crash_number = kernel_calls = mask_writes = 0;
@@ -313,7 +330,7 @@ static void setting_off (void)
 {
 	reset (0);
 	run_for (4 * POLL_US, POLL_US, stop_usb);
-	assert (!kernel_calls && mask == PANIC_MASK_DEFAULT && !messages && !events[0]);
+	assert (!kernel_calls && mask == PANIC_MASK_DEFAULT && !messages && !events[0] && code[0][0] == HOOK_LOAD);
 	assert (longest_sleep == POLL_US);
 
 	/* The server thread reads agent.cfg some seconds after the start */
@@ -437,6 +454,26 @@ static void unexpected_kernel (void)
 	assert (!mask_writes && messages == 1);
 }
 
+static void stroopwafel (void)
+{
+	/* Hooked handlers become the kernel's own (checked as the mask is written), also when only some were */
+	reset (1);
+	memcpy (code[1], handlers[1].code, sizeof code[1]);
+	run_for (SHOWN_US, POLL_US, stop_usb);
+	assert (mask_writes == 1 && !strcmp (events, "ADD"));
+
+	/* Any other code in any word of any handler, and nothing is touched */
+	for (uint32_t i = 0; i < HANDLERS * HOOK_WORDS; i++) {
+		reset (1);
+		memcpy (code[i / HOOK_WORDS], handlers[i / HOOK_WORDS].code, sizeof code[0]);
+		code[i / HOOK_WORDS][i % HOOK_WORDS] ^= 1;
+		uint32_t before[HANDLERS][HOOK_WORDS];
+		memcpy (before, code, sizeof code);
+		run_for (4 * POLL_US, 0, 0);
+		assert (!memcmp (before, code, sizeof code) && !mask_writes && messages == 1);
+	}
+}
+
 static void illegal_instruction (void)
 {
 	/* r8 to r10 of the thread are only in the second copy, whose status register tells ARM from Thumb */
@@ -512,10 +549,11 @@ int main (void)
 	fault_in_bsp ();
 	table_end ();
 	unexpected_kernel ();
+	stroopwafel ();
 	illegal_instruction ();
 	own_threads ();
 	during_other_work ();
 	puts ("IOSU faults: setting off, no, one and several faults, a program that draws, IOS-FS, IOS-BSP, the table's end, an unexpected "
-	      "kernel, illegal instructions, own threads and other work passed");
+	      "kernel, Stroopwafel's hooks, illegal instructions, own threads and other work passed");
 	return 0;
 }

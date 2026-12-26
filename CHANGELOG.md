@@ -23,8 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The console picker has a **Back** button, also Esc, when opened from the app: it reconnects to the
   console it left, or returns to the app if that console was disconnected.
 - `iosu_fault_screen = on` in `agent.cfg` shows a crash screen on the TV and the GamePad when a process
-  of IOSU itself faults, where IOSU otherwise panics and the console restarts. The screen
-  has the process, thread and registers. Off by default and not tested on a console yet;
+  of IOSU itself faults, where IOSU otherwise panics and the console restarts, or freezes with
+  Stroopwafel. The screen has the process, thread and registers. With Stroopwafel, IOSU's own panics
+  restart the console again too. Off by default;
   see [what it cannot show](docs/install.md#iosu-fault-screen).
 
 ### Changed

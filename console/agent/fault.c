@@ -11,6 +11,22 @@
 #define PROCESSES 0x3ffe
 #define PID_MCP 1
 
+/* Stroopwafel starts those handlers and the kernel's panic with a jump to code of its own, which prints to
+ * a debug port and then loops forever in the kernel: all of IOSU freezes, whatever the mask says. These are
+ * the instructions it replaced. */
+#define HOOK_LOAD 0xe59f3000 /* ldr r3, [pc] */
+#define HOOK_JUMP 0xe12fff13 /* bx r3 */
+#define HOOK_WORDS 3
+static const struct {
+	uint32_t address, code[HOOK_WORDS];
+} handlers[] = {
+	{ 0x0812a1ac, { 0xe59f306c, 0xe5901054, 0xe5932000 } },
+	{ 0x0812a134, { 0xe59f3064, 0xe5901054, 0xe5932000 } },
+	{ 0x08129e50, { 0xe59f3048, 0xe52de004, 0xe1a0e000 } },
+	{ 0x08129aa0, { 0xeb000782, 0xebffdc19, 0xebffff4a } },
+};
+#define HANDLERS (sizeof handlers / sizeof handlers[0])
+
 #define CURRENT_THREAD 0x08173ba0
 /* The kernel's thread table: a thread's id is its slot, and a slot stays in use while its thread is stopped */
 #define THREAD_TABLE 0xffff4d78
@@ -55,15 +71,38 @@ static uint32_t find_own_context (void)
 	return 0;
 }
 
+/* Whether every handler is the kernel's own or has Stroopwafel's hook */
+static int handlers_known (void)
+{
+	for (uint32_t i = 0; i < HANDLERS; i++) {
+		uint32_t load = kernel_read (handlers[i].address), jump = kernel_read (handlers[i].address + 4);
+		if ((load != HOOK_LOAD || jump != HOOK_JUMP)
+		    && (load != handlers[i].code[0] || jump != handlers[i].code[1]
+			|| kernel_read (handlers[i].address + 8) != handlers[i].code[2]))
+			return 0;
+	}
+	return 1;
+}
+
+static void restore_handlers (void)
+{
+	for (uint32_t i = 0; i < HANDLERS; i++)
+		for (uint32_t word = 0; word < HOOK_WORDS; word++)
+			kernel_command (KERNEL_WRITE32, handlers[i].address + 4 * word, handlers[i].code[word], 0);
+}
+
 static int start_watching (void)
 {
 	uint32_t own = find_own_context ();
 	uint32_t mask = kernel_read (PANIC_MASK);
-	if (!own || mask != PANIC_MASK_DEFAULT) {
-		mcp_printf ("cafe-debug: IOSU fault screen off: thread %08x, panic mask %08x\n", own, mask);
+	int known = handlers_known ();
+	if (!own || mask != PANIC_MASK_DEFAULT || !known) {
+		mcp_printf ("cafe-debug: IOSU fault screen off: thread %08x, panic mask %08x, handlers %d\n", own,
+			    mask, known);
 		return 0;
 	}
 	screen_thread = own;
+	restore_handlers ();
 	kernel_command (KERNEL_WRITE32, PANIC_MASK, mask & ~PROCESSES, 0);
 	mcp_printf ("cafe-debug: IOSU fault screen on: panic mask %08x\n", kernel_read (PANIC_MASK));
 	return 1;
