@@ -88,7 +88,7 @@ static int check_fault_screen (void)
 		Canvas canvas = { 0, 1920, sizes[size][0], sizes[size][1] };
 		canvas.pixels = malloc (canvas.pitch * canvas.height * 4);
 		uint32_t plain = draw_fault (&canvas, &fonts, &fault);
-		for (uint32_t i = 0; i < FAULT_REGISTERS + 5; i++) {
+		for (uint32_t i = 0; i < FAULT_REGISTERS + 6; i++) {
 			FaultReport other = fault;
 			if (i < FAULT_REGISTERS)
 				other.registers[i] = 1;
@@ -100,12 +100,24 @@ static int check_fault_screen (void)
 				other.illegal = 1;
 			else if (i == FAULT_REGISTERS + 3)
 				other.agent_thread = "Cafe Debug's server thread";
-			else
+			else if (i == FAULT_REGISTERS + 4)
 				other.no_buttons = 1;
+			else
+				other.panicked = 1;
 			if (draw_fault (&canvas, &fonts, &other) == plain) {
 				fprintf (stderr, "value %u is not on the %u line fault screen\n", i, canvas.height);
 				return 1;
 			}
+		}
+		/* The end of the longest panic message */
+		FaultReport panic = fault;
+		panic.panicked = 1;
+		memset (panic.message, 'x', PANIC_MESSAGE - 1);
+		plain = draw_fault (&canvas, &fonts, &panic);
+		panic.message[PANIC_MESSAGE - 2] = 'y';
+		if (draw_fault (&canvas, &fonts, &panic) == plain) {
+			fprintf (stderr, "a long message is cut on the %u line fault screen\n", canvas.height);
+			return 1;
 		}
 		free (canvas.pixels);
 	}
@@ -129,6 +141,23 @@ static int check_fault_screen (void)
 		"cafe-debug: r9 f000000c r10 f000000d r11 f000000e r12 f000000f\n";
 	if (strcmp (text, expected)) {
 		fprintf (stderr, "unexpected fault text: %s\n", text);
+		return 1;
+	}
+
+	longest.illegal = 0;
+	longest.panicked = 1;
+	memset (longest.message, 'x', PANIC_MESSAGE - 1);
+	length = write_fault_text (&longest, text);
+	if (length > FAULT_TEXT)
+		return 1;
+	text[length] = 0;
+	char panic[FAULT_TEXT + 1];
+	snprintf (panic, sizeof panic,
+		  "\ncafe-debug: IOSU panic: IOS-NIM-BOSS thread 179 panicked, pid 11, Cafe Debug's server thread, "
+		  "other stopped threads: 179\ncafe-debug: message: %s%s",
+		  longest.message, strstr (expected, "\ncafe-debug: pc"));
+	if (strcmp (text, panic)) {
+		fprintf (stderr, "unexpected panic text: %s\n", text);
 		return 1;
 	}
 	return 0;

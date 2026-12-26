@@ -83,7 +83,7 @@ crash_screen = off
 crash_led = off
 # Show the system log during title switches
 title_switch_log = off
-# Show a crash screen when a process of IOSU itself faults (off by default, see below)
+# Show a crash screen when a process of IOSU itself faults or panics (off by default, see below)
 iosu_fault_screen = on
 ```
 
@@ -95,23 +95,25 @@ reaches the PC, and POWER and EJECT still turn the console off and restart it.
 
 IOSU is the operating system on the console's ARM processor, and the agent runs inside it. By default,
 a bad memory access or illegal instruction in any IOSU process makes IOSU panic and the console
-restarts, or freeze until you hold POWER if the console boots through Stroopwafel. With `iosu_fault_screen = on`, only the thread that faulted stops. The agent then
-silences the sound and shows the IOSU process, the thread and its registers on the TV and the GamePad.
+restarts, or freeze until you hold POWER if the console boots through Stroopwafel. So does a process that
+panics on purpose, by calling `IOS_Panic`. With `iosu_fault_screen = on`, only the thread that faulted or
+panicked stops. The agent then silences the sound and shows the IOSU process, the thread, its registers and
+a panic's message on the TV and the GamePad.
 POWER turns the console off and EJECT restarts it. There is no way to continue.
 
-With Stroopwafel, the setting also makes IOSU's own panics restart the console again instead of freezing it.
+With Stroopwafel, the setting also makes panics of the IOSU kernel restart the console again instead of freezing it.
 The message is then at the start of the next boot's system log.
 
-On a console, a bad read and a bad jump in IOS-MCP have been tested, and a panic. Faults in other processes and
-illegal instructions have not. It is off by default because the rest of IOSU keeps running
+On a console, a bad read, a bad jump and a call of `IOS_Panic` in IOS-MCP have been tested. Faults and panics
+in other processes and illegal instructions have not. It is off by default because the rest of IOSU keeps running
 after the fault, where a panic would have stopped everything. The running program is not stopped
 either: it can still use the storage, and one that keeps drawing can cover the screen between the agent's
 redraws, four times a second. Turn it on for debugging IOSU, not for everyday use.
 
 It cannot show:
 
-- code in IOSU that panics on purpose, by calling `IOS_Panic`;
-- a fault inside the IOSU kernel;
+- a fault inside the IOSU kernel, or a panic of the kernel itself, such as for a damaged heap, a thread that
+  overran its stack or a memory protection violation. The console restarts;
 - a fault that takes down something the agent needs. If the agent's own screen thread faults, IOSU panics
   as without the setting;
 - the kind of fault and the address it was about, unless it was an illegal instruction. IOSU only keeps

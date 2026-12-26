@@ -27,6 +27,27 @@ static const struct {
 };
 #define HANDLERS (sizeof handlers / sizeof handlers[0])
 
+/* IOS_Panic (0x08129ce0) copies the caller's message to the thread's kernel stack and then calls the kernel's
+ * panic, without looking at the mask. This ends it like a bad stack at a system call instead, which stops the
+ * thread if its bit is clear. It first saves the copy's address as the thread's status register, which no
+ * fault writes and no status looks like. Interrupts are off, as one would save the real status.
+ * A message that cannot be read enters at the second instruction, with an empty copy. */
+static const struct {
+	uint32_t address, original, patched;
+} panic_exit[] = {
+	{ 0x08129d5c, 0xebffff30, 0xe1a00000 }, /* nop */
+	{ 0x08129d60, 0xe1a01005, 0xeb001284 }, /* bl 0x0812e778, which turns interrupts off */
+	{ 0x08129d64, 0xe59f0010, 0xe59f3008 }, /* ldr r3, =CURRENT_THREAD */
+	{ 0x08129d68, 0xebffff2d, 0xe5933000 }, /* ldr r3, [r3] */
+	{ 0x08129d6c, 0xe28dd084, 0xe5837000 }, /* str r7, [r3] */
+	{ 0x08129d70, 0xe8bd80f0, 0xea001038 }, /* b 0x0812de58 */
+};
+#define PANIC_EXIT_WORDS (sizeof panic_exit / sizeof panic_exit[0])
+/* bl 0x08129a24, the kernel's panic, at the second instruction. r0 is the empty copy there. */
+#define PANIC_DIRECTLY 0xebffff2f
+/* The copy's place below the top of the thread's kernel stack. It always ends in a zero byte. */
+#define MESSAGE_BELOW_TOP 0x94
+
 #define CURRENT_THREAD 0x08173ba0
 /* The kernel's thread table: a thread's id is its slot, and a slot stays in use while its thread is stopped */
 #define THREAD_TABLE 0xffff4d78
@@ -42,6 +63,7 @@ enum {
 	/* The registers at the last system call or illegal instruction, laid out as at the context's start.
 	 * Its sp, at 0xa4, is the one the kernel's own panic message prints. */
 	CALL = 0x6c,
+	KERNEL_STACK_TOP = 0xb0,
 };
 #define STOPPED_BY_FAULT 6
 
@@ -84,6 +106,39 @@ static int handlers_known (void)
 	return 1;
 }
 
+static int panic_exit_known (void)
+{
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++)
+		if (kernel_read (panic_exit[i].address) != panic_exit[i].original)
+			return 0;
+	return 1;
+}
+
+static void write_panic_exit (uint32_t i, uint32_t instruction)
+{
+	kernel_command (KERNEL_WRITE32, panic_exit[i].address, instruction, 0);
+}
+
+/* A thread may panic between two writes, so both ways in lead to the kernel's panic while the instructions
+ * after them change */
+static void patch_panic_exit (void)
+{
+	write_panic_exit (1, PANIC_DIRECTLY);
+	for (uint32_t i = 2; i < PANIC_EXIT_WORDS; i++)
+		write_panic_exit (i, panic_exit[i].patched);
+	write_panic_exit (1, panic_exit[1].patched);
+	write_panic_exit (0, panic_exit[0].patched);
+}
+
+static void restore_panic_exit (void)
+{
+	write_panic_exit (0, panic_exit[0].original);
+	write_panic_exit (1, PANIC_DIRECTLY);
+	for (uint32_t i = 2; i < PANIC_EXIT_WORDS; i++)
+		write_panic_exit (i, panic_exit[i].original);
+	write_panic_exit (1, panic_exit[1].original);
+}
+
 static void restore_handlers (void)
 {
 	for (uint32_t i = 0; i < HANDLERS; i++)
@@ -95,14 +150,15 @@ static int start_watching (void)
 {
 	uint32_t own = find_own_context ();
 	uint32_t mask = kernel_read (PANIC_MASK);
-	int known = handlers_known ();
-	if (!own || mask != PANIC_MASK_DEFAULT || !known) {
-		mcp_printf ("cafe-debug: IOSU fault screen off: thread %08x, panic mask %08x, handlers %d\n", own,
-			    mask, known);
+	int known = handlers_known (), exit_known = panic_exit_known ();
+	if (!own || mask != PANIC_MASK_DEFAULT || !known || !exit_known) {
+		mcp_printf ("cafe-debug: IOSU fault screen off: thread %08x, panic mask %08x, handlers %d, IOS_Panic %d\n",
+			    own, mask, known, exit_known);
 		return 0;
 	}
 	screen_thread = own;
 	restore_handlers ();
+	patch_panic_exit ();
 	kernel_command (KERNEL_WRITE32, PANIC_MASK, mask & ~PROCESSES, 0);
 	mcp_printf ("cafe-debug: IOSU fault screen on: panic mask %08x\n", kernel_read (PANIC_MASK));
 	return 1;
@@ -133,14 +189,35 @@ FaultScan fault_scan (void)
 	return scan;
 }
 
+/* Copies the message as one line of printable characters */
+static void read_message (uint32_t address, char *message)
+{
+	uint32_t length = 0, word = 0;
+	for (uint32_t i = 0; i < PANIC_MESSAGE - 1; i++) {
+		if (!(i & 3))
+			word = kernel_read (address + i);
+		char c = word >> (24 - 8 * (i & 3));
+		if (!c)
+			break;
+		message[i] = c < 0x20 || c > 0x7e ? ' ' : c;
+		if (message[i] != ' ')
+			length = i + 1;
+	}
+	message[length] = 0;
+}
+
 void fault_read (uint32_t context, FaultReport *report)
 {
 	*report = (FaultReport) { 0 };
+	uint32_t message = kernel_read (context + KERNEL_STACK_TOP) - MESSAGE_BELOW_TOP;
 	uint32_t illegal = kernel_read (context + R0 + 4 * 10);
-	if (kernel_read (context + R0 + 4 * 8) == SYSTEM_CALL
-	    && kernel_read (context + R0 + 4 * 9) == (illegal & ~CALL_NUMBER))
+	if (kernel_read (context) == message) {
+		report->panicked = 1;
+		read_message (message, report->message);
+	} else if (kernel_read (context + R0 + 4 * 8) == SYSTEM_CALL
+		   && kernel_read (context + R0 + 4 * 9) == (illegal & ~CALL_NUMBER))
 		report->illegal = 1;
-	uint32_t saved = context + (report->illegal ? CALL : 0);
+	uint32_t saved = context + (report->illegal || report->panicked ? CALL : 0);
 	report->process = kernel_read (context + PID);
 	report->thread = kernel_read (context + ID);
 	for (uint32_t i = 0; i < FAULT_REGISTERS; i++)
@@ -151,7 +228,11 @@ void fault_read (uint32_t context, FaultReport *report)
 
 void fault_check_screen_thread (void)
 {
-	if (watching && kernel_read (screen_thread + STATE) == STOPPED_BY_FAULT)
+	if (watching && kernel_read (screen_thread + STATE) == STOPPED_BY_FAULT) {
+		/* Or it would only stop this thread too */
+		restore_panic_exit ();
+		kernel_command (KERNEL_WRITE32, PANIC_MASK, PANIC_MASK_DEFAULT, 0);
 		mcp_panic ("cafe-debug: the screen thread was stopped by a fault: pc=0x%08x\n",
 			   kernel_read (screen_thread + PC));
+	}
 }

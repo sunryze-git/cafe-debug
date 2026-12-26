@@ -51,7 +51,10 @@ volatile uint32_t led_state;
 
 /* The fake kernel */
 static uint32_t threads[KERNEL_THREADS][CONTEXT_SIZE / 4], mask, current, hw_reset, lt_reset;
-static uint32_t code[HANDLERS][HOOK_WORDS];
+static uint32_t code[HANDLERS][HOOK_WORDS], exit_code[PANIC_EXIT_WORDS];
+/* The end of a kernel stack, big-endian words */
+#define STACK_TOP 0x08161000
+static uint32_t kernel_stack[MESSAGE_BELOW_TOP / 4];
 static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4];
 
 /* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
@@ -95,6 +98,12 @@ static uint32_t *kernel_word (uint32_t address)
 	for (uint32_t i = 0; i < HANDLERS; i++)
 		if (address >= handlers[i].address && address < handlers[i].address + 4 * HOOK_WORDS)
 			return &code[i][(address - handlers[i].address) / 4];
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++)
+		if (address == panic_exit[i].address)
+			return &exit_code[i];
+	/* The message only: what is above it belongs to the kernel */
+	if (address >= STACK_TOP - MESSAGE_BELOW_TOP && address < STACK_TOP - MESSAGE_BELOW_TOP + PANIC_MESSAGE)
+		return &kernel_stack[(address - (STACK_TOP - MESSAGE_BELOW_TOP)) / 4];
 	switch (address) {
 	case PANIC_MASK: return &mask;
 	case CURRENT_THREAD: return &current;
@@ -131,6 +140,10 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 			assert (!memcmp (code[i], handlers[i].code, sizeof code[i]));
 		mask_writes++;
 	}
+	/* Neither way into IOS_Panic's end may reach an instruction that is being replaced */
+	for (uint32_t i = 1; i < PANIC_EXIT_WORDS; i++)
+		if (a == panic_exit[i].address)
+			assert (exit_code[0] == panic_exit[0].original && (i == 1 || exit_code[1] == PANIC_DIRECTLY));
 	if (a == HW_RSTCTRL && *word & ~b & RSTB_AI_I2S3)
 		event ('A');
 	*word = b;
@@ -188,6 +201,10 @@ int test_printf (const char *format, ...)
 void test_panic (const char *format, ...)
 {
 	(void) format;
+	/* It has to reach the kernel's panic */
+	assert (mask == PANIC_MASK_DEFAULT);
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++)
+		assert (exit_code[i] == panic_exit[i].original);
 	event ('P');
 }
 
@@ -256,6 +273,9 @@ static void reset (int setting)
 {
 	for (uint32_t i = 0; i < HANDLERS; i++)
 		hook_handler (i);
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++)
+		exit_code[i] = panic_exit[i].original;
+	memset (kernel_stack, 0, sizeof kernel_stack);
 	config_changed = setting ? CONFIG_IOSU_FAULT_SCREEN : 0;
 	watching = tried = heartbeat_stopped = 0;
 	screen_thread = crash_number = kernel_calls = mask_writes = 0;
@@ -286,6 +306,19 @@ static void stop_thread (uint32_t id, uint32_t pid)
 	threads[id][STATE / 4] = STOPPED_BY_FAULT;
 	threads[id][PID / 4] = pid;
 	threads[id][ID / 4] = id;
+}
+
+/* A thread stopped in IOS_Panic, as the patched kernel leaves it */
+static void panic_thread (uint32_t id, uint32_t pid, const char *message)
+{
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++)
+		assert (exit_code[i] == panic_exit[i].patched);
+	stop_thread (id, pid);
+	threads[id][KERNEL_STACK_TOP / 4] = STACK_TOP;
+	threads[id][0] = STACK_TOP - MESSAGE_BELOW_TOP;
+	memset (kernel_stack, 0, sizeof kernel_stack);
+	for (uint32_t i = 0; message[i]; i++)
+		kernel_stack[i / 4] |= (uint32_t) (uint8_t) message[i] << (24 - 8 * (i % 4));
 }
 
 /* Runs the screen thread's loop for the given time, with act called after act_after */
@@ -330,6 +363,7 @@ static void setting_off (void)
 {
 	reset (0);
 	run_for (4 * POLL_US, POLL_US, stop_usb);
+	assert (exit_code[0] == panic_exit[0].original);
 	assert (!kernel_calls && mask == PANIC_MASK_DEFAULT && !messages && !events[0] && code[0][0] == HOOK_LOAD);
 	assert (longest_sleep == POLL_US);
 
@@ -491,6 +525,58 @@ static void illegal_instruction (void)
 	}
 }
 
+static const char *panic_text;
+
+static void panic_fs (void)
+{
+	panic_thread (42, PID_FS, panic_text);
+	/* Left over from an illegal instruction the thread cannot have had */
+	threads[42][(R0 + 4 * 8) / 4] = SYSTEM_CALL;
+	threads[42][(R0 + 4 * 9) / 4] = threads[42][(R0 + 4 * 10) / 4] = 0xe7f000f1;
+}
+
+static void panics (void)
+{
+	char longest[PANIC_MESSAGE];
+	memset (longest, 'x', sizeof longest);
+	longest[PANIC_MESSAGE - 1] = 0;
+	const char *const messages_shown[][2] = {
+		{ "out of memory", "out of memory" },
+		{ "two\nlines \x80\n\n", "two lines" },
+		{ "", "" },
+		{ longest, longest },
+	};
+	for (uint32_t i = 0; i < 4; i++) {
+		reset (1);
+		panic_text = messages_shown[i][0];
+		run_for (SHOWN_US, POLL_US, panic_fs);
+		assert (!strcmp (events, "ABDD") && drawn.panicked && !drawn.illegal);
+		assert (drawn.process == PID_FS && drawn.thread == 42 && !strcmp (drawn.message, messages_shown[i][1]));
+		/* The registers of the system call */
+		assert (drawn.registers[FAULT_PC] == 0xdead2aac && drawn.registers[FAULT_LR] == 0xdead2aa8);
+		assert (drawn.registers[FAULT_SP] == 0xdead2aa4 && drawn.registers[FAULT_R0] == 0xdead2a70);
+	}
+
+	/* A jump to just before the message's place leaves its address as pc, and is no panic */
+	reset (1);
+	stop_thread (42, PID_FS);
+	threads[42][KERNEL_STACK_TOP / 4] = STACK_TOP;
+	threads[42][PC / 4] = STACK_TOP - MESSAGE_BELOW_TOP;
+	run_for (SHOWN_US, 0, 0);
+	assert (!drawn.panicked && drawn.registers[FAULT_PC] == STACK_TOP - MESSAGE_BELOW_TOP);
+
+	/* Any other code there, and nothing is touched */
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++) {
+		reset (1);
+		exit_code[i] ^= 1;
+		uint32_t before[PANIC_EXIT_WORDS];
+		memcpy (before, exit_code, sizeof before);
+		run_for (4 * POLL_US, 0, 0);
+		assert (!memcmp (before, exit_code, sizeof before) && !mask_writes && messages == 1);
+		assert (code[0][0] == HOOK_LOAD);
+	}
+}
+
 static void own_threads (void)
 {
 	reset (1);
@@ -551,9 +637,10 @@ int main (void)
 	unexpected_kernel ();
 	stroopwafel ();
 	illegal_instruction ();
+	panics ();
 	own_threads ();
 	during_other_work ();
 	puts ("IOSU faults: setting off, no, one and several faults, a program that draws, IOS-FS, IOS-BSP, the table's end, an unexpected "
-	      "kernel, Stroopwafel's hooks, illegal instructions, own threads and other work passed");
+	      "kernel, Stroopwafel's hooks, illegal instructions, panics, own threads and other work passed");
 	return 0;
 }

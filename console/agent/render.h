@@ -75,7 +75,10 @@ enum { FAULT_PC,
        FAULT_R0,
        FAULT_REGISTERS = FAULT_R0 + 13 };
 
-/* An IOSU thread the kernel stopped after a fault. The kernel keeps neither the fault's kind nor its
+/* IOS_Panic keeps at most 127 characters */
+#define PANIC_MESSAGE 128
+
+/* An IOSU thread the kernel stopped after a fault or a call of IOS_Panic. For a fault, the kernel keeps neither the fault's kind nor its
  * address, except that an illegal instruction leaves a trace in the registers (fault.c). */
 typedef struct {
 	uint32_t process, thread;
@@ -83,6 +86,9 @@ typedef struct {
 	/* An illegal instruction, and its address */
 	int illegal;
 	uint32_t instruction;
+	/* A call of IOS_Panic, and its message */
+	int panicked;
+	char message[PANIC_MESSAGE];
 	/* The agent's own thread, by name, or 0 */
 	const char *agent_thread;
 	/* All the threads stopped so far, this one included */
@@ -94,7 +100,7 @@ typedef struct {
 void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report);
 
 /* Writes the report as log lines, at most FAULT_TEXT bytes, and returns their length */
-#define FAULT_TEXT 512
+#define FAULT_TEXT 704
 uint32_t write_fault_text (const FaultReport *report, char *out);
 
 /* The newest syslog lines of text, wrapped, newest at the bottom, on a dark background */

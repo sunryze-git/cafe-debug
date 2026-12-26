@@ -39,7 +39,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `agent.ld` | Links the agent at `0x05120000` and reserves its stacks: 8 KiB for the screen thread, 8 KiB for the server thread, 4 KiB for the LED thread |
 | `mcp.h` | MCP's functions and IOSU system call stubs used by the agent (threads, shared heap, device calls, cache maintenance, shutdown, kernel commands) |
 | `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER and EJECT after a crash. Starts the server and LED threads |
-| `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, finds threads stopped by a fault in the kernel's thread table and reads their registers |
+| `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, makes `IOS_Panic` respect it, finds the threads that a fault or panic stopped in the kernel's thread table and reads their registers |
 | `block.h` | The crash text (up to 12 KiB) and parsed report shared by the screen and server threads |
 | `render.c`, `render.h` | The crash screen: parses the report and draws it into a 32-bit pixel canvas. Free of console calls, so it also runs on the PC (`preview.c`) |
 | `demangle.c`, `demangle.h` | Readable names for Itanium and CodeWarrior C++ symbols, for the host builds |
@@ -109,7 +109,14 @@ Stroopwafel overwrites the first three instructions of the first three handlers,
 panic at `0x08129aa0`, with a jump to its own code (`wafel_core/source/main.c`). That prints to a debug port
 and loops forever in the kernel, before the mask is read, so a fault or panic freezes all of IOSU. The screen
 thread first puts the kernel's instructions back. It accepts only those or that jump; with anything else there,
-the setting has no effect. A panic then restarts the console, as `SetPanicBehavior(1)` asks.
+the setting has no effect. A panic of the kernel itself then restarts the console, as `SetPanicBehavior(1)` asks.
+
+`IOS_Panic` (system call `0x73`, `0x08129ce0`) never reads the mask: it copies the message to the thread's kernel
+stack and calls the kernel's panic. Before it clears the mask bits, the screen thread replaces the six
+instructions from `0x08129d5c` that end it. They now turn interrupts off, store the copy's address in
+the thread's context, and go on at `0x0812de58`, where the kernel handles a bad stack at a system call:
+the thread goes to state 6 and the mask decides. If its bit is set, the kernel panics, but with its message
+about a bad stack. These instructions too must be the kernel's own, or the setting has no effect.
 
 It then looks through the kernel's 180 thread contexts for state 6 every 50 ms, and also during a title
 switch's log screen and a display trace. On the first one it:
@@ -125,7 +132,7 @@ Nothing on this path opens a file or waits for IOS-FS. If the PowerPC hangs, MCP
 stores the logs, which would write through IOS-FS, so the agent ends that MCP thread when a thread of IOS-FS
 has stopped. When a thread of IOS-BSP has stopped,
 the buttons cannot be read, so the screen says to hold POWER. The LED thread checks on the screen thread
-and panics IOSU if that one has stopped.
+and panics IOSU if that one has stopped, after putting `IOS_Panic` and the mask back.
 
 What is in a stopped thread's context (read in the kernel's code; a data abort and a fetch abort in MCP were measured):
 
@@ -136,6 +143,9 @@ What is in a stopped thread's context (read in the kernel's code; a data abort a
 - The fault's kind, status and address are not kept. An illegal instruction can still be told: its handler
   leaves the system call pattern `0xe7f000f0` in r8, and the thread's own registers in the copy at `+0x6c`.
 - After a bad stack at a system call, the registers are from before the call.
+- After `IOS_Panic`, the status register at `+0x00` is the address `0x94` below the top of the thread's kernel
+  stack (`+0xb0`), which is how the agent recognizes one. The message is there, at most 127 characters, or empty if the kernel could not read it. The
+  registers of the call are in the copy at `+0x6c`.
 - The agent never follows an address from a stopped thread, since the kernel faults on unmapped memory.
 
 ### Server

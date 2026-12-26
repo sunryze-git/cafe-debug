@@ -1,6 +1,6 @@
-/* Threads that the IOSU kernel stopped after a fault. With iosu_fault_screen on, the bits of IOSU's
- * processes in the kernel's panic mask are cleared, so that a fault stops only its thread and leaves it
- * in the kernel's thread table, where the screen thread finds it. */
+/* Threads that the IOSU kernel stopped after a fault or a call of IOS_Panic. With iosu_fault_screen on, the
+ * bits of IOSU's processes in the kernel's panic mask are cleared and IOS_Panic respects it, so that either
+ * stops only its thread and leaves it in the kernel's thread table, where the screen thread finds it. */
 #pragma once
 #include <stdint.h>
 #include "render.h"
@@ -17,7 +17,7 @@ typedef struct {
 } FaultScan;
 
 /* Whether faults are being watched. Called by the screen thread only: once the setting is on, the first
- * call checks the kernel's data and clears the mask bits, or leaves everything alone if it is not as
+ * call checks the kernel, clears the mask bits and patches IOS_Panic, or leaves everything alone if it is not as
  * expected. */
 int fault_watch (void);
 

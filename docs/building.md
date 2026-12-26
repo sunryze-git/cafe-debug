@@ -224,7 +224,7 @@ checks it as an invalid memory access report.
 | `bsp-test.c` | The fixed BSP read allowlist, the DRH reset and fan writes and the shared-buffer layout |
 | `led-test.c` | The named-attribute requests, crash LED error handling and LED previews |
 | `screen-test.c` | POWER and EJECT handling after a crash |
-| `fault-test.c` | `iosu_fault_screen` against a fake IOSU kernel: the setting off, faults in one or several threads, IOS-FS and IOS-BSP, and a kernel that does not look as expected |
+| `fault-test.c` | `iosu_fault_screen` against a fake IOSU kernel: the setting off, faults in one or several threads, IOS-FS and IOS-BSP, calls of `IOS_Panic`, and a kernel that does not look as expected |
 | `render-test.c` | Crash cause classification, the log screen, and that the IOSU fault screen shows every value |
 | `demangle-test.c` | The C demangler |
 | `config-test.c` | Parsing `agent.cfg`, defaults without it, and the retries of `/dev/fsa` |
@@ -242,6 +242,6 @@ bash scripts/preview-crash-screen.sh saved-syslog.txt
 Runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host, and renders the
 crash screen for each saved system log text file into `build/preview/<name>-1080.png`, `-720.png` and
 `-480.png`. It needs `build/agent/fonts.bin` from `scripts/build-mochapayload.sh`. Like the agent, the
-preview parses only the last 12 KiB of the text. With `--fault` in place of the files, it renders the
-screen of a made-up IOSU fault into `build/preview/iosu-fault-*.png`. These are host renders, not captures
+preview parses only the last 12 KiB of the text. With `--fault` or `--panic` in place of the files, it
+renders the screen of a made-up IOSU fault or panic into `build/preview/iosu-fault-*.png` or `iosu-panic-*.png`. These are host renders, not captures
 of the console.

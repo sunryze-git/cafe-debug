@@ -666,7 +666,7 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashRep
 	draw_stack (&layout, stack, report);
 }
 
-/* The screen for a fault in IOSU */
+/* The screen for a fault or panic in IOSU */
 
 static const char *process_name (uint32_t process)
 {
@@ -682,7 +682,7 @@ static void describe_fault (Line *line, const FaultReport *report)
 	line_add (line, process_name (report->process));
 	line_add (line, " thread ");
 	line_add_decimal (line, report->thread);
-	line_add (line, " stopped");
+	line_add (line, report->panicked ? " panicked" : " stopped");
 	if (report->illegal) {
 		line_add (line, ": illegal instruction at ");
 		line_add_address (line, report->instruction);
@@ -719,19 +719,41 @@ static void draw_fault_registers (const Layout *layout, Box box, const FaultRepo
 	}
 }
 
+/* Text over as many lines as it needs, returns the y below them */
+static int32_t draw_wrapped (const Layout *layout, int32_t x, int32_t y, int32_t right, const char *text, uint32_t color)
+{
+	uint32_t columns = columns_between (&layout->body, x, right);
+	while (*text && columns) {
+		Line line;
+		line_clear (&line);
+		while (*text && line.length < columns)
+			line_add_char (&line, *text++);
+		draw_string (layout->canvas, &layout->body, x, y, line.data, color);
+		y += line_height (&layout->body);
+	}
+	return y;
+}
+
 /* What the registers do not say, in lines of at most 80 characters to fit the GamePad */
 static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *report)
 {
 	const char *const notes[] = {
-		report->illegal ? "pc is just past the instruction."
-				: "IOSU did not record what kind of fault this was, or its address.",
-		report->illegal ? "" : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
+		report->panicked  ? "The thread called IOS_Panic, which a process does on purpose."
+		: report->illegal ? "pc is just past the instruction."
+				  : "IOSU did not record what kind of fault this was, or its address.",
+		report->panicked  ? "The registers are from that call."
+		: report->illegal ? ""
+				  : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
 		"The rest of the console is still running, so the program may draw over this.",
 		report->no_buttons ? "IOS-BSP stopped, so hold POWER to turn the console off."
 				   : "Press POWER to turn the console off, or EJECT to restart it.",
 	};
 	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
 	int32_t y = draw_panel (layout, box, "What happened");
+	if (report->panicked) {
+		const char *message = report->message[0] ? report->message : "No message";
+		y = draw_wrapped (layout, x, y, right, message, VALUE) + layout->gap / 2;
+	}
 	for (uint32_t i = 0; i < sizeof notes / sizeof notes[0]; i++, y += line_height (&layout->body))
 		draw_text (layout->canvas, &layout->body, x, y, right, notes[i], TEXT);
 }
@@ -743,7 +765,7 @@ void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultRep
 	draw_backdrop (canvas);
 
 	int32_t left = layout.margin, right = canvas->width - layout.margin;
-	int32_t y = draw_strip (&layout, "IOSU fault") + S (36);
+	int32_t y = draw_strip (&layout, report->panicked ? "IOSU panic" : "IOSU fault") + S (36);
 	Line line;
 	line_clear (&line);
 	describe_fault (&line, report);
@@ -760,16 +782,31 @@ void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultRep
 	draw_fault_registers (&layout, (Box) { split, y, right, bottom }, report);
 }
 
+/* Adds the line to out and empties it, and returns out's new length */
+static uint32_t flush_line (Line *line, char *out, uint32_t length)
+{
+	copy_bytes (out + length, line->data, line->length);
+	length += line->length;
+	line_clear (line);
+	return length;
+}
+
 uint32_t write_fault_text (const FaultReport *report, char *out)
 {
 	uint32_t length = 0;
 	Line line;
 	line_clear (&line);
 	/* The log before it may end inside a line */
-	line_add (&line, "\ncafe-debug: IOSU fault: ");
+	line_add (&line, report->panicked ? "\ncafe-debug: IOSU panic: " : "\ncafe-debug: IOSU fault: ");
 	describe_fault (&line, report);
 	line_add (&line, ", ");
 	describe_fault_facts (&line, report);
+	if (report->panicked) {
+		length = flush_line (&line, out, length);
+		line_add (&line, "\ncafe-debug: message: ");
+		line_add (&line, report->message);
+		length = flush_line (&line, out, length);
+	}
 	for (uint32_t i = 0; i < FAULT_REGISTERS; i++) {
 		if (i & 3)
 			line_add_char (&line, ' ');
@@ -778,11 +815,8 @@ uint32_t write_fault_text (const FaultReport *report, char *out)
 		line_add (&line, fault_registers[i]);
 		line_add_char (&line, ' ');
 		line_add_hex (&line, report->registers[i], 8);
-		if ((i & 3) == 3) {
-			copy_bytes (out + length, line.data, line.length);
-			length += line.length;
-			line_clear (&line);
-		}
+		if ((i & 3) == 3)
+			length = flush_line (&line, out, length);
 	}
 	out[length++] = '\n';
 	return length;

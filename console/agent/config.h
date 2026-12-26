@@ -13,7 +13,7 @@ enum {
 	CONFIG_CRASH_LED = 2,
 	/* Draw the system log over root's splash during title switches */
 	CONFIG_TITLE_SWITCH_LOG = 4,
-	/* Keep IOSU running after a fault in one of its processes and draw it on the TV and the GamePad */
+	/* Keep IOSU running after a fault or panic in one of its processes and draw it on the TV and the GamePad */
 	CONFIG_IOSU_FAULT_SCREEN = 8,
 };
 
