@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - After a crash of a program, POWER and EJECT ask IOSU to finish writing to storage before the console turns off
   or restarts. If that has not worked after 15 seconds, or IOSU itself has faulted, the
   console is cut off as before.
+- The crash screen is drawn once. It was drawn again a few seconds later, when IOSU logged its count of
+  crashes, although the count is only in the PC's crash report.
 
 ### Fixed
 

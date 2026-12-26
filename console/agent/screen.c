@@ -343,8 +343,8 @@ static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *
 	return length;
 }
 
-/* Draws the report parsed from the ring's text up to its end, and returns that end */
-static uint32_t show_report (const volatile SyslogRing *ring)
+/* Copies the ring's text up to its end for the PC, and returns that end */
+static uint32_t publish_text (const volatile SyslogRing *ring)
 {
 	uint32_t end = ring->write_offset;
 	text_revision++;
@@ -352,6 +352,13 @@ static uint32_t show_report (const volatile SyslogRing *ring)
 	block.text_length = copy_text (ring, end, block.text, REPORT_TEXT);
 	compiler_barrier ();
 	text_revision++;
+	return end;
+}
+
+/* Draws the report parsed from the ring's text up to its end, and returns that end */
+static uint32_t show_report (const volatile SyslogRing *ring)
+{
+	uint32_t end = publish_text (ring);
 	parse_report (block.text, block.text_length, &scratch.report);
 	if (config_enabled (CONFIG_CRASH_SCREEN)) {
 		show (0, 0);
@@ -370,7 +377,7 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 		if (now == seen)
 			continue;
 		if (text_written (ring, seen, now, crash_count, sizeof crash_count - 1)) {
-			show_report (ring);
+			publish_text (ring);
 			return;
 		}
 		seen = now;

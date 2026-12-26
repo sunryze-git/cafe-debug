@@ -750,6 +750,18 @@ static void switch_title (void)
 	at_time = stop_usb;
 }
 
+static void print_count (void)
+{
+	append ("MCP: life time number of fatal errors - 7\n");
+}
+
+static void crash_and_count (void)
+{
+	crash_powerpc ();
+	act_at = slept + 5 * SETTLE_US;
+	at_time = print_count;
+}
+
 static void during_other_work (void)
 {
 	/* A title switch's log screen and an armed trace both end at once, long before their own time is up */
@@ -773,6 +785,13 @@ static void during_other_work (void)
 	run_for (4 * SETTLE_US, 0, crash_powerpc);
 	run_for (4 * STORE_WAIT_US, 0, press_power);
 	assert (!strcmp (events, "ASCCO0"));
+
+	/* MCP prints its count of fatal errors seconds later: the PC's text gets it, and the screen stays as it is */
+	reset (1);
+	uint32_t revision = text_revision;
+	run_for (8 * SETTLE_US, 0, crash_and_count);
+	assert (!strcmp (events, "ASCC") && text_revision == revision + 4);
+	assert (!memcmp (block.text + block.text_length - 17, "fatal errors - 7\n", 17));
 }
 
 int main (void)
