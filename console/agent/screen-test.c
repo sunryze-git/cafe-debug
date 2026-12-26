@@ -87,6 +87,7 @@ uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, u
 	uint32_t base = gpu_selected - head * D2_OFFSET;
 	if ((splash_heads & (1 << head)) && sleeps < splash_until_sleeps) {
 		switch (base) {
+		case GRPH_ENABLE: return 1;
 		case GRPH_CONTROL: return GRPH_CONTROL_LINEAR;
 		case GRPH_PRIMARY_SURFACE_ADDRESS: return splash_surface ? splash_surface : head ? 0x178c0000
 												 : SPLASH_START;
@@ -422,6 +423,7 @@ int main (void)
 
 	/* With crash_screen off the report is still copied for the PC, but nothing is drawn */
 	crash_draws = 0;
+	splash_heads = 3;
 	uint32_t revision_before = text_revision;
 	show_report (&ring);
 	assert (crash_draws == 2 && text_revision == revision_before + 2);
@@ -429,6 +431,7 @@ int main (void)
 	show_report (&ring);
 	assert (crash_draws == 2 && text_revision == revision_before + 4 && block.text_length > 0);
 	config_changed = 0;
+	splash_heads = 0;
 
 	puts ("display trace: armed start, change records, early stop at a crash passed");
 	puts ("transition screen: splash-only drawing, redraws, title and crash endings passed");

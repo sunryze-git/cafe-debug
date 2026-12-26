@@ -34,6 +34,8 @@ enum {
 	GRPH_UPDATE = 0x6144,
 };
 #define GRPH_UPDATE_LOCK 0x00010000
+/* Above any display mode, and small enough for a buffer's size to fit 32 bits */
+#define MAX_HEAD_SIDE 0x1000
 /* 32 bits per pixel, linear aligned */
 #define GRPH_CONTROL_LINEAR 0x00100002
 
@@ -76,7 +78,6 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
  * switch (docs/protocol.md, "Display trace"); the server's write table holds the same range */
 #define SPLASH_START 0x17500000
 #define SPLASH_END 0x17a64000
-#define MAX_SPLASH_SIDE 0x1000
 /* The transition screen checks the heads every 20 ms for up to 15 s and redraws at most every 100 ms */
 #define TRANSITION_STEP_US 20000
 #define TRANSITION_STEPS 750
@@ -127,15 +128,28 @@ static union {
 } scratch;
 uint32_t agent_ready;
 
-/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0 */
-static void show (uint32_t offset, const FaultReport *fault)
+/* Reads the buffer a head shows into canvas and returns its address, or 0 when the head is off or has no
+ * usable buffer */
+static uint32_t head_canvas (uint32_t offset, Canvas *canvas)
 {
-	Canvas canvas = {
-		(uint32_t *) gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + offset),
-		gpu_read (GRPH_PITCH + offset),
-		gpu_read (GRPH_X_END + offset),
-		gpu_read (GRPH_Y_END + offset),
-	};
+	uint32_t surface = gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + offset);
+	uint32_t pitch = gpu_read (GRPH_PITCH + offset);
+	uint32_t width = gpu_read (GRPH_X_END + offset), height = gpu_read (GRPH_Y_END + offset);
+	if (!(gpu_read (GRPH_ENABLE + offset) & 1) || surface % 4 || !width || !height || width > pitch
+	    || pitch > MAX_HEAD_SIDE || height > MAX_HEAD_SIDE)
+		return 0;
+	*canvas = (Canvas) { (uint32_t *) surface, pitch, width, height };
+	return surface;
+}
+
+/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0. Returns the
+ * address of the buffer it drew into, or 0 when the head shows none. */
+static uint32_t show (uint32_t offset, const FaultReport *fault)
+{
+	Canvas canvas;
+	uint32_t surface = head_canvas (offset, &canvas);
+	if (!surface)
+		return 0;
 	if (fault)
 		draw_fault_screen (&canvas, (const Fonts *) fonts_blob, fault);
 	else
@@ -144,6 +158,7 @@ static void show (uint32_t offset, const FaultReport *fault)
 	gpu_write (GRPH_UPDATE + offset, GRPH_UPDATE_LOCK);
 	gpu_write (GRPH_CONTROL + offset, GRPH_CONTROL_LINEAR);
 	gpu_write (GRPH_UPDATE + offset, 0);
+	return surface;
 }
 
 /* Positions run up to twice the capacity, so that one subtraction wraps them */
@@ -361,15 +376,9 @@ static int splash_canvas (uint32_t offset, Canvas *canvas)
 {
 	if (gpu_read (GRPH_CONTROL + offset) != GRPH_CONTROL_LINEAR)
 		return 0;
-	uint32_t surface = gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + offset);
-	uint32_t pitch = gpu_read (GRPH_PITCH + offset);
-	uint32_t width = gpu_read (GRPH_X_END + offset), height = gpu_read (GRPH_Y_END + offset);
-	if (!width || !height || width > pitch || pitch > MAX_SPLASH_SIDE || height > MAX_SPLASH_SIDE
-	    || surface % 4 || surface < SPLASH_START || surface >= SPLASH_END
-	    || pitch * height * 4 > SPLASH_END - surface)
-		return 0;
-	*canvas = (Canvas) { (uint32_t *) surface, pitch, width, height };
-	return 1;
+	uint32_t surface = head_canvas (offset, canvas);
+	return surface >= SPLASH_START && surface < SPLASH_END
+	       && canvas->pitch * canvas->height * 4 <= SPLASH_END - surface;
 }
 
 /* Draws the syslog's newest lines over root's splash on each head that shows it, at most every
@@ -473,19 +482,20 @@ static void start_led (void)
 
 static void draw_fault (const FaultReport *fault, uint32_t surfaces[2])
 {
-	for (uint32_t head = 0; head < 2; head++) {
-		surfaces[head] = gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + head * D2_OFFSET);
-		show (head * D2_OFFSET, fault);
-	}
+	for (uint32_t head = 0; head < 2; head++)
+		surfaces[head] = show (head * D2_OFFSET, fault);
 }
 
 /* Whether a head shows another buffer since draw_fault: the GPU may still finish flips the program queued */
 static int screen_replaced (const uint32_t surfaces[2])
 {
-	for (uint32_t head = 0; head < 2; head++)
-		if (gpu_read (GRPH_PRIMARY_SURFACE_ADDRESS + head * D2_OFFSET) != surfaces[head]
-		    || gpu_read (GRPH_CONTROL + head * D2_OFFSET) != GRPH_CONTROL_LINEAR)
+	for (uint32_t head = 0; head < 2; head++) {
+		Canvas canvas;
+		uint32_t surface = head_canvas (head * D2_OFFSET, &canvas);
+		if (surface != surfaces[head]
+		    || (surface && gpu_read (GRPH_CONTROL + head * D2_OFFSET) != GRPH_CONTROL_LINEAR))
 			return 1;
+	}
 	return 0;
 }
 

@@ -55,7 +55,7 @@ static uint32_t code[HANDLERS][HOOK_WORDS], exit_code[PANIC_EXIT_WORDS];
 /* The end of a kernel stack, big-endian words */
 #define STACK_TOP 0x08161000
 static uint32_t kernel_stack[MESSAGE_BELOW_TOP / 4];
-static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4];
+static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4], tv_draws;
 
 /* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
  * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, 0 and 1 are
@@ -256,7 +256,8 @@ void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashRep
 
 void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
 {
-	(void) canvas, (void) fonts;
+	(void) fonts;
+	tv_draws += canvas->height == 720;
 	drawn = *report;
 	drawn_at = slept;
 	event ('D');
@@ -290,6 +291,15 @@ static void reset (int setting)
 	hw_reset = lt_reset = RESET_BITS;
 	memset (threads, 0, sizeof threads);
 	memset (gpu, 0, sizeof gpu);
+	for (uint32_t head = 0; head < 2; head++) {
+		uint32_t offset = head * D2_OFFSET;
+		*gpu_register (GRPH_ENABLE + offset) = 1;
+		*gpu_register (GRPH_PRIMARY_SURFACE_ADDRESS + offset) = head ? 0xf5000000 : 0xf4000000;
+		*gpu_register (GRPH_PITCH + offset) = head ? 896 : 1280;
+		*gpu_register (GRPH_X_END + offset) = head ? 854 : 1280;
+		*gpu_register (GRPH_Y_END + offset) = head ? 480 : 720;
+	}
+	tv_draws = 0;
 	for (uint32_t id = 0; id <= SCREEN_THREAD; id++) {
 		threads[id][STATE / 4] = 4;
 		threads[id][PID / 4] = id % 14;
@@ -430,6 +440,44 @@ static void queued_flips (void)
 		stop_fs ();
 		run_for (SHOWN_US, SETTLE_US, changes[i]);
 		assert (!strcmp (events, "BHADDDD") && crash_number == 1);
+	}
+}
+
+static uint32_t late_register, late_value;
+
+static void set_register (void)
+{
+	*gpu_register (late_register) = late_value;
+}
+
+static void head_without_picture (void)
+{
+	/* A GamePad that is off or has no usable buffer is not drawn, switched to linear or tried again and
+	 * again; the TV still is drawn, and the GamePad once it shows a buffer */
+	const uint32_t broken[][2] = {
+		{ GRPH_ENABLE, 0 },
+		{ GRPH_PRIMARY_SURFACE_ADDRESS, 0 },
+		{ GRPH_PRIMARY_SURFACE_ADDRESS, 0xf5000002 },
+		{ GRPH_PITCH, 800 },
+		{ GRPH_X_END, 0 },
+		{ GRPH_Y_END, 0 },
+		{ GRPH_Y_END, 0xffff },
+	};
+	for (uint32_t i = 0; i < sizeof broken / sizeof *broken; i++) {
+		reset (1);
+		*gpu_register (broken[i][0] + D2_OFFSET) = broken[i][1];
+		stop_fs ();
+		run_for (SHOWN_US, 0, 0);
+		assert (!strcmp (events, "BHAD") && tv_draws == 1);
+		assert (!*gpu_register (GRPH_CONTROL + D2_OFFSET) && *gpu_register (GRPH_CONTROL) == GRPH_CONTROL_LINEAR);
+
+		reset (1);
+		late_register = broken[i][0] + D2_OFFSET;
+		late_value = *gpu_register (late_register);
+		*gpu_register (late_register) = broken[i][1];
+		stop_fs ();
+		run_for (SHOWN_US, SETTLE_US, set_register);
+		assert (!strcmp (events, "BHADDD") && tv_draws == 2);
 	}
 }
 
@@ -635,6 +683,7 @@ int main (void)
 	no_fault ();
 	one_fault ();
 	queued_flips ();
+	head_without_picture ();
 	several_faults ();
 	fault_in_fs ();
 	fault_in_bsp ();
@@ -645,7 +694,7 @@ int main (void)
 	panics ();
 	own_threads ();
 	during_other_work ();
-	puts ("IOSU faults: setting off, no, one and several faults, queued flips, IOS-FS, IOS-BSP, the table's end, an unexpected "
+	puts ("IOSU faults: setting off, no, one and several faults, queued flips, displays that are off, IOS-FS, IOS-BSP, the table's end, an unexpected "
 	      "kernel, Stroopwafel's hooks, illegal instructions, panics, own threads and other work passed");
 	return 0;
 }
