@@ -154,9 +154,10 @@ recordings and timings would need the original assets and a direct comparison ag
 ## Console crash screen
 
 The crash screen that the agent draws on the TV and GamePad (`console/agent/render.c`) uses the same
-light theme. It has the dotted pale workspace and a cyan title strip with rounded lower corners that holds
-the crash title. The address, crash site and program facts sit below it. White panels with a border, a
-soft shadow and bold cyan headings hold the stack trace, registers or log. The first program frame sits on
-a pale cyan band. Spleen is the only font; headings, and the title below 1080 lines, are drawn twice one
-pixel apart to look bold. `scripts/preview-crash-screen.sh` renders it on the PC at 1080, 720 and 480
-lines ([building.md](building.md#previewing-the-crash-screen)).
+light colours, but flat: no dots, gradients, shadows or panels. A cyan strip holds the kind of crash and,
+in one line below it, the cause and the place. Under it the stack trace, or the log, stands beside the
+registers, with a thin line between them. The first program frame sits on a pale cyan band. The line at the
+bottom has the program's facts on the left and what POWER and EJECT do on the right. The IOSU fault screen
+has the same frame. Spleen is the only font, and nothing is drawn twice to look bold, which smears it.
+`scripts/preview-crash-screen.sh` renders the screen on the PC at 1080, 720 and 480 lines
+([building.md](building.md#previewing-the-crash-screen)).
