@@ -56,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   blue accent.
 - Selecting a frame bar dims the others instead of drawing a thin border over the selected bar's
   colour.
+- The crash screen takes about a fifth of the processor work to draw.
 
 ### Fixed
 

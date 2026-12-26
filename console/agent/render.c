@@ -78,22 +78,23 @@ typedef struct {
 	int32_t x0, y0, x1, y1;
 } Box;
 
-/* How many of a pixel's 16 points lie within r of (cx, cy), all in 1/8 pixel units */
+/* How many of a pixel's 16 points lie within r of (cx, cy), all in 1/8 pixel units. The squares fit 32 bits
+ * because callers only pass pixels beside the circle. */
 static uint32_t circle_coverage (int32_t x, int32_t y, int32_t cx, int32_t cy, int32_t r)
 {
 	uint32_t coverage = 0;
 	for (int32_t sy = 1; sy < 8; sy += 2)
 		for (int32_t sx = 1; sx < 8; sx += 2) {
-			int64_t dx = x * 8 + sx - cx, dy = y * 8 + sy - cy;
-			coverage += dx * dx + dy * dy <= (int64_t) r * r;
+			int32_t dx = x * 8 + sx - cx, dy = y * 8 + sy - cy;
+			coverage += dx * dx + dy * dy <= r * r;
 		}
 	return coverage;
 }
 
 /* A box with corners of radius r, shaded from top at shade_top to bottom at its lower edge, and laid over
- * what is there at opacity */
+ * what is there at opacity. Rows from hidden_top to hidden_bottom are left out, for what is drawn over later. */
 static void fill_box (const Canvas *canvas, Box box, int32_t r, int32_t shade_top, uint32_t top, uint32_t bottom,
-		      uint32_t opacity)
+		      uint32_t opacity, int32_t hidden_top, int32_t hidden_bottom)
 {
 	if (box.x1 <= box.x0 || box.y1 <= box.y0 || box.y1 <= shade_top)
 		return;
@@ -101,10 +102,17 @@ static void fill_box (const Canvas *canvas, Box box, int32_t r, int32_t shade_to
 	int32_t x0 = box.x0 > 0 ? box.x0 : 0, x1 = box.x1 < (int32_t) canvas->width ? box.x1 : (int32_t) canvas->width;
 	int32_t y0 = box.y0 > 0 ? box.y0 : 0, y1 = box.y1 < (int32_t) canvas->height ? box.y1 : (int32_t) canvas->height;
 	for (int32_t y = y0; y < y1; y++) {
+		if (y >= hidden_top && y < hidden_bottom)
+			continue;
 		uint32_t color = blend (top, bottom, y > shade_top ? ((y - shade_top) * step) >> 12 : 0);
 		int corner_row = y < box.y0 + r || y >= box.y1 - r;
 		int32_t cy = y < box.y0 + r ? box.y0 + r : box.y1 - r;
 		uint32_t *row = canvas->pixels + y * canvas->pitch;
+		if (!corner_row && opacity == OPAQUE) {
+			for (int32_t x = x0; x < x1; x++)
+				row[x] = color;
+			continue;
+		}
 		for (int32_t x = x0; x < x1; x++) {
 			uint32_t coverage = 16;
 			if (corner_row && (x < box.x0 + r || x >= box.x1 - r)) {
@@ -119,15 +127,16 @@ static void fill_box (const Canvas *canvas, Box box, int32_t r, int32_t shade_to
 
 static void fill_plain (const Canvas *canvas, Box box, int32_t r, uint32_t color)
 {
-	fill_box (canvas, box, r, box.y0, color, color, OPAQUE);
+	fill_box (canvas, box, r, box.y0, color, color, OPAQUE, 0, 0);
 }
 
-/* A soft shadow below a box, darkest just under its lower edge */
+/* A soft shadow below an opaque box to be drawn next, darkest just under its lower edge. The box covers the
+ * shadow's rows between its corners. */
 static void draw_shadow (const Canvas *canvas, Box box, int32_t r, int32_t depth)
 {
 	for (int32_t shift = 2; shift >= 0; shift--) {
 		Box shadow = { box.x0, box.y0 + (depth >> shift), box.x1, box.y1 + (depth >> shift) };
-		fill_box (canvas, shadow, r, shadow.y0, SHADOW, SHADOW, SHADOW_OPACITY);
+		fill_box (canvas, shadow, r, shadow.y0, SHADOW, SHADOW, SHADOW_OPACITY, box.y0 + r, box.y1 - r);
 	}
 }
 
@@ -145,7 +154,7 @@ static void draw_card (const Canvas *canvas, Box box, int32_t r)
 static void draw_backdrop (const Canvas *canvas)
 {
 	Box all = { 0, 0, canvas->width, canvas->height };
-	fill_box (canvas, all, 0, 0, BACKGROUND_TOP, BACKGROUND_BOTTOM, OPAQUE);
+	fill_box (canvas, all, 0, 0, BACKGROUND_TOP, BACKGROUND_BOTTOM, OPAQUE, 0, 0);
 	int32_t step = S (32) > 8 ? S (32) : 8, r = S (12) > 6 ? S (12) : 6;
 	for (int32_t row = 0, y = step / 2; y < (int32_t) canvas->height; row++, y += step)
 		for (int32_t x = (row & 1) ? step : step / 2; x < (int32_t) canvas->width; x += step) {
@@ -585,7 +594,7 @@ static int32_t draw_strip (const Layout *layout, const char *text)
 	int32_t radius = S (40), bottom = S (144), right = canvas->width - layout->margin;
 	Box strip = { 0, -radius, canvas->width, bottom };
 	draw_shadow (canvas, strip, radius, S (8));
-	fill_box (canvas, strip, radius, 0, STRIP_TOP, STRIP_BOTTOM, OPAQUE);
+	fill_box (canvas, strip, radius, 0, STRIP_TOP, STRIP_BOTTOM, OPAQUE, 0, 0);
 	int32_t x = layout->margin, y = (bottom - (int32_t) line_height (title)) / 2;
 	/* Scaled twice, the title is heavy enough already */
 	if (title->scale > 1)
