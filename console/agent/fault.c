@@ -3,8 +3,9 @@
 #include "mcp.h"
 
 /* The kernel's handlers of data aborts (0x0812a1ac), instruction fetch aborts (0x0812a134), illegal
- * instructions (0x08129e50) and bad stacks at a system call (0x08129df8) panic when the process's bit is
- * set here. Otherwise the thread stays stopped. */
+ * instructions (0x08129e50), bad stacks at a system call (0x08129df8) and swi instructions, which IOSU does
+ * not use for system calls (0x08129d80), panic when the process's bit is set here. Otherwise the thread stays
+ * stopped. */
 #define PANIC_MASK 0x081430c4
 #define PANIC_MASK_DEFAULT 0xffffffff
 /* IOS-MCP (1) to IOS-TEST (13). The kernel's own bit stays set, and it panics for any pid above 13. */

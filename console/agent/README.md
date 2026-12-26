@@ -99,11 +99,13 @@ count. The flag is not read before a crash, so MCP keeps its events while Cafe O
 ### IOSU faults
 
 The IOSU kernel's handlers for data aborts (`0x0812a1ac`), instruction fetch aborts (`0x0812a134`), illegal
-instructions (`0x08129e50`) and bad stacks at a system call (`0x08129df8`) panic when the bit of the
-thread's process is set in the mask at `0x081430c4`, which is `0xffffffff` at boot. Otherwise they leave the
-thread in state 6 and run the next one. With `iosu_fault_screen = on`, the screen thread clears the bits of
-processes 1 to 13, once, after checking that the mask still has its boot value and that its own thread is
-where it expects it in the thread table. It logs the result. If a check fails it changes nothing.
+instructions (`0x08129e50`), bad stacks at a system call (`0x08129df8`) and `swi` instructions
+(`0x08129d80`, "sysProt IOI Fault"; IOSU's system calls are illegal instructions instead) panic when the bit of
+the thread's process is set in the mask at `0x081430c4`, which is `0xffffffff` at boot. Otherwise they leave
+the thread in state 6 and run the next one. A `swi` whose last halfword is `0xdfab` is no fault and returns.
+With `iosu_fault_screen = on`, the screen thread clears the bits of processes 1 to 13, once, after checking
+that the mask still has its boot value and that its own thread is where it expects it in the thread table. It
+logs the result. If a check fails it changes nothing.
 
 Stroopwafel overwrites the first three instructions of the first three handlers, and three in the kernel's
 panic at `0x08129aa0`, with a jump to its own code (`wafel_core/source/main.c`). That prints to a debug port
@@ -138,7 +140,7 @@ and panics IOSU if that one has stopped, after putting `IOS_Panic` and the mask 
 What is in a stopped thread's context (read in the kernel's code; a data abort and a fetch abort in MCP were measured):
 
 - `pc` is the processor's return address, not corrected: 8 bytes past the instruction for a data abort,
-  4 for a fetch abort, 4 or 2 (Thumb) for an illegal instruction.
+  4 for a fetch abort, 4 or 2 (Thumb) for an illegal instruction or `swi`.
 - `sp` is at `+0x38`. The word at `+0xa4`, which the kernel's panic message prints as `sp`, is from the
   thread's last system call.
 - The fault's kind, status and address are not kept. An illegal instruction can still be told: its handler

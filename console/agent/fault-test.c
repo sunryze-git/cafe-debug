@@ -582,6 +582,21 @@ static void illegal_instruction (void)
 	}
 }
 
+static void swi_instruction (void)
+{
+	/* Its vector (0x0812dd20) saves r0 to pc and the state, and leaves the status register and the copy of
+	 * the last system call's registers as they were */
+	reset (1);
+	stop_thread (20, 7);
+	threads[20][0] = 0x1f;
+	threads[20][PC / 4] = 0x05020104;
+	run_for (SHOWN_US, 0, 0);
+	assert (!strcmp (events, "BHADD") && !drawn.illegal && !drawn.panicked);
+	assert (drawn.process == 7 && drawn.registers[FAULT_PC] == 0x05020104);
+	assert (drawn.registers[FAULT_SP] == 0xdead1438 && drawn.registers[FAULT_LR] == 0xdead143c);
+	assert (drawn.registers[FAULT_R0] == 0xdead1404 && drawn.registers[FAULT_R0 + 12] == 0xdead1434);
+}
+
 static const char *panic_text;
 
 static void panic_fs (void)
@@ -695,6 +710,7 @@ int main (void)
 	unexpected_kernel ();
 	stroopwafel ();
 	illegal_instruction ();
+	swi_instruction ();
 	panics ();
 	own_threads ();
 	during_other_work ();

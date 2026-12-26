@@ -105,7 +105,7 @@ With Stroopwafel, the setting also makes panics of the IOSU kernel restart the c
 The message is then at the start of the next boot's system log.
 
 On a console, a bad read, a bad jump and a call of `IOS_Panic` in IOS-MCP have been tested. Faults and panics
-in other processes and illegal instructions have not. It is off by default because the rest of IOSU keeps running
+in other processes, illegal instructions and `swi` instructions have not. It is off by default because the rest of IOSU keeps running
 after the fault, where a panic would have stopped everything. Turn it on for debugging IOSU, not for everyday use.
 
 It cannot show:
