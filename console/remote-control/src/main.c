@@ -69,3 +69,9 @@ ON_APPLICATION_REQUESTS_EXIT ()
 {
 	server_stop ();
 }
+
+/* A program that ends by itself is not asked to exit first */
+ON_APPLICATION_ENDS ()
+{
+	server_stop ();
+}
