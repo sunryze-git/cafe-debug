@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   system messages and stack rows when the cause is missing.
 - The PC keeps the kernel's wording for a fault cut off before the address, instead of
   reporting address zero. Quoted fault text no longer triggers a memory or instruction fault.
+- When another print interrupts the crash address, PC reports no longer name the interrupting
+  message or the next timestamped entry as the crashed program.
 
 ## [0.5.0] - 2026-12-26
 

@@ -327,10 +327,12 @@ fn parse_crash_site(text: &str, next: Option<&str>, report: &mut Report) {
 
     let (address, rest) = hex_prefix(hex);
     let mut location = rest.trim_start_matches(' ');
-    if !is_location(location)
-        && let Some(next) = next.map(str::trim).filter(|next| is_location(next))
-    {
-        location = next;
+    if !is_location(location) {
+        if let Some(next) = next.map(str::trim).filter(|next| is_location(next)) {
+            location = next;
+        } else if is_diagnostic(location) {
+            location = "";
+        }
     }
 
     let frame = parse_frame(location, address);
@@ -417,7 +419,10 @@ fn parse_context(lines: &[Line], context: usize, report: &mut Report) {
             text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit());
 
         if text.starts_with("SRR0") {
-            let next = lines.get(index + 1).map(|next| next.text);
+            let next = lines
+                .get(index + 1)
+                .filter(|next| next.uptime.is_none())
+                .map(|next| next.text);
             parse_crash_site(text, next, report);
         } else if is_register_line {
             parse_registers(text, report);
@@ -635,6 +640,27 @@ mod tests {
         let report = Report::parse(&crash_text(MEMORY_CAUSE, srr0, &STACK));
         assert_eq!(report.program, "safe.rpx");
         assert_eq!(report.frames[0].label(), "main +0x198");
+    }
+
+    #[test]
+    fn an_interrupted_crash_site_cannot_take_a_program_from_another_entry() {
+        for next in [
+            "00;00;47;101: SRR1  = 0x0000D072",
+            "00;00;47;101: plugin|draw+0x54",
+        ] {
+            let text = stamped(&[
+                "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+                "00;00;47;100: SRR0  = 0x01032314INFO: nn::ipc avoided busy close from pid = 21",
+                next,
+                "00;00;47;102: Address:      Back Chain    LR Save",
+                "00;00;47;102: 0x1052ccb0:   0x1052ccd8    0x0c000284 safe|main+0x198",
+                "00:00:47:314: COS encountered unrecoverable error...",
+            ]);
+            let report = Report::parse(&text);
+            assert_eq!(report.program, "safe.rpx", "{next}");
+            assert_eq!(report.place().unwrap().label(), "0x01032314");
+            assert_eq!(report.place().unwrap().module, "");
+        }
     }
 
     #[test]
