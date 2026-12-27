@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Stroopwafel. The program stops, and the screen has the process, thread, registers and the panic's
   message. With Stroopwafel, panics of the IOSU kernel restart the console again too. Off by default;
   see [what it cannot show](docs/install.md#iosu-fault-screen).
+- The crash screen shows `pc`, `lr`, `ctr`, `cr` and `msr` above `r0` to `r31`.
 
 ### Changed
 
