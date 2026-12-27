@@ -16,7 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `list_titles`, `start_sd_program` and `go_to_menu`. They need the `remote-control` plugin.
 - MCP `restart_console`, which gets the console back after a crash, and `read_logs`, which returns the
   console's log since the last call.
-- `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
+- `screenshot` in MCP also works while a program loads, behind the HOME Menu and after a crash. The agent reads
+  what the display shows, so this needs the agent of this release but not the plugin.
+- `cafe-debug screenshot` and `cafe-debug input` take screenshots and send GamePad input from the command line,
+  through the `remote-control` plugin.
 
 ### Changed
 

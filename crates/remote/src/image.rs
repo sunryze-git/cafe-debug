@@ -20,20 +20,30 @@ impl Image {
         Ok(bytes)
     }
 
-    /// Half the size in each direction, every pixel the average of four
-    pub fn halved(&self) -> Image {
-        let (width, height) = (self.width / 2, self.height / 2);
-        let stride = self.width as usize * 3;
+    /// Another size, where every pixel is the average of the pixels it covers, and at least one
+    pub fn resized(&self, width: u32, height: u32) -> Image {
+        let covered = |index: u32, from: u32, to: u32| {
+            let at = |index| (u64::from(index) * u64::from(from) / u64::from(to)) as usize;
+            at(index)..at(index + 1).max(at(index) + 1)
+        };
         let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-        for y in 0..height as usize {
-            for x in 0..width as usize {
+        for y in 0..height {
+            let rows = covered(y, self.height, height);
+            for x in 0..width {
+                let columns = covered(x, self.width, width);
+                let count = (rows.len() * columns.len()) as u32;
                 for channel in 0..3 {
-                    let first = y * 2 * stride + x * 6 + channel;
-                    let sum: u32 = [first, first + 3, first + stride, first + stride + 3]
-                        .iter()
-                        .map(|&index| u32::from(self.rgb[index]))
+                    let sum: u32 = rows
+                        .clone()
+                        .flat_map(|row| {
+                            let start = row * self.width as usize;
+                            columns
+                                .clone()
+                                .map(move |column| (start + column) * 3 + channel)
+                        })
+                        .map(|index| u32::from(self.rgb[index]))
                         .sum();
-                    rgb.push((sum / 4) as u8);
+                    rgb.push((sum / count) as u8);
                 }
             }
         }
@@ -81,19 +91,17 @@ mod tests {
     }
 
     #[test]
-    fn halving_averages_four_pixels_and_drops_an_odd_edge() {
-        let mut rgb = vec![0; 3 * 2 * 3];
-        rgb[0] = 100;
-        rgb[3] = 100;
-        rgb[9] = 40;
-        let halved = Image {
-            width: 3,
-            height: 2,
-            rgb,
-        }
-        .halved();
-        assert_eq!((halved.width, halved.height), (1, 1));
-        assert_eq!(halved.rgb, [60, 0, 0]);
+    fn resizing_averages_the_covered_pixels() {
+        let row = |values: &[u8]| values.iter().flat_map(|value| [*value, 0, 9]).collect();
+        let image = |width, height, rgb: Vec<u8>| Image { width, height, rgb };
+
+        let square = image(2, 2, row(&[100, 100, 0, 40]));
+        assert_eq!(square.resized(1, 1), image(1, 1, row(&[60])));
+        assert_eq!(square.resized(2, 2), square);
+        let line = image(5, 1, row(&[1, 2, 4, 6, 8]));
+        assert_eq!(line.resized(2, 1), image(2, 1, row(&[1, 6])));
+        let dot = image(1, 1, row(&[7]));
+        assert_eq!(dot.resized(3, 1), image(3, 1, row(&[7, 7, 7])));
     }
 
     #[test]

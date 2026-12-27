@@ -11,8 +11,8 @@ const INSTRUCTIONS: &str = "Controls one real Wii U on the network: see its scre
 
 - Start with console_status. It never fails: it says what is running, whether the console crashed or cannot be reached, and what to do next.
 - To use a program, take a screenshot, send one input, and look again. The input tools can return the screenshot themselves (`screenshot`). In a gamepad screenshot, pixels are touch positions.
-- To change program, use list_titles with start_title, start_sd_program for homebrew on the SD card, launch_program for a build on this PC, or go_to_menu. They return once the new program draws. The HOME Menu cannot be opened or seen.
-- After a crash only crash_report, the memory, SD card and hardware tools and restart_console work, until the console has restarted.
+- To change program, use list_titles with start_title, start_sd_program for homebrew on the SD card, launch_program for a build on this PC, or go_to_menu. They wait for the load and return once the new program draws. A game then often shows logos for a while: look with screenshot, which can wait first. The HOME Menu cannot be opened.
+- After a crash only crash_report, screenshot, the memory, SD card and hardware tools and restart_console work, until the console has restarted.
 - The console has one owner: other people and agents may be using it. Starting a program or restarting ends the running one without saving.";
 
 pub fn result(id: Value, result: Value) -> Value {

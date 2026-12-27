@@ -512,7 +512,8 @@ fn led_status(status: protocol::BspLedStatus) -> Value {
         "state": state,
         "error": status.error,
         "shown_value": status.color,
-        "original_value": status.original,
+        // The agent reads it when the change starts
+        "original_value": (!matches!(state, "idle" | "queued")).then_some(status.original),
         "duration_ms": status.duration_ms
     })
 }

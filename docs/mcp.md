@@ -40,7 +40,7 @@ and listing titles. Aroma's WIILOAD plugin receives the uploads of `launch_progr
 | Tool | Does | Needs | Changes the console |
 |---|---|---|---|
 | `console_status` | What is running, whether it draws, and what to do when something is wrong. Never fails | | |
-| `screenshot` | The next frame on the TV or the GamePad, as an image | plugin | |
+| `screenshot` | What is on the TV or the GamePad, as an image | agent or plugin | |
 | `press_buttons`, `move_stick`, `touch`, `input_sequence` | GamePad input, and a screenshot after it when asked | plugin | GamePad input |
 | `list_titles` | Installed titles with names and IDs | plugin | |
 | `start_title` | Start an installed title | plugin | leaves the program |
@@ -67,10 +67,12 @@ receive the logs. `run_program` ends the receiving that `read_logs` started.
   it. Input lasts at most 60 seconds, and ends when the call is cancelled.
 - A press lasts 100 ms unless `duration_ms` says otherwise. Every step reaches the program at least once,
   however slowly it runs.
-- Touch positions are pixels of the 854x480 GamePad screen.
+- Touch positions are pixels of the 854x480 GamePad screen, and GamePad images always have that size.
 - `home` reaches the program, but does not open the HOME Menu. `go_to_menu` leaves a program instead.
 - Calls that show, use or change the program run in the order they are sent.
-- The HOME Menu and the crash screen can't be captured or used. `crash_report` has the crash's text.
+- `screenshot` returns a frame of the program when it draws one. While a program loads, behind the HOME Menu and after
+  a crash, it returns what the screen shows, and `note` says so. The agent reads that from the display's buffer in
+  about 5 seconds for the TV, so a moving picture can mix parts of several frames.
 
 ### Starting and leaving programs
 

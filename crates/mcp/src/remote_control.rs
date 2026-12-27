@@ -4,16 +4,22 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use remote::{Image, Remote, Screen, Step};
+use remote::{Image, Screen, Step};
 use serde_json::{Map, Value, json};
 
-use crate::console::{Call, Console};
+use crate::console::{Call, Console, NoRemote};
 use crate::tools::{Effect, Output, Tool, arguments};
 
 /// A wider image is halved for the client, which keeps a 1080p frame below the size clients refuse
 const MAX_WIDTH: u32 = 1280;
+/// Touch positions count in these pixels, whatever size the program draws at
+const GAMEPAD_SIZE: (u32, u32) = (854, 480);
 /// Long enough for most menus to react
 const DEFAULT_DELAY_MS: u64 = 500;
+/// A program that draws at all draws within this time
+const FRAME_WAIT: Duration = Duration::from_millis(1000);
+/// Enough for one lost packet. The display is there when the plugin is not
+const PLUGIN_PATIENCE: Duration = Duration::from_millis(1500);
 
 /// Turns an input tool's arguments into steps
 type ReadSteps = fn(&Map<String, Value>) -> Result<Vec<Step>, String>;
@@ -65,7 +71,7 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "screenshot",
-            description: "See what the running program shows on the TV or the GamePad: the next frame it draws. An image wider than 1280 pixels is returned at half size; save_to always gets the full size. The HOME Menu and crash screens cannot be captured.".into(),
+            description: "See what is on the TV or the GamePad now, also while a program loads, behind the HOME Menu and after a crash. note says when it is not a fresh frame of the program. While the console changes programs, it shows its newest log lines on both screens. A gamepad image is always 854x480, so its pixels are touch positions. A TV image wider than 1280 pixels is returned at half size. save_to gets the size the program draws at.".into(),
             effect: Effect::Reads,
             in_order: true,
             schema: arguments(
@@ -97,7 +103,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         input(
             "touch",
-            "Tap the GamePad's touch screen, or drag in a straight line when to_x and to_y are given. Positions are pixels of the 854x480 GamePad screen from its top left, the same as in a gamepad screenshot of that size.",
+            "Tap the GamePad's touch screen, or drag in a straight line when to_x and to_y are given. Positions are pixels of the 854x480 GamePad screen from its top left, the same as in a gamepad screenshot.",
             json!({
                 "x": {"type": "integer", "minimum": 0, "maximum": 853},
                 "y": {"type": "integer", "minimum": 0, "maximum": 479},
@@ -132,38 +138,98 @@ fn screenshot(console: &Console, call: &Call, arguments: &Value) -> Result<Outpu
         return Err(format!("{} exists already", path.display()));
     }
     call.sleep(Duration::from_millis(delay))?;
-    let mut remote = console.remote(call)?;
-    let title_id = remote.info().map_err(|error| error.to_string())?.title_id;
-    let image = capture(&mut remote, arguments["screen"].as_str())
-        .map_err(|error| console.explain(call, error))?;
+    let shot = capture(console, call, arguments["screen"].as_str())?;
     if let Some(path) = save_to {
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(path)
-            .and_then(|mut file| file.write_all(&image.png()?))
+            .and_then(|mut file| file.write_all(&shot.image.png()?))
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    let mut output = shown(&image)?;
+    let mut output = shown(&shot)?;
     output.details["screen"] = arguments["screen"].clone();
-    output.details["title_id"] = format!("{title_id:016x}").into();
     if let Some(path) = save_to {
         output.details["saved_to"] = path.display().to_string().into();
     }
     Ok(output)
 }
 
-fn capture(remote: &mut Remote, screen: Option<&str>) -> Result<Image, remote::Error> {
-    remote.screenshot(Screen::from_name(screen.unwrap_or_default()).unwrap_or(Screen::Tv))
+struct Shot {
+    screen: Screen,
+    image: Image,
+    /// Why the program gave no frame, when it is what the display shows instead
+    no_frame: Option<String>,
 }
 
-fn shown(image: &Image) -> Result<Output, String> {
-    let halved = (image.width > MAX_WIDTH).then(|| image.halved());
-    let small = halved.as_ref().unwrap_or(image);
+/// A frame of the program when it draws one, since that is never torn. Otherwise what the display shows, which
+/// the agent can read while a program loads, behind the HOME Menu and after a crash.
+fn capture(console: &Console, call: &Call, screen: Option<&str>) -> Result<Shot, String> {
+    let screen = Screen::from_name(screen.unwrap_or_default()).unwrap_or(Screen::Tv);
+    let frame = match console.remote_within(call, PLUGIN_PATIENCE) {
+        Ok(mut remote) => remote.screenshot_within(screen, FRAME_WAIT),
+        Err(NoRemote::Failed(error)) => Err(error),
+        Err(NoRemote::Refused(reason)) => return Err(reason),
+    };
+    let no_frame = match frame {
+        Ok(image) => {
+            return Ok(Shot {
+                screen,
+                image,
+                no_frame: None,
+            });
+        }
+        Err(error) => error,
+    };
+    call.check()?;
+
+    let mut agent = console.agent(call)?;
+    let head = match agent.display_heads() {
+        Ok(heads) => heads[screen as usize],
+        // An older agent
+        Err(protocol::Error::Agent(protocol::ErrorCode::UnknownType)) => {
+            return Err(no_frame.to_string());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let picture = agent.picture(&head).map_err(|error| error.to_string())?;
+    Ok(Shot {
+        screen,
+        image: Image {
+            width: picture.width,
+            height: picture.height,
+            rgb: picture.rgb,
+        },
+        no_frame: Some(no_frame.to_string()),
+    })
+}
+
+fn shown(shot: &Shot) -> Result<Output, String> {
+    let image = &shot.image;
+    let size = match shot.screen {
+        Screen::GamePad => GAMEPAD_SIZE,
+        Screen::Tv if image.width > MAX_WIDTH => (image.width / 2, image.height / 2),
+        Screen::Tv => (image.width, image.height),
+    };
+    let resized = (size != (image.width, image.height)).then(|| image.resized(size.0, size.1));
+    let small = resized.as_ref().unwrap_or(image);
     let mut details = json!({"width": small.width, "height": small.height});
-    if halved.is_some() {
+    if resized.is_some() {
         details["full_width"] = image.width.into();
         details["full_height"] = image.height.into();
+    }
+    if let Some(reason) = &shot.no_frame {
+        details["note"] = if image
+            .rgb
+            .as_chunks::<3>()
+            .0
+            .windows(2)
+            .all(|two| two[0] == two[1])
+        {
+            "The screen is one plain colour, as while a program loads".into()
+        } else {
+            format!("This is what the screen shows, such as a loading screen, the HOME Menu, a crash screen or the program's last frame, because the program gave no new frame: {reason}").into()
+        };
     }
     Ok(Output {
         details,
@@ -184,6 +250,7 @@ fn input_tool(
     let result = remote
         .input(&steps)
         .map_err(|error| console.explain(call, error))?;
+    drop(remote);
     let mut output = Output::from(json!({
         "duration_ms": steps.iter().map(|step| step.duration_ms).sum::<u32>(),
         "samples_read": result.samples
@@ -196,14 +263,14 @@ fn input_tool(
             .unwrap_or(DEFAULT_DELAY_MS);
         call.sleep(Duration::from_millis(delay))?;
         // The input itself worked, so a failure here is only a note
-        match capture(&mut remote, Some(screen)) {
-            Ok(image) => {
-                let shown = shown(&image)?;
+        match capture(console, call, Some(screen)) {
+            Ok(shot) => {
+                let shown = shown(&shot)?;
                 output.png = shown.png;
                 output.details["screenshot"] = shown.details;
             }
             Err(error) => {
-                output.details["screenshot_error"] = console.explain(call, error).into();
+                output.details["screenshot_error"] = error.into();
             }
         }
     }
@@ -321,6 +388,38 @@ fn position<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programs::tests::{agent, console, fake, nobody, words};
+
+    #[test]
+    fn without_the_plugin_the_display_is_shown() {
+        let displays = fake(|request| {
+            Some(match request.kind {
+                1 => (0x81, [words(&[0x0001_0000]), b"agent".to_vec()].concat()),
+                0x1a => (
+                    0x9a,
+                    [
+                        words(&[1, 0x0010_0002, 2, 0x5000_0000, 2, 2, 1]),
+                        words(&[0, 0, 0, 0, 0, 0, 0]),
+                    ]
+                    .concat(),
+                ),
+                2 => (0x82, words(&[0, 0x0001_0203, 0x0004_0506])),
+                _ => (0xff, words(&[1])),
+            })
+        });
+        let console_with_displays = console(displays, nobody());
+        let call = Call::default();
+        let shot = capture(&console_with_displays, &call, Some("tv")).unwrap();
+        let note = shown(&shot).unwrap().details["note"].to_string();
+        assert!(note.contains("cannot connect"), "{note}");
+        assert_eq!(shot.image.rgb, [1, 2, 3, 4, 5, 6]);
+        let off = capture(&console_with_displays, &call, Some("gamepad"));
+        assert!(off.err().unwrap().contains("off"));
+
+        // An agent that cannot show the display leaves the plugin's reason
+        let old = capture(&console(agent(0), nobody()), &call, Some("tv"));
+        assert!(old.err().unwrap().contains("remote-control"));
+    }
 
     fn steps(read: ReadSteps, arguments: Value) -> Vec<Step> {
         read(arguments.as_object().unwrap()).unwrap()
@@ -408,16 +507,26 @@ mod tests {
     }
 
     #[test]
-    fn a_large_frame_is_shown_at_half_size() {
+    fn frames_are_shown_at_the_size_that_helps() {
         let image = Image {
             width: 1920,
             height: 1080,
             rgb: vec![7; 1920 * 1080 * 3],
         };
-        let output = shown(&image).unwrap();
+        let mut shot = Shot {
+            screen: Screen::Tv,
+            image,
+            no_frame: None,
+        };
+        let output = shown(&shot).unwrap();
         assert_eq!(output.details["width"], 960);
         assert_eq!(output.details["full_height"], 1080);
         // The width in the PNG header
         assert_eq!(output.png.unwrap()[16..20], 960u32.to_be_bytes());
+
+        shot.screen = Screen::GamePad;
+        let output = shown(&shot).unwrap();
+        assert_eq!(output.details["width"], 854);
+        assert_eq!(output.details["full_width"], 1920);
     }
 }
