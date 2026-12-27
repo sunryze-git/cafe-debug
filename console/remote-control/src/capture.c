@@ -89,6 +89,7 @@ void capture_free (Capture *capture)
 
 void capture_reset (void)
 {
+	state = STATE_IDLE;
 	for (uint32_t screen = 0; screen < SCREEN_COUNT; screen++) {
 		capture_frames[screen] = 0;
 		osscreen_buffers[screen] = NULL;

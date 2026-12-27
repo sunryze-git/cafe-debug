@@ -39,6 +39,31 @@ BOOL OSUninterruptibleSpinLock_Acquire (OSSpinLock *lock) { return (void) lock, 
 BOOL OSUninterruptibleSpinLock_Release (OSSpinLock *lock) { return (void) lock, pthread_mutex_unlock (&mutex) == 0; }
 uint64_t OSGetTitleID (void) { return 0x0005000012345678; }
 
+void capture_reset (void) {}
+void OSInitSpinLock (OSSpinLock *lock) { (void) lock; }
+void OSReport (const char *format, ...) { (void) format; }
+void OSSetThreadName (OSThread *created, const char *text) { (void) created, (void) text; }
+void OSSleepTicks (OSTime ticks) { (void) ticks; }
+
+static uint32_t threads_created, threads_joined;
+
+BOOL OSCreateThread (OSThread *created, OSThreadEntryPointFn entry, int32_t argc, char *argv, void *top, uint32_t size,
+		     int32_t priority, OSThreadAttributes attributes)
+{
+	(void) created, (void) entry, (void) argc, (void) argv, (void) top, (void) size, (void) priority, (void) attributes;
+	threads_created++;
+	return true;
+}
+
+int32_t OSResumeThread (OSThread *created) { return (void) created, 1; }
+
+BOOL OSJoinThread (OSThread *joined, int *result)
+{
+	(void) joined, (void) result;
+	threads_joined++;
+	return true;
+}
+
 uint32_t capture_take (uint32_t screen, uint32_t timeout_ms, const volatile bool *stopped, Capture *capture)
 {
 	(void) timeout_ms;
@@ -235,6 +260,22 @@ static void test_disconnect_releases (void)
 	CHECK (my_VPADRead (VPAD_CHAN_0, &sample, 1, &error) == 0 && error == VPAD_READ_INVALID_CONTROLLER);
 }
 
+/* A program can end without server_stop, and its threads end with it. This memory stays, so the next program
+ * must not take the old thread for its own. */
+static void test_starts_after_a_program_that_did_not_stop_it (void)
+{
+	server_reset ();
+	server_start ();
+	server_start ();
+	CHECK (threads_created == 1);
+	server_reset ();
+	server_start ();
+	CHECK (threads_created == 2 && threads_joined == 0);
+	server_stop ();
+	server_stop ();
+	CHECK (threads_joined == 1);
+}
+
 int main (void)
 {
 	real_VPADRead = no_gamepad;
@@ -242,6 +283,7 @@ int main (void)
 	test_capture ();
 	test_input ();
 	test_disconnect_releases ();
+	test_starts_after_a_program_that_did_not_stop_it ();
 	puts ("server-test: ok");
 	return 0;
 }

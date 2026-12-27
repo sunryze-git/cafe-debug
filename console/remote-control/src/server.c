@@ -358,6 +358,8 @@ void server_stop (void)
 
 void server_reset (void)
 {
+	/* The last program may have ended without server_stop, and its threads ended with it */
+	running = false;
 	OSInitSpinLock (&input_lock);
 	input.active = false;
 	input.held = 0;
