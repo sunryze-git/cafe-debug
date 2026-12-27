@@ -500,9 +500,9 @@ fn execute_inner(
             if let LogEvent::Lines(lines) = event {
                 for line in lines {
                     cancelled(control)?;
-                    if line.origin == Origin::Program
-                        && at >= upload_started
+                    if at >= upload_started
                         && matched_at.is_none()
+                        && from_program(&line.origin, at, uploaded_at)
                         && line.text.contains(&options.until)
                     {
                         control.report(Stage::Waiting, Some(line.text.clone()));
@@ -694,6 +694,16 @@ fn launch_to_port(
         elapsed_ms: start.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         execution_confirmed: false,
     })
+}
+
+/// Programs log over UDP or through Cafe OS (OSReport), whose lines also come from the program that ran before
+/// the upload
+fn from_program(origin: &Origin, received: Instant, uploaded: Option<Instant>) -> bool {
+    match origin {
+        Origin::Program => true,
+        Origin::PowerPc => uploaded.is_some_and(|uploaded| received >= uploaded),
+        _ => false,
+    }
 }
 
 /// Runs one upload without restarting the console when the operation ends.
@@ -895,6 +905,18 @@ mod tests {
     use std::io::Read;
     use std::net::{TcpListener, UdpSocket};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_marker_can_come_from_either_log_of_the_program() {
+        let before = Instant::now();
+        let after = before + Duration::from_secs(1);
+        assert!(from_program(&Origin::Program, before, None));
+        assert!(from_program(&Origin::PowerPc, after, Some(after)));
+        assert!(!from_program(&Origin::PowerPc, before, None));
+        // It came during the upload and was only read after it
+        assert!(!from_program(&Origin::PowerPc, before, Some(after)));
+        assert!(!from_program(&Origin::Iosu, after, Some(before)));
+    }
 
     fn temporary_directory() -> PathBuf {
         let path = std::env::temp_dir().join(format!(

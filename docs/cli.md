@@ -117,12 +117,12 @@ cafe-debug run build/app.wuhb --until 'app: done' --out runs/test1
 ```
 
 Uploads a program, records the system and program logs, and waits until the `--until` text shows up in
-the program's log. It then waits a little longer (`--settle`) to make sure there's no crash right
+the program's log or, once it is uploaded, in what Cafe OS programs write to the system log with `OSReport`. It then waits a little longer (`--settle`) to make sure there's no crash right
 after.
 
 | Option | Default | |
 |---|---|---|
-| `--until TEXT` | required | Literal text to wait for in the program log |
+| `--until TEXT` | required | Literal text the program logs |
 | `--out DIR` | required | New folder for the results |
 | `--timeout SECONDS` | 60 | Give up after this long |
 | `--settle SECONDS` | 2 | How long to watch for a crash after the match |

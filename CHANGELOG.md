@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `cafe-debug run --until` and MCP `run_program` also find the text when the program logs it with `OSReport`.
 - The MCP server answers calls at the same time, so a long `run_program` no longer blocks the others, and a
   client can cancel a call. It speaks MCP versions up to 2025-11-25.
 - MCP `console_status` replaces `console_info`. It never fails, and says what is running, whether the console
