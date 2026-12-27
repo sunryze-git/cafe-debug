@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   from earlier contexts and messages. Log lines quoting MCP no longer change its time or count.
 - PC crash reports match a fault to the core that printed the context and skip stale causes,
   system messages and stack rows when the cause is missing.
+- The PC keeps the kernel's wording for a fault cut off before the address, instead of
+  reporting address zero. Quoted fault text no longer triggers a memory or instruction fault.
 
 ## [0.5.0] - 2026-12-26
 

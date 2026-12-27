@@ -209,13 +209,7 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
     report.kind = Kind::Exception;
     report.message = clean(line);
 
-    if let Some(rest) = after(line, "invalid access of 0x") {
-        report.kind = Kind::Memory;
-        report.address = hex_prefix(rest).0;
-    } else if let Some(rest) = after(line, "Illegal instruction/operation at or around 0x") {
-        report.kind = Kind::Illegal;
-        report.address = hex_prefix(rest).0;
-    } else if line.starts_with("OSPanic") {
+    if line.starts_with("OSPanic") {
         report.kind = Kind::Abort;
         report.message = match previous_text(lines, index) {
             Some(previous) if panic_message(lines, previous, index) => {
@@ -223,7 +217,23 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
             }
             _ => panic_place(line),
         };
+    } else if cause_core(line).is_some() {
+        if let Some(address) = fault_address(line, "invalid access of 0x") {
+            report.kind = Kind::Memory;
+            report.address = address;
+        } else if let Some(address) =
+            fault_address(line, "Illegal instruction/operation at or around 0x")
+        {
+            report.kind = Kind::Illegal;
+            report.address = address;
+        }
     }
+}
+
+fn fault_address(line: &str, prefix: &str) -> Option<u32> {
+    let hex = after(line, prefix)?;
+    hex.starts_with(|c: char| c.is_ascii_hexdigit())
+        .then(|| hex_prefix(hex).0)
 }
 
 /// A prefix on its own line also timestamps the following text.
@@ -586,6 +596,37 @@ mod tests {
             assert_eq!(report.kind, Kind::Exception, "{previous}");
             assert_eq!(report.detail(), "", "{previous}");
         }
+    }
+
+    #[test]
+    fn a_truncated_fault_does_not_invent_a_null_access() {
+        let text = stamped(&[
+            "00;00;47;099: Core1: Instruction at 0x01032314 (from SRR0) invalid access of 0x",
+            "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Exception);
+        assert!(report.detail().ends_with("invalid access of 0x"));
+    }
+
+    #[test]
+    fn a_truncated_illegal_instruction_does_not_invent_an_address() {
+        let text = stamped(&[
+            "00;00;47;100: Core2: Illegal instruction/operation at or around 0x",
+            "00;00;47;100: --Proc15-Core2--------- OSContext 0x100457E0 ----",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Exception);
+        assert!(report.detail().ends_with("at or around 0x"));
+    }
+
+    #[test]
+    fn a_diagnostic_that_quotes_a_fault_is_not_a_kernel_cause() {
+        let text = stamped(&[
+            "00;00;47;099: Last exception: Core1: Instruction at 0x01032314 (from SRR0) invalid access of 0xE2800000",
+            "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+        ]);
+        assert_eq!(Report::parse(&text).kind, Kind::Exception);
     }
 
     #[test]
