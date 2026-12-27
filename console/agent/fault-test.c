@@ -374,7 +374,6 @@ static void reset (int setting)
 	watching = tried = 0;
 	screen_thread = crash_number = kernel_calls = mask_writes = 0;
 	server_thread = led_thread = -1;
-	trace_armed = 0;
 	mask = PANIC_MASK_DEFAULT;
 	hw_reset = lt_reset = RESET_BITS;
 	memset (threads, 0, sizeof threads);
@@ -800,13 +799,10 @@ static void crash_and_count (void)
 
 static void during_other_work (void)
 {
-	/* A title switch's log screen and an armed trace both end at once, long before their own time is up */
-	for (uint32_t trace = 0; trace < 2; trace++) {
-		reset (1);
-		trace_armed = trace;
-		run_for (3 * SETTLE_US, POLL_US, switch_title);
-		assert (!strcmp (events, "BHADD"));
-	}
+	/* A title switch's log screen ends at once, long before its own time is up */
+	reset (1);
+	run_for (3 * SETTLE_US, POLL_US, switch_title);
+	assert (!strcmp (events, "BHADD"));
 
 	/* A PowerPC crash stays on screen: its fault screen would hide what came first */
 	reset (1);

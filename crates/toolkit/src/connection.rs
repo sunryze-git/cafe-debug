@@ -1151,7 +1151,6 @@ mod tests {
                 | Wire::CpuTimes
                 | Wire::WriteMemory { .. }
                 | Wire::FindThreads { .. }
-                | Wire::DisplayTrace { .. }
                 | Wire::WriteSd { .. }
                 | Wire::RemoveSd { .. }
                 | Wire::RenameSd { .. }

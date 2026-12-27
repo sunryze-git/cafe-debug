@@ -2,7 +2,6 @@ mod archive;
 mod args;
 mod bsp;
 mod cpu;
-mod display;
 mod dump;
 mod memory;
 mod render;
@@ -150,7 +149,6 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Bsp(BspCommand::Drh { mode }) => bsp::drh(&mut client, mode),
         Command::Bsp(BspCommand::Fan { mode }) => bsp::fan(&mut client, mode),
         Command::Watch => watch(&mut client),
-        Command::DisplayTrace { arm } => display::trace(&mut client, arm),
         Command::Help => Ok(()),
         Command::Run(_) => unreachable!("run is handled before the agent connection"),
         Command::Launch { .. } => unreachable!("launch is handled before the agent connection"),

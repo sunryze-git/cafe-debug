@@ -1,7 +1,6 @@
 /* Host checks of the screen thread's POWER and EJECT handling after a crash: MCP's logged press, the SMC
  * flag, the wait for MCP to store the crash's logs, nothing before a crash, and a line split by the ring's wrap.
- * Also the display trace: armed only, change records, its cap, and its stop at a crash; and the transition
- * screen: drawn only over root's splash, redrawn on new text, ended by the title or a crash. */
+ * Also the transition screen: drawn only over root's splash, redrawn on new text, ended by the title or a crash. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -83,16 +82,13 @@ static void *hold_suspend;
 static uint32_t replies;
 static int (*thread_entry) (void *);
 static void *thread_argument;
-/* A fake GPU: the register selected through LT_GPUINDADDR reads as gpu_base + its offset, and the TV's
- * surface address becomes surface_after once the trace has slept change_after_sleeps times */
-static uint32_t gpu_selected, gpu_base, sleeps, change_after_sleeps, surface_after;
-/* When set, the TV's surface address reads as the number of sleeps so far: a change on every step */
-static int surface_follows_sleeps;
+/* A fake GPU: the register selected through LT_GPUINDADDR reads as its offset */
+static uint32_t gpu_selected, sleeps;
 /* Heads (bit 0 TV, bit 1 GamePad) that show root's splash until splash_until_sleeps, and a surface to
  * report instead of the splash's when nonzero */
 static uint32_t splash_heads, splash_until_sleeps, splash_surface;
 static uint32_t log_draws, log_heights[8];
-/* Text appended to the ring at the given sleep, to end a trace early */
+/* Text appended to the ring at the given sleep, as the screen waits */
 static const char *append_text;
 static uint32_t append_at_sleep;
 static void append (const char *text);
@@ -153,11 +149,7 @@ uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, u
 		case GRPH_Y_END: return head ? 480 : 720;
 		}
 	}
-	if (gpu_selected == GRPH_PRIMARY_SURFACE_ADDRESS && surface_follows_sleeps)
-		return sleeps;
-	if (gpu_selected == GRPH_PRIMARY_SURFACE_ADDRESS && change_after_sleeps && sleeps >= change_after_sleeps)
-		return surface_after;
-	return gpu_base + gpu_selected;
+	return gpu_selected;
 }
 
 void screen_test_shutdown (uint32_t reboot)
@@ -544,42 +536,6 @@ int main (void)
 	assert (switch_started (&ring, from, ring.write_offset));
 	assert (!switch_started (&ring, ring.write_offset, ring.write_offset));
 
-	/* Steady registers give one record; a change of the TV's surface gives a second, with the line before it */
-	append ("PPC FAST CYCLE\n");
-	sleeps = 0;
-	change_after_sleeps = 3;
-	surface_after = 0xf4000000;
-	uint32_t revision = trace_revision;
-	trace_display (&ring, ring.write_offset);
-	assert (trace_revision == revision + 2);
-	assert (sleeps == TRACE_STEPS);
-	assert (display_trace.count == 2);
-	assert (display_trace.records[0].step == 0 && display_trace.records[1].step == 3);
-	assert (display_trace.records[0].heads[0][1] == GRPH_CONTROL);
-	assert (display_trace.records[0].heads[1][1] == GRPH_CONTROL + D2_OFFSET);
-	assert (display_trace.records[0].heads[0][5] == (GRPH_X_END << 16 | GRPH_Y_END));
-	assert (display_trace.records[1].heads[0][3] == surface_after);
-	assert (!strcmp (display_trace.records[1].line, "PPC FAST CYCLE"));
-
-	/* A register that changes on every step fills the records and stops there */
-	sleeps = 0;
-	change_after_sleeps = 0;
-	surface_follows_sleeps = 1;
-	trace_display (&ring, ring.write_offset);
-	assert (display_trace.count == TRACE_RECORDS);
-	assert (display_trace.records[TRACE_RECORDS - 1].step == TRACE_RECORDS - 1);
-	surface_follows_sleeps = 0;
-
-	/* A crash ends the trace early and the position stays before its marker */
-	sleeps = 0;
-	append_text = "COS encountered unrecoverable error\n";
-	append_at_sleep = 10;
-	uint32_t before = ring.write_offset;
-	uint32_t seen = trace_display (&ring, before);
-	assert (sleeps == append_at_sleep);
-	assert (text_written (&ring, seen, ring.write_offset, crash_marker, sizeof crash_marker - 1));
-	append_text = 0;
-
 	puts ("POWER and EJECT after a crash: stored-log wait, logged and flagged presses, first press, pre-crash "
 	      "events and ring wrap checks passed");
 	/* Nothing is drawn while neither head shows root's splash, for the whole wait */
@@ -640,7 +596,6 @@ int main (void)
 	config_changed = 0;
 	splash_heads = 0;
 
-	puts ("display trace: armed start, change records, early stop at a crash passed");
 	puts ("transition screen: splash-only drawing, redraws, title and crash endings passed");
 	return 0;
 }
