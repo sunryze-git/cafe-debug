@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
 - `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
 
+### Fixed
+
+- The crash screen now shows the source of an `OSPanic` even when the previous log entry ran
+  straight into the panic's timestamp, as happened on a Wii U Menu assertion.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

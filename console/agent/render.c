@@ -782,17 +782,29 @@ static int is_digit (char c)
 	return c >= '0' && c <= '9';
 }
 
-static int has_uptime (const char *l, uint32_t length)
+#define UPTIME_CHARS 13
+
+static int has_uptime (const char *line, uint32_t length)
 {
-	return length >= 13 && is_digit (l[0]) && is_digit (l[1]) && is_digit (l[3]) && is_digit (l[6]) && is_digit (l[9])
-	       && l[12] == ':';
+	if (length < UPTIME_CHARS || line[12] != ':')
+		return 0;
+	for (uint32_t i = 0; i < 12; i++) {
+		if (i == 2 || i == 5 || i == 8) {
+			if (line[i] != ';' && line[i] != ':')
+				return 0;
+		} else if (!is_digit (line[i]))
+			return 0;
+	}
+	return 1;
 }
 
 /* Skips the "00;00;55;914: " uptime that starts most syslog lines */
 static void strip_uptime (const char **line, uint32_t *length)
 {
 	if (has_uptime (*line, *length)) {
-		uint32_t skip = *length > 13 && (*line)[13] == ' ' ? 14 : 13;
+		uint32_t skip = UPTIME_CHARS;
+		if (*length > skip && (*line)[skip] == ' ')
+			skip++;
 		*line += skip;
 		*length -= skip;
 	}
@@ -1003,16 +1015,26 @@ static int next_line (Lines *lines, const char **line, uint32_t *length)
 	return 1;
 }
 
+/* A new uptime can start an entry without a line break after the last one. */
+static uint32_t line_start (const char *text, uint32_t end)
+{
+	uint32_t start = end;
+	while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') {
+		start--;
+		if (has_uptime (text + start, end - start))
+			break;
+	}
+	return start;
+}
+
 /* The last non-empty line that ends before position */
 static int line_before (const char *text, uint32_t position, const char **line, uint32_t *length)
 {
-	int32_t end = (int32_t) position;
+	uint32_t end = position;
 	while (end > 0) {
 		while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r'))
 			end--;
-		int32_t start = end;
-		while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r')
-			start--;
+		uint32_t start = line_start (text, end);
 		const char *l = text + start;
 		uint32_t n = end - start;
 		strip_uptime (&l, &n);
@@ -1028,17 +1050,14 @@ static int line_before (const char *text, uint32_t position, const char **line, 
 	return 0;
 }
 
-/* Seconds since boot of the uptime prefix on or nearest above the line holding position, or -1.
- * Text up to limit is readable. */
-static int32_t uptime_seconds (const char *text, uint32_t position, uint32_t limit)
+/* Seconds since boot of the uptime prefix on or nearest above the given text, or -1. */
+static int32_t uptime_seconds (const char *text, uint32_t position)
 {
 	uint32_t end = position;
 	for (;;) {
-		uint32_t start = end;
-		while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r')
-			start--;
+		uint32_t start = line_start (text, end);
 		const char *l = text + start;
-		if (has_uptime (l, limit - start))
+		if (has_uptime (l, end - start))
 			return ((l[0] - '0') * 10 + l[1] - '0') * 3600 + ((l[3] - '0') * 10 + l[4] - '0') * 60
 			       + (l[6] - '0') * 10 + l[7] - '0';
 		if (!start)
@@ -1104,13 +1123,12 @@ static void parse_cause (const char *text, const char *line, uint32_t length, Cr
 	if (starts_with (line, length, "OSPanic")) {
 		const char *previous;
 		uint32_t previous_length;
-		uint32_t limit = line - text + length;
 		report->kind = REPORT_ABORT;
 		/* The line above is the panic's message, like wut's "Abort called.", only if it was logged with
 		 * the panic; a sead assertion prints none, and the line above is then an unrelated older entry */
 		if (line_before (text, line - text, &previous, &previous_length)) {
-			int32_t message = uptime_seconds (text, previous - text, limit);
-			int32_t panic = uptime_seconds (text, line - text, limit);
+			int32_t message = uptime_seconds (text, previous - text);
+			int32_t panic = uptime_seconds (text, line - text);
 			if (message < 0 || panic < 0 || (panic - message <= 1 && message - panic <= 1)) {
 				copy (report->message, sizeof report->message, previous, previous_length);
 				return;
@@ -1204,9 +1222,7 @@ static int32_t find_marker_line (const char *text, uint32_t length)
 		int32_t at = find_last (text, length, crash_marker, before);
 		if (at < 0)
 			return -1;
-		int32_t start = at;
-		while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r')
-			start--;
+		uint32_t start = line_start (text, at);
 		if (has_uptime (text + start, length - start))
 			return start;
 		before = at + sizeof crash_marker - 2;
@@ -1265,7 +1281,6 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 #define LOG_TIME RGB (0x5f, 0x73, 0x7a)
 #define LOG_MAX_LINES 128
 #define LOG_LINE_CAPACITY 256
-#define UPTIME_CHARS 13
 
 /* A syslog line ends at a line break, or where another entry's uptime starts without one */
 static int next_log_line (Lines *lines, const char **line, uint32_t *length)

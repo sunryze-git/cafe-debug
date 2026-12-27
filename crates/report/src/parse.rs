@@ -654,11 +654,12 @@ mod tests {
     #[test]
     fn a_panic_line_joined_to_an_older_entry_is_still_its_own() {
         let text = stamped(&[
-            "00;19;52;429: ProcUI: Received Acquire Foreground message00;20;34;584: OSPanic in \"D:/x/seadAssertCafe.cpp\" at line 23 o",
+            "00;19;52;429: ProcUI: Received Acquire Foreground message00;20;34;584: OSPanic in \"D:/home/Cafe/Barista_SdkUpdate/Library/Sead/engine/library/modules/src/basis/cafe/seadAssertCafe.cpp\" at line 23 o",
             "00;20;34;584: --Proc2-Core1--------- OSContext 0x100457E0 --------------------",
             "00;20;34;584: SRR0  = 0x0DD99FF8 men|.text+0x99FD8",
             "00;20;34;586: Address:      Back Chain    LR Save",
             "00;20;34;586: 0x10698940:   0x10698948    0x0e12ce50 men|.text+0x42ce30",
+            "AppPanic 0x00060000 OSPanic in \"D:/home/Cafe/.../seadAssertCafe.cpp\" at line 23 o",
             "00:20:35:020: COS encountered unrecoverable error...",
         ]);
 
@@ -666,6 +667,9 @@ mod tests {
 
         assert_eq!(report.kind, Kind::Abort);
         assert_eq!(report.detail(), "OSPanic in seadAssertCafe.cpp at line 23");
+        assert_eq!((report.process, report.core), (2, 1));
+        assert_eq!(report.program, "men");
+        assert_eq!(report.place().unwrap().label(), ".text +0x99fd8");
     }
 
     #[test]
