@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Both the crash screen and the PC check the full timestamp against the one-second cutoff.
 - When the system log contains several crashes, PC reports keep the latest crash separate
   from earlier contexts and messages. Log lines quoting MCP no longer change its time or count.
+- PC crash reports match a fault to the core that printed the context and skip stale causes,
+  system messages and stack rows when the cause is missing.
 
 ## [0.5.0] - 2026-12-26
 

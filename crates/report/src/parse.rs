@@ -129,13 +129,13 @@ fn previous_text(lines: &[Line], before: usize) -> Option<usize> {
 }
 
 /// Finds a nearby kernel cause without mistaking a previous thread's report for this one.
-fn cause_before_context(lines: &[Line], before: usize) -> Option<usize> {
+fn cause_before_context(lines: &[Line], before: usize, core: u32) -> Option<usize> {
     let mut nearest = None;
     let mut examined = 0;
 
     for index in (0..before).rev() {
         let text = lines[index].text.trim_end_matches(' ');
-        if text.starts_with("--Proc") {
+        if text.starts_with("--Proc") || text.starts_with("AppPanic ") {
             break;
         }
 
@@ -143,11 +143,25 @@ fn cause_before_context(lines: &[Line], before: usize) -> Option<usize> {
             continue;
         }
 
-        examined += 1;
-        nearest.get_or_insert(index);
+        if !logged_together(lines, index, before) {
+            break;
+        }
 
-        if text.starts_with("OSPanic") || is_core_cause(text) {
+        examined += 1;
+        let source = cause_core(text);
+        if text.starts_with("OSPanic") {
+            // AppPanic repeats the previous thread's panic, sometimes on a line of its own.
+            if previous_text(lines, index).is_some_and(|i| lines[i].text.starts_with("AppPanic ")) {
+                break;
+            }
             return Some(index);
+        }
+        if source == Some(core) {
+            return Some(index);
+        }
+
+        if examined == 1 && source.is_none() && !is_diagnostic(text) {
+            nearest = Some(index);
         }
 
         if examined == 16 {
@@ -158,15 +172,20 @@ fn cause_before_context(lines: &[Line], before: usize) -> Option<usize> {
     nearest
 }
 
-fn is_core_cause(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("Core") else {
-        return false;
-    };
+fn cause_core(text: &str) -> Option<u32> {
+    let (core, _) = text.strip_prefix("Core")?.split_once(':')?;
+    core.parse().ok()
+}
 
-    let digits = rest
-        .find(|character: char| !character.is_ascii_digit())
-        .unwrap_or(rest.len());
-    digits > 0 && rest[digits..].starts_with(':')
+fn is_diagnostic(text: &str) -> bool {
+    NOISE_PREFIXES.iter().any(|prefix| text.starts_with(prefix))
+        || text.starts_with("ProcUI:")
+        || text.starts_with("MCP:")
+        || text.starts_with("AppPanic ")
+        || text.starts_with("--Proc")
+        || text.starts_with("SRR0 ")
+        || text.starts_with("Address:")
+        || (text.starts_with("0x") && text.contains(": "))
 }
 
 fn log_lines(lines: &[Line]) -> Vec<String> {
@@ -209,7 +228,12 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
 
 /// A prefix on its own line also timestamps the following text.
 fn uptime_millis(lines: &[Line], index: usize) -> Option<u32> {
-    let uptime = lines[..=index].iter().rev().find_map(|line| line.uptime)?;
+    let uptime = lines[index].uptime.or_else(|| {
+        lines[..index]
+            .last()
+            .filter(|line| line.text.trim().is_empty())?
+            .uptime
+    })?;
     let seconds = uptime[..8].split([';', ':']).try_fold(0, |total, part| {
         Some(total * 60 + part.parse::<u32>().ok()?)
     })?;
@@ -218,19 +242,15 @@ fn uptime_millis(lines: &[Line], index: usize) -> Option<u32> {
 
 fn panic_message(lines: &[Line], message: usize, panic: usize) -> bool {
     let text = lines[message].text;
-    if NOISE_PREFIXES.iter().any(|prefix| text.starts_with(prefix))
-        || text.starts_with("ProcUI:")
-        || text.starts_with("MCP:")
-        || text.starts_with("AppPanic ")
-        || text.starts_with("--Proc")
-        || text.starts_with("OSPanic")
-        || is_core_cause(text)
-    {
-        return false;
-    }
+    !is_diagnostic(text)
+        && !text.starts_with("OSPanic")
+        && cause_core(text).is_none()
+        && logged_together(lines, message, panic)
+}
 
-    match (uptime_millis(lines, message), uptime_millis(lines, panic)) {
-        (Some(message), Some(panic)) => panic.abs_diff(message) <= 1000,
+fn logged_together(lines: &[Line], first: usize, second: usize) -> bool {
+    match (uptime_millis(lines, first), uptime_millis(lines, second)) {
+        (Some(first), Some(second)) => first.abs_diff(second) <= 1000,
         _ => true,
     }
 }
@@ -372,7 +392,8 @@ fn parse_stack_line(text: &str, first: bool, report: &mut Report) {
 }
 
 fn parse_context(lines: &[Line], context: usize, report: &mut Report) {
-    match cause_before_context(lines, context) {
+    parse_thread(lines[context].text, report);
+    match cause_before_context(lines, context, report.core) {
         Some(cause) => parse_cause(lines, cause, report),
         None => report.kind = Kind::Exception,
     }
@@ -380,14 +401,12 @@ fn parse_context(lines: &[Line], context: usize, report: &mut Report) {
     let mut in_stack = false;
     let mut stack_lines = 0;
 
-    for (index, line) in lines.iter().enumerate().skip(context) {
+    for (index, line) in lines.iter().enumerate().skip(context + 1) {
         let text = line.text;
         let is_register_line =
             text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit());
 
-        if text.starts_with("--Proc") {
-            parse_thread(text, report);
-        } else if text.starts_with("SRR0") {
+        if text.starts_with("SRR0") {
             let next = lines.get(index + 1).map(|next| next.text);
             parse_crash_site(text, next, report);
         } else if is_register_line {
@@ -533,6 +552,43 @@ mod tests {
     }
 
     #[test]
+    fn an_interleaved_fault_on_another_core_is_not_this_threads_cause() {
+        let text = stamped(&[
+            "00;00;47;100: Core1: Instruction at 0x0C000284 (from SRR0) invalid access of 0x000003A4 (value from DAR)",
+            "00;00;47;101: Core2: Illegal instruction/operation at or around 0x0C000C18 (from SRR0)",
+            "00;00;47;101: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+            "00;00;47;101: SRR0  = 0x0C000284 safe|main+0x198",
+            "00:00:47:314: COS encountered unrecoverable error...",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Memory);
+        assert_eq!(report.address, 0x3a4);
+    }
+
+    #[test]
+    fn a_context_without_a_cause_does_not_take_one_from_other_log_entries() {
+        for previous in [
+            "00;00;05;100: Core1: Instruction at 0x0C000284 (from SRR0) invalid access of 0x000003A4",
+            "00;00;47;099: Core2: Illegal instruction/operation at or around 0x0C000C18 (from SRR0)",
+            "00;00;47;099: ProcUI: Received Acquire Foreground message",
+            "00;00;47;099: INFO: nn::ipc avoided busy close from pid = 21",
+            "00;00;47;099: 0x1052ccb0:   0x1052ccd8    0x0c000284 safe|main+0x198",
+            "00;00;47;099: AppPanic 0x00060000 \nOSPanic in \"OSFatal.c\" at line 103 on thread = 0x12414420.",
+        ] {
+            let text = stamped(&[
+                "00;00;04;999: --Proc14-Core2--------- OSContext 0x10000000 ----",
+                previous,
+                "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+                "00;00;47;100: SRR0  = 0x01032314 coreinit.rpl|$TEXT+0x32314",
+                "00:00:47:314: COS encountered unrecoverable error...",
+            ]);
+            let report = Report::parse(&text);
+            assert_eq!(report.kind, Kind::Exception, "{previous}");
+            assert_eq!(report.detail(), "", "{previous}");
+        }
+    }
+
+    #[test]
     fn a_print_cutting_the_crash_site_line_leaves_its_location_on_the_next_line() {
         let srr0 = "0x0C000284INFO: nn::ipc avoided busy close from pid = 21\n safe|main+0x198";
         let report = Report::parse(&crash_text(MEMORY_CAUSE, srr0, &STACK));
@@ -611,8 +667,13 @@ mod tests {
 
     #[test]
     fn illegal_instruction() {
-        let cause = "Core2: Illegal instruction/operation at or around 0x0C000C18 (from SRR0)";
-        let report = Report::parse(&crash_text(cause, "0x0C000C18 safe|run_core2+0x6C", &STACK));
+        let text = stamped(&[
+            "00;00;47;100: Core2: Illegal instruction/operation at or around 0x0C000C18 (from SRR0)",
+            "00;00;47;100: --Proc15-Core2--------- OSContext 0x100457E0 ----",
+            "00;00;47;100: SRR0  = 0x0C000C18 safe|run_core2+0x6C",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.core, 2);
         assert_eq!(report.kind, Kind::Illegal);
         assert_eq!(report.title(), "Illegal instruction");
         assert_eq!(report.detail(), "Address 0x0c000c18");
@@ -719,8 +780,12 @@ mod tests {
 
     #[test]
     fn an_unknown_cause_is_an_exception_with_the_kernels_words() {
-        let cause = "Core0: Something else went wrong";
-        let report = Report::parse(&crash_text(cause, "0x0C000284 safe|main+0x198", &STACK));
+        let text = stamped(&[
+            "00;00;47;100: Core0: Something else went wrong",
+            "00;00;47;100: --Proc15-Core0--------- OSContext 0x100457E0 ----",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.core, 0);
         assert_eq!(report.kind, Kind::Exception);
         assert_eq!(report.title(), "Exception");
         assert_eq!(report.detail(), "Core0: Something else went wrong");
