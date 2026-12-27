@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The desktop app's **Settings** page saves the crash handler, crash screen, crash LED and verbose
+  loading screen choices on the console's SD card. They take effect on the next boot.
 - `crash_handler = off` in `wiiu/cafe-debug/agent.cfg` leaves PowerPC crashes to the console.
   The agent still serves the PC and can show the log during title switches.
 - MCP tools that let an agent see and use the running program: `screenshot` returns the TV or GamePad image,

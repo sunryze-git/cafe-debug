@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use protocol::{Client, Error, Event, MAX_SD_WRITE};
 
+use crate::agent_settings::{self, AgentSettings, Feature};
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -55,6 +57,8 @@ pub enum Request {
         cancel: Arc<AtomicBool>,
     },
     ChangeSd(SdChange),
+    /// Read agent.cfg, optionally changing one setting.
+    AgentSettings(Option<(Feature, bool)>),
     ReadBsp {
         id: u64,
         attribute: protocol::BspAttribute,
@@ -143,6 +147,7 @@ pub enum Update {
     SdDownload(Result<(u64, bool), String>),
     SdUpload(Result<(u64, bool), String>),
     SdChange(Result<(), String>),
+    AgentSettings(Result<AgentSettings, String>),
     BspRead {
         id: u64,
         attribute: protocol::BspAttribute,
@@ -406,6 +411,12 @@ impl Worker {
                     ..
                 }) => self.send(Update::SdUpload(Err("The console is not connected".into()))),
                 Ok(Envelope {
+                    request: Request::AgentSettings(_),
+                    ..
+                }) => self.send(Update::AgentSettings(Err(
+                    "The console is not connected".into()
+                ))),
+                Ok(Envelope {
                     request: Request::ChangeSd(_),
                     ..
                 }) => self.send(Update::SdChange(Err("The console is not connected".into()))),
@@ -502,6 +513,12 @@ impl Worker {
                     request: Request::UploadSd { .. },
                     ..
                 }) => self.send(Update::SdUpload(Err("The console is not connected".into()))),
+                Ok(Envelope {
+                    request: Request::AgentSettings(_),
+                    ..
+                }) => self.send(Update::AgentSettings(Err(
+                    "The console is not connected".into()
+                ))),
                 Ok(Envelope {
                     request: Request::ChangeSd(_),
                     ..
@@ -771,6 +788,15 @@ impl Worker {
                 if failed {
                     return Ok(Some(Ended::AtOnce));
                 }
+            }
+            Request::AgentSettings(change) => {
+                self.generation = generation;
+                let result = match agent_settings::edit(client, change) {
+                    Ok(result) => result,
+                    Err(error @ Error::Agent(_)) => Err(sd_write_error(&error)),
+                    Err(error) => return Err(error),
+                };
+                self.send(Update::AgentSettings(result));
             }
             Request::ChangeSd(change) => {
                 self.generation = generation;
@@ -1305,6 +1331,31 @@ mod tests {
                 id: 83,
                 address: 0x10,
                 result: Ok(vec![7]),
+            }
+        );
+    }
+
+    #[test]
+    fn unsupported_agent_settings_leave_the_connection_available() {
+        let (connection, mut updates) = connect_to(mock_agent(false, 0));
+        for _ in 0..5 {
+            next(&mut updates);
+        }
+        connection.send(Request::AgentSettings(None));
+        assert!(
+            matches!(next(&mut updates), Update::AgentSettings(Err(error)) if error.contains("Update"))
+        );
+        connection.send(Request::ReadMemory {
+            id: 1,
+            address: 0,
+            length: 1,
+        });
+        assert_eq!(
+            next(&mut updates),
+            Update::Memory {
+                id: 1,
+                address: 0,
+                result: Ok(vec![7])
             }
         );
     }

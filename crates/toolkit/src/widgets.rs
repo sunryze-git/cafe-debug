@@ -250,6 +250,7 @@ pub fn segment(
 pub fn switch(
     id: &'static str,
     on: bool,
+    enabled: bool,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     const SIDE: f32 = 48.;
@@ -288,7 +289,7 @@ pub fn switch(
             .into_any_element()
     };
 
-    segments().child(
+    segments().when(!enabled, |track| track.opacity(0.5)).child(
         div()
             .relative()
             .flex()
@@ -306,6 +307,8 @@ pub fn switch(
                     .child(if value { "On" } else { "Off" });
                 if on == value {
                     item.text_color(theme::heading())
+                } else if !enabled {
+                    item.text_color(theme::muted())
                 } else {
                     let toggle = toggle.clone();
                     item.cursor_pointer()
