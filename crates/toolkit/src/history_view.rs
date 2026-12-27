@@ -639,7 +639,7 @@ impl HistoryView {
                     .text_ellipsis()
                     .tooltip(tooltip(format!("{}\n{}", crash.title, crash.detail)))
                     .font_family(theme::interface_font())
-                    .text_size(px(theme::BODY_SIZE))
+                    .text_size(px(theme::body_size()))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::nose())
                     .child(crash.title.clone()),
@@ -731,7 +731,7 @@ impl HistoryView {
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child("The console keeps only its last 100 crashes"),
             )

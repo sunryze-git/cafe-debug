@@ -69,10 +69,8 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                 .text_color(gpui::white())
                 .font_weight(FontWeight::MEDIUM),
             face_layer()
-                .group_hover(FACE, |style| {
-                    style.bg(theme::primary_hover_surface()).shadow_sm()
-                })
-                .group_active(FACE, |style| style.bg(theme::primary_edge()).shadow_2xs()),
+                .group_hover(FACE, |style| style.bg(theme::primary_hover_surface()))
+                .group_active(FACE, |style| style.bg(theme::primary_edge())),
             div().relative().child(content),
         )
     } else {
@@ -85,13 +83,11 @@ fn face(id: impl Into<ElementId>, content: impl IntoElement, primary: bool) -> S
                     style
                         .bg(theme::control_hover_surface())
                         .border_color(theme::cat())
-                        .shadow_sm()
                 })
                 .group_active(FACE, |style| {
                     style
                         .bg(theme::panel_sunken())
                         .border_color(theme::heading())
-                        .shadow_2xs()
                 }),
             div()
                 .relative()
@@ -136,7 +132,12 @@ fn face_layer() -> Stateful<Div> {
 
 /// A button that cannot be pressed now; the caller leaves its click handler off
 pub fn dimmed(button: Stateful<Div>) -> Stateful<Div> {
-    button.group("dimmed").opacity(0.45).cursor_default()
+    // Flat, without the raised edge, so it reads as switched off rather than out of focus
+    button
+        .group("dimmed")
+        .opacity(0.5)
+        .shadow(Vec::new())
+        .cursor_default()
 }
 
 pub trait Pressed {
@@ -243,27 +244,83 @@ pub fn segment(
     }
 }
 
-/// An Off/On choice drawn as two segments, so its state shows without reading the label; `toggle`
-/// runs when the other side is clicked
+/// An Off/On choice drawn as a track with a raised thumb over the chosen side, so its state shows
+/// without reading the label; `toggle` runs when the other side is clicked. The thumb slides when the
+/// value changes.
 pub fn switch(
     id: &'static str,
     on: bool,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    const SIDE: f32 = 48.;
     let toggle = std::rc::Rc::new(toggle);
-    segments().children([false, true].map(|value| {
-        let item = segment(
-            (id, value as usize),
-            if value { "On" } else { "Off" },
-            on == value,
-        );
-        if on == value {
-            item
-        } else {
-            let toggle = toggle.clone();
-            item.on_click(move |event, window, cx| toggle(event, window, cx))
+    let thumb = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(SIDE))
+        .rounded_full()
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::cat())
+        .shadow(theme::control_shadow());
+    let left = |on: bool| if on { SIDE } else { 0. };
+    // Counting flips keeps a switch still when it first appears and restarts the slide on each change
+    let flips = SWITCH_FLIPS.with(|flips| {
+        let mut flips = flips.borrow_mut();
+        let entry = flips.entry(id).or_insert((on, 0));
+        if entry.0 != on {
+            *entry = (on, entry.1 + 1);
         }
-    }))
+        entry.1
+    });
+    let thumb = if flips == 0 || theme::reduced_motion() {
+        thumb.left(px(left(on))).into_any_element()
+    } else {
+        thumb
+            .with_animation(
+                (id, flips),
+                Animation::new(theme::MOTION).with_easing(theme::ease),
+                move |thumb, progress| {
+                    thumb.left(px(left(!on) + (left(on) - left(!on)) * progress))
+                },
+            )
+            .into_any_element()
+    };
+
+    segments().child(
+        div()
+            .relative()
+            .flex()
+            .child(thumb)
+            .children([false, true].map(|value| {
+                let item = div()
+                    .id((id, value as usize))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(SIDE))
+                    .min_h(px(28.))
+                    .rounded_full()
+                    .child(if value { "On" } else { "Off" });
+                if on == value {
+                    item.text_color(theme::heading())
+                } else {
+                    let toggle = toggle.clone();
+                    item.cursor_pointer()
+                        .text_color(theme::muted())
+                        .hover(|style| style.text_color(theme::ink()))
+                        .on_click(move |event, window, cx| toggle(event, window, cx))
+                }
+            })),
+    )
+}
+
+thread_local! {
+    /// Each switch's last value and how often it has changed
+    static SWITCH_FLIPS: std::cell::RefCell<std::collections::HashMap<&'static str, (bool, usize)>> =
+        Default::default();
 }
 
 /// A button for what cannot be undone
@@ -284,7 +341,7 @@ pub fn chip(
         .px_3()
         .py(px(2.))
         .rounded_full()
-        .text_size(px(theme::SMALL_SIZE))
+        .text_size(px(theme::small_size()))
         .bg(if on {
             theme::panel_hover()
         } else {
@@ -352,7 +409,7 @@ pub fn empty_state(sentence: impl Into<SharedString>) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(theme::BODY_SIZE + 2.))
+        .text_size(px(theme::body_size() + 2.))
         .text_color(theme::muted())
         .child(sentence.into())
 }
@@ -365,7 +422,7 @@ pub fn labelled(label: &'static str, field: impl IntoElement) -> Div {
         .gap_1()
         .child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(label),
         )

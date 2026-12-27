@@ -659,7 +659,7 @@ impl HardwareView {
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child(title),
                         )
@@ -718,7 +718,7 @@ impl HardwareView {
             )
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(led_note),
             )
@@ -743,7 +743,7 @@ fn metric_card(title: &str, value: String, detail: &str) -> gpui::Div {
         )
         .child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(detail.to_string()),
         )
@@ -868,7 +868,7 @@ impl Render for HardwareView {
                             .child(div().flex_1())
                             .child(
                                 div()
-                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_size(px(theme::small_size()))
                                     .text_color(theme::muted())
                                     .child(self.message.clone()),
                             )

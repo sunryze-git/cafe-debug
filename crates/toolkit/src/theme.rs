@@ -57,6 +57,44 @@ impl Appearance {
     }
 }
 
+/// The interface text size chosen in Settings, as a step above the standard size
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSize {
+    Standard,
+    #[default]
+    Large,
+    Larger,
+}
+
+impl TextSize {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Large, Self::Larger];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Large => "Large",
+            Self::Larger => "Larger",
+        }
+    }
+}
+
+static TEXT_STEP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+pub fn set_text_size(size: TextSize) {
+    TEXT_STEP.store(size as u8, Ordering::Relaxed);
+}
+
+/// Body text, which every view inherits
+pub fn body_size() -> f32 {
+    14. + TEXT_STEP.load(Ordering::Relaxed) as f32
+}
+
+/// Descriptions, labels and captions
+pub fn small_size() -> f32 {
+    12. + TEXT_STEP.load(Ordering::Relaxed) as f32
+}
+
 /// The hue of the selection, headings and primary actions chosen in Settings
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -248,16 +286,11 @@ pub fn control_shadow() -> Vec<BoxShadow> {
             blur_radius: px(0.),
             spread_radius: px(0.),
         },
+        // A hard lower edge, like the console's bevel, instead of a blurred drop shadow
         BoxShadow {
-            color: pick_alpha(0x83959b73, 0x00000080).into(),
+            color: pick_alpha(0x8a9ca2b3, 0x000000a0).into(),
             offset: point(px(0.), px(2.)),
-            blur_radius: px(1.),
-            spread_radius: px(0.),
-        },
-        BoxShadow {
-            color: pick_alpha(0x62767d24, 0x00000040).into(),
-            offset: point(px(0.), px(3.)),
-            blur_radius: px(4.),
+            blur_radius: px(0.),
             spread_radius: px(0.),
         },
     ]
@@ -277,7 +310,7 @@ pub fn panel_sunken() -> Rgba {
 }
 
 pub fn border() -> Rgba {
-    pick(0xd8e3e6, 0x36454b)
+    pick(0xccd9dd, 0x3e4e55)
 }
 
 /// The readable text colour used on cyan controls.
@@ -309,7 +342,7 @@ pub fn text() -> Rgba {
 }
 
 pub fn muted() -> Rgba {
-    pick(0x697b82, 0x8d9fa6)
+    pick(0x586a71, 0x9cafb6)
 }
 
 pub fn heading() -> Rgba {
@@ -329,8 +362,6 @@ pub fn mint() -> Rgba {
 pub const PAGE_TITLE_SIZE: f32 = 30.;
 /// The heading of a view or a detail pane
 pub const TITLE_SIZE: f32 = 22.;
-pub const BODY_SIZE: f32 = 14.;
-pub const SMALL_SIZE: f32 = 12.;
 
 /// Rows and boxes inside a panel. Buttons, fields and segments are pills (`rounded_full`).
 pub const INNER_RADIUS: f32 = 8.;

@@ -292,7 +292,7 @@ impl PerformanceView {
             .child(graphs)
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(note),
             )
@@ -361,7 +361,7 @@ impl PerformanceView {
             })
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(live_note),
             );
@@ -913,7 +913,7 @@ fn resource_graph(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child("No measurements"),
                     )
@@ -923,14 +923,14 @@ fn resource_graph(
             div()
                 .flex()
                 .justify_between()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child("60 s ago")
                 .child("Latest"),
         )
         .child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(detail),
         )
@@ -1016,7 +1016,7 @@ fn resource_overview(graphs: &ResourceGraphs, compact: bool) -> gpui::Div {
         .child(memory)
         .child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(note),
         )
@@ -1033,7 +1033,7 @@ fn metric(title: &str, value: String, detail: impl Into<String>, compact: bool) 
         .card()
         .child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(title.to_string()),
         )
@@ -1046,7 +1046,7 @@ fn metric(title: &str, value: String, detail: impl Into<String>, compact: bool) 
         .when(!compact, |metric| {
             metric.child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(detail.into()),
             )
@@ -1136,7 +1136,7 @@ fn chart(
             div()
                 .flex()
                 .justify_between()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(format!("Frames {}–{} of {}", start + 1, end, frames.len())),
         )
@@ -1157,7 +1157,7 @@ fn chart(
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(div().w(px(8.)).h(px(2.)).bg(theme::nose()))
                 .child(format!("{target_ms:.2} ms target")),
@@ -1225,7 +1225,7 @@ fn zone_table(stats: &[ZoneStat]) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(div().flex_1().child("Zone"))
                 .child(div().w(px(46.)).text_right().child("Calls"))
@@ -1245,7 +1245,7 @@ fn zone_table(stats: &[ZoneStat]) -> impl IntoElement {
         .when(stats.len() > MAX_ZONE_ROWS, |table| {
             table.child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(format!(
                         "Showing the top {MAX_ZONE_ROWS} of {} zone names",
@@ -1359,7 +1359,7 @@ impl Render for PerformanceView {
             .when_some(self.live_status.clone(), |view, status| {
                 view.child(
                     div()
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .text_color(theme::muted())
                         .child(status),
                 )
@@ -1383,7 +1383,7 @@ impl Render for PerformanceView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_size(px(theme::small_size()))
                                     .text_color(theme::muted())
                                     .child(source),
                             )
@@ -1410,7 +1410,7 @@ impl Render for PerformanceView {
                         .child(div().p_3().text_color(theme::muted()).child(message))
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child(dropped),
                         ),
@@ -1420,7 +1420,7 @@ impl Render for PerformanceView {
 
         root = root.child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::text())
                 .child(format!("Program · {}", capture.program)),
         );
@@ -1503,7 +1503,7 @@ impl Render for PerformanceView {
             )
             .child(
                 div()
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .text_color(theme::muted())
                     .child(format!(
                         "Target {:.2} ms · {:.1}% budget",
@@ -1552,7 +1552,7 @@ impl Render for PerformanceView {
                         .child(selected_detail)
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child("Timeline shows up to 16 overlapping spans per thread."),
                         )
@@ -1593,7 +1593,7 @@ impl Render for PerformanceView {
                     .child(selected_detail)
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child("Timeline shows up to 16 overlapping spans per thread."),
                     )
@@ -1603,7 +1603,7 @@ impl Render for PerformanceView {
                 panel("Named zones")
                     .child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child(zones_note),
                     )
@@ -1645,7 +1645,7 @@ impl Render for PerformanceView {
                 let rows = rows.when(capture.threads.len() > MAX_THREAD_ROWS, |rows| {
                     rows.child(
                         div()
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .text_color(theme::muted())
                             .child(format!(
                                 "Showing {MAX_THREAD_ROWS} of {} recorded threads",
@@ -1658,7 +1658,7 @@ impl Render for PerformanceView {
                     panel("Recorded threads")
                         .child(
                             div()
-                                .text_size(px(theme::SMALL_SIZE))
+                                .text_size(px(theme::small_size()))
                                 .text_color(theme::muted())
                                 .child(threads_note),
                         )
@@ -1753,7 +1753,7 @@ fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) ->
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
-                        .text_size(px(theme::SMALL_SIZE))
+                        .text_size(px(theme::small_size()))
                         .child(thread.name.clone()),
                 )
                 .child(spans),
@@ -1763,7 +1763,7 @@ fn frame_lanes(capture: &Capture, frame: &Frame, thread_zones: &[Vec<usize>]) ->
     lanes.when(capture.threads.len() > 12, |lanes| {
         lanes.child(
             div()
-                .text_size(px(theme::SMALL_SIZE))
+                .text_size(px(theme::small_size()))
                 .text_color(theme::muted())
                 .child(format!("Showing 12 of {} threads", capture.threads.len())),
         )

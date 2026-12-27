@@ -164,7 +164,7 @@ impl History {
                             .flex_col()
                             .justify_between()
                             .text_color(theme::muted())
-                            .text_size(px(theme::SMALL_SIZE))
+                            .text_size(px(theme::small_size()))
                             .child(top_label)
                             .child(bottom_label),
                     )
@@ -242,7 +242,7 @@ impl History {
                     .flex()
                     .justify_between()
                     .text_color(theme::muted())
-                    .text_size(px(theme::SMALL_SIZE))
+                    .text_size(px(theme::small_size()))
                     .child(start_label)
                     .child("now"),
             )

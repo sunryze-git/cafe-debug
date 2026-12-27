@@ -109,7 +109,8 @@ Dashboard.
 ## Settings
 
 Choose a light or dark theme, or follow the desktop with **System**, and an accent colour for
-selection, headings and primary actions. Turn interface sounds and
+selection, headings and primary actions. **Text size** makes body text, labels and descriptions
+Standard, Large (the default) or Larger. Turn interface sounds and
 animations on or off, and pick the folders for run results.
 
 Settings also opens before you connect: click **Settings** on the console picker, or press Ctrl+,.
