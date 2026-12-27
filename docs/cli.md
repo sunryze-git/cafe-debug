@@ -68,6 +68,38 @@ cafe-debug watch
 
 Stays connected and prints each crash as it happens. Exits with 1 when the connection drops.
 
+### screenshot
+
+```sh
+cafe-debug screenshot tv tv.png
+cafe-debug screenshot gamepad gamepad.png
+```
+
+Saves the next frame the program shows on that screen as a PNG. It doesn't overwrite a file. Needs the
+[`remote-control` plugin](install.md#remote-control), but not the agent.
+
+### input
+
+```sh
+cafe-debug input a
+cafe-debug input l+r:500 wait:200 touch=427,240 left=0,1:1000
+```
+
+Sends GamePad input to the running program, one step after the other, and prints how many GamePad samples
+of the program had it. Needs the [`remote-control` plugin](install.md#remote-control).
+
+A step is what to hold, joined by `+`, then optionally `:` and a time in ms (20 or more, 100 by default).
+All steps together last at most 60 seconds.
+
+| Part | Holds |
+|---|---|
+| `a` `b` `x` `y` `l` `r` `zl` `zr` `plus` `minus` `home` `tv` | A button |
+| `up` `down` `left` `right` | The D-pad |
+| `stick_l` `stick_r` | A stick pressed in |
+| `left=X,Y` `right=X,Y` | A stick's position, from -1 to 1. Right and up are positive |
+| `touch=X,Y` | A touch, in pixels of the 854x480 GamePad screen |
+| `wait` | Nothing |
+
 ### launch
 
 ```sh

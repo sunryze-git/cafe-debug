@@ -1,3 +1,5 @@
+mod remote_control;
+
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -6,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use logs::Ports;
 use runner::{RunControl, RunOptions};
+
+use remote_control::{buttons_schema, duration_schema, input_annotations, position_schema};
 
 use protocol::{Client, MAX_READ, ReadMethod, SdList, SdRead};
 use serde_json::{Value, json};
@@ -192,6 +196,13 @@ fn handle_one(request: Value) -> Option<Value> {
                 None => json!({}),
             };
 
+            if name == "screenshot" {
+                return match remote_control::screenshot(&arguments) {
+                    Ok(result) => rpc_result(id, result),
+                    Err(error) => tool_error(id, &error),
+                };
+            }
+
             match call_tool(name, &arguments) {
                 Ok(result) => rpc_result(
                     id,
@@ -200,10 +211,7 @@ fn handle_one(request: Value) -> Option<Value> {
                         "structuredContent": result
                     }),
                 ),
-                Err(error) => rpc_result(
-                    id,
-                    json!({"content": [{"type": "text", "text": error}], "isError": true}),
-                ),
+                Err(error) => tool_error(id, &error),
             }
         }),
         _ => id.map(|id| rpc_error(id, -32601, "method not found")),
@@ -212,6 +220,13 @@ fn handle_one(request: Value) -> Option<Value> {
 
 fn rpc_result(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn tool_error(id: Value, error: &str) -> Value {
+    rpc_result(
+        id,
+        json!({"content": [{"type": "text", "text": error}], "isError": true}),
+    )
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {
@@ -316,6 +331,61 @@ fn tools() -> Value {
             "description": "Read the queued or active LED preview ticket and restoration status.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "screenshot",
+            "description": "See what the running Wii U program shows on the TV or the GamePad: its next finished frame, as an image. Needs the remote-control Aroma plugin. A TV image wider than 1280 pixels is returned at half size; save_to always gets the full size. The HOME Menu and crash screens cannot be captured.",
+            "annotations": {"readOnlyHint": true},
+            "inputSchema": {"type": "object", "properties": {
+                "screen": {"type": "string", "enum": ["tv", "gamepad"]},
+                "save_to": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "New local PNG file; an existing one is not overwritten"}
+            }, "required": ["screen"], "additionalProperties": false}
+        },
+        {
+            "name": "press_buttons",
+            "description": "Hold GamePad buttons together, then release them. Returns once the program has read them. The result counts the GamePad samples that had the input. Needs the remote-control Aroma plugin.",
+            "annotations": input_annotations(),
+            "inputSchema": {"type": "object", "properties": {
+                "buttons": buttons_schema(),
+                "duration_ms": duration_schema()
+            }, "required": ["buttons"], "additionalProperties": false}
+        },
+        {
+            "name": "move_stick",
+            "description": "Hold one GamePad stick in a position, then let go. Needs the remote-control Aroma plugin.",
+            "annotations": input_annotations(),
+            "inputSchema": {"type": "object", "properties": {
+                "stick": {"type": "string", "enum": ["left", "right"]},
+                "x": {"type": "number", "minimum": -1, "maximum": 1, "description": "Right is positive"},
+                "y": {"type": "number", "minimum": -1, "maximum": 1, "description": "Up is positive"},
+                "duration_ms": duration_schema()
+            }, "required": ["stick", "x", "y"], "additionalProperties": false}
+        },
+        {
+            "name": "touch",
+            "description": "Tap the GamePad's touch screen, or drag in a straight line when to_x and to_y are given. Positions are on the 854x480 GamePad screen from its top left; if a gamepad screenshot has another size, scale them. Needs the remote-control Aroma plugin.",
+            "annotations": input_annotations(),
+            "inputSchema": {"type": "object", "properties": {
+                "x": {"type": "integer", "minimum": 0, "maximum": 853},
+                "y": {"type": "integer", "minimum": 0, "maximum": 479},
+                "to_x": {"type": "integer", "minimum": 0, "maximum": 853},
+                "to_y": {"type": "integer", "minimum": 0, "maximum": 479},
+                "duration_ms": duration_schema()
+            }, "required": ["x", "y"], "additionalProperties": false}
+        },
+        {
+            "name": "input_sequence",
+            "description": "Run timed GamePad input steps one after the other on the console, so network delay does not change their timing. Each step holds everything it names for duration_ms; a step with only duration_ms waits. At most 60 seconds in total. Needs the remote-control Aroma plugin.",
+            "annotations": input_annotations(),
+            "inputSchema": {"type": "object", "properties": {
+                "steps": {"type": "array", "minItems": 1, "maxItems": remote::MAX_STEPS, "items": {"type": "object", "properties": {
+                    "duration_ms": duration_schema(),
+                    "buttons": buttons_schema(),
+                    "left_stick": position_schema("number", -1, 1, "[x, y], right and up are positive"),
+                    "right_stick": position_schema("number", -1, 1, "[x, y], right and up are positive"),
+                    "touch": position_schema("integer", 0, 853, "[x, y] on the 854x480 GamePad screen")
+                }, "required": ["duration_ms"], "additionalProperties": false}}
+            }, "required": ["steps"], "additionalProperties": false}
         }
     ])
 }
@@ -346,6 +416,11 @@ fn validate_arguments(name: &str, arguments: &Value) -> Result<(), String> {
             &["path", "local_path", "max_bytes"],
             &["path", "local_path", "max_bytes"],
         ),
+        "screenshot" => (&["screen", "save_to"], &["screen"]),
+        "press_buttons" => (&["buttons", "duration_ms"], &["buttons"]),
+        "move_stick" => (&["stick", "x", "y", "duration_ms"], &["stick", "x", "y"]),
+        "touch" => (&["x", "y", "to_x", "to_y", "duration_ms"], &["x", "y"]),
+        "input_sequence" => (&["steps"], &["steps"]),
         _ => return Err(format!("unknown tool: {name}")),
     };
 
@@ -656,6 +731,16 @@ fn download_sd_with(
     }
 }
 
+fn console_address() -> Result<String, String> {
+    std::env::var("WIIU_CONSOLE")
+        .ok()
+        .filter(|console| !console.trim().is_empty())
+        .ok_or_else(|| {
+            "WIIU_CONSOLE is not set: give the server the console's address in its environment"
+                .into()
+        })
+}
+
 fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
     validate_arguments(name, arguments)?;
 
@@ -663,12 +748,11 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         return Ok(bsp_catalog());
     }
 
-    let console = std::env::var("WIIU_CONSOLE")
-        .ok()
-        .filter(|console| !console.trim().is_empty())
-        .ok_or(
-            "WIIU_CONSOLE is not set: give the server the console's address in its environment",
-        )?;
+    if let Some(steps) = remote_control::steps(name, arguments)? {
+        return remote_control::input(&console_address()?, &steps);
+    }
+
+    let console = console_address()?;
     if name == "run_program" {
         return run_program(&console, arguments);
     }
@@ -1000,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_are_read_only_and_have_schemas() {
+    fn tools_have_schemas_and_say_whether_they_change_the_console() {
         let listed = tools().as_array().unwrap().clone();
         let names: Vec<_> = listed
             .iter()
@@ -1022,7 +1106,12 @@ mod tests {
                 "bsp_read",
                 "bsp_pulse_led",
                 "bsp_restore_led",
-                "bsp_led_status"
+                "bsp_led_status",
+                "screenshot",
+                "press_buttons",
+                "move_stick",
+                "touch",
+                "input_sequence"
             ]
         );
 
@@ -1043,6 +1132,10 @@ mod tests {
         assert_eq!(listed[10]["annotations"]["readOnlyHint"], false);
         assert_eq!(listed[11]["annotations"]["readOnlyHint"], false);
         assert_eq!(listed[12]["annotations"]["readOnlyHint"], true);
+        assert_eq!(listed[13]["annotations"]["readOnlyHint"], true);
+        for tool in &listed[14..] {
+            assert_eq!(tool["annotations"]["readOnlyHint"], false);
+        }
     }
 
     #[test]

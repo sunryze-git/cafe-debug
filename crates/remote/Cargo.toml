@@ -1,0 +1,10 @@
+[package]
+name = "remote"
+description = "Screenshots and GamePad input through the remote-control Aroma plugin"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+protocol = { path = "../protocol" }
+png = "0.18.1"

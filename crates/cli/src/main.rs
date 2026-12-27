@@ -4,6 +4,7 @@ mod bsp;
 mod cpu;
 mod dump;
 mod memory;
+mod remote_control;
 mod render;
 mod run;
 mod sd;
@@ -111,6 +112,14 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         return Err(memory::write_preview(*address, bytes));
     }
 
+    match &command {
+        Command::Screenshot { screen, file } => {
+            return remote_control::screenshot(console, *screen, file);
+        }
+        Command::Input { steps } => return remote_control::input(console, steps),
+        _ => {}
+    }
+
     let target = args::console_target(console);
     let mut client = Client::connect(target.as_str(), CONNECT_TIMEOUT)
         .map_err(|error| format!("cannot connect to {target}: {error}"))?;
@@ -152,6 +161,9 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Help => Ok(()),
         Command::Run(_) => unreachable!("run is handled before the agent connection"),
         Command::Launch { .. } => unreachable!("launch is handled before the agent connection"),
+        Command::Screenshot { .. } | Command::Input { .. } => {
+            unreachable!("remote control is handled before the agent connection")
+        }
     }
 }
 
