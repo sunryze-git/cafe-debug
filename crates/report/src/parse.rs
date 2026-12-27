@@ -325,24 +325,36 @@ fn parse_crash_site(text: &str, next: Option<&str>, report: &mut Report) {
         return;
     };
 
-    let (address, rest) = hex_prefix(hex);
-    let mut location = rest.trim_start_matches(' ');
-    if !is_location(location) {
-        if let Some(next) = next.map(str::trim).filter(|next| is_location(next)) {
-            location = next;
-        } else if is_diagnostic(location) {
-            location = "";
-        }
-    }
+    // Another print may start with a hex digit immediately after the 32-bit address.
+    let digits = hex
+        .bytes()
+        .take(8)
+        .take_while(u8::is_ascii_hexdigit)
+        .count();
+    let Ok(address) = u32::from_str_radix(&hex[..digits], 16) else {
+        return;
+    };
+    let location = [Some(&hex[digits..]), next]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|text| is_location(text))
+        .unwrap_or_default();
 
     let frame = parse_frame(location, address);
     report.frames.push(frame.clone());
     report.crash = Some(frame);
 }
 
-/// `safe|main+0x198`
+/// `safe|main+0x198` or `<unknown>+0x0`
 fn is_location(text: &str) -> bool {
-    !text.contains(' ') && text.contains('|') && text.contains("+0x")
+    !text.contains(' ')
+        && (text.contains('|')
+            || text.rsplit_once("+0x").is_some_and(|(module, offset)| {
+                !module.is_empty()
+                    && !offset.is_empty()
+                    && offset.bytes().all(|b| b.is_ascii_hexdigit())
+            }))
 }
 
 /// `--Proc15-Core2--------- OSContext 0x10507DA0 ----`
@@ -640,6 +652,34 @@ mod tests {
         let report = Report::parse(&crash_text(MEMORY_CAUSE, srr0, &STACK));
         assert_eq!(report.program, "safe.rpx");
         assert_eq!(report.frames[0].label(), "main +0x198");
+    }
+
+    #[test]
+    fn a_print_joined_to_srr0_cannot_extend_the_address_or_supply_a_module() {
+        for interrupted in [
+            "00;00;47;100: SRR0  = 0x01032314IM: Standby",
+            "00;00;47;100: SRR0  = 0x01032314FS: media error",
+        ] {
+            let text = stamped(&[
+                "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+                interrupted,
+                "00;00;47;101: SRR1  = 0x0000D072",
+            ]);
+            let report = Report::parse(&text);
+            assert_eq!(report.place().unwrap().address, 0x01032314);
+            assert_eq!(report.program, "");
+        }
+    }
+
+    #[test]
+    fn an_unnamed_crash_location_keeps_its_module() {
+        let report = Report::parse(&crash_text(
+            MEMORY_CAUSE,
+            "0x00801D90 <unknown>+0x0",
+            &STACK,
+        ));
+        assert_eq!(report.place().unwrap().module, "<unknown>");
+        assert_eq!(report.place().unwrap().label(), "0x00801d90");
     }
 
     #[test]

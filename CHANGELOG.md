@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reporting address zero. Quoted fault text no longer triggers a memory or instruction fault.
 - When another print interrupts the crash address, PC reports no longer name the interrupting
   message or the next timestamped entry as the crashed program.
+- A print beginning with a hex digit, such as `FS:`, can no longer extend the PC report's
+  32-bit crash address.
 
 ## [0.5.0] - 2026-12-26
 
