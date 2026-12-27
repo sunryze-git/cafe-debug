@@ -63,24 +63,74 @@ static int check_log_screen (void)
 	return 0;
 }
 
-static uint32_t draw_fault (Canvas *canvas, const Font *font, const FaultReport *report)
+static uint32_t hash_pixels (const Canvas *canvas)
 {
-	memset (canvas->pixels, 0, canvas->pitch * canvas->height * 4);
-	draw_fault_screen (canvas, font, 0, report);
 	uint32_t hash = 2166136261u;
 	for (uint32_t i = 0; i < canvas->pitch * canvas->height; i++)
 		hash = (hash ^ canvas->pixels[i]) * 16777619u;
 	return hash;
 }
 
+static uint32_t draw_fault (Canvas *canvas, const Font *font, const FaultReport *report)
+{
+	memset (canvas->pixels, 0, canvas->pitch * canvas->height * 4);
+	draw_fault_screen (canvas, font, 0, report);
+	return hash_pixels (canvas);
+}
+
+static const uint32_t sizes[][2] = { { 1920, 1080 }, { 1280, 720 }, { 854, 480 } };
+
+/* A font whose every glyph looks different */
+static void number_glyphs (Font *font)
+{
+	for (uint32_t i = 0; i < sizeof font->glyphs; i++)
+		font->glyphs[i / GLYPH_HEIGHT][i % GLYPH_HEIGHT] = i / GLYPH_HEIGHT + 0x20;
+}
+
+/* Every register of the kernel's report is on the crash screen at each display's size */
+static int check_registers (void)
+{
+	static const char *const names[] = { "CR", "CTR", "LR", "SRR0", "SRR1", "r0", "r15", "r16", "r31" };
+	static const uint32_t count = sizeof names / sizeof names[0];
+	static Font font;
+	number_glyphs (&font);
+	for (uint32_t size = 0; size < 3; size++) {
+		Canvas canvas = { 0, 1920, sizes[size][0], sizes[size][1] };
+		canvas.pixels = malloc (canvas.pitch * canvas.height * 4);
+		uint32_t plain = 0;
+		for (uint32_t changed = count; changed <= count; changed--) {
+			char text[1024];
+			int used = snprintf (text, sizeof text, "%s00;36;18;547: --Proc15-Core1--- OSContext 0x100457E0 ----\r",
+					     memory_cause);
+			for (uint32_t i = 0; i < count; i++)
+				used += snprintf (text + used, sizeof text - used, "00;36;18;547: %-5s = 0x0123456%c\r", names[i],
+						  i == changed ? '8' : '7');
+			CrashReport report;
+			parse_report (text, used, &report);
+			/* The stack trace shows the crash's address too */
+			report.frame_count = report.frame_total = 0;
+			report.has_crash = 0;
+			memset (canvas.pixels, 0, canvas.pitch * canvas.height * 4);
+			draw_crash_screen (&canvas, &font, 0, &report);
+			uint32_t hash = hash_pixels (&canvas);
+			if (changed == count)
+				plain = hash;
+			else if (hash == plain) {
+				fprintf (stderr, "%s is not on the %u line crash screen\n", names[changed], canvas.height);
+				return 1;
+			}
+		}
+		free (canvas.pixels);
+	}
+	return 0;
+}
+
 /* The IOSU fault screen: every value is on it at each display's size, the last register row included, and
  * its log lines name the process and hold every register within FAULT_TEXT */
 static int check_fault_screen (void)
 {
-	static const uint32_t sizes[][2] = { { 1920, 1080 }, { 1280, 720 }, { 854, 480 } };
 	static Font font;
-	for (uint32_t i = 0; i < sizeof font.glyphs; i++)
-		font.glyphs[i / GLYPH_HEIGHT][i % GLYPH_HEIGHT] = i / GLYPH_HEIGHT + 0x20;
+	number_glyphs (&font);
 	const FaultReport fault = { .process = 5, .thread = 42, .stopped = 1 };
 	for (uint32_t size = 0; size < 3; size++) {
 		Canvas canvas = { 0, 1920, sizes[size][0], sizes[size][1] };
@@ -166,7 +216,7 @@ static int check_fault_screen (void)
 
 int main (int argc, char **argv)
 {
-	if (check_log_screen () || check_fault_screen ())
+	if (check_log_screen () || check_registers () || check_fault_screen ())
 		return 1;
 	char text[4096];
 	snprintf (text, sizeof text, "%s%s%s", memory_cause,
@@ -204,6 +254,6 @@ int main (int argc, char **argv)
 		if (result)
 			return result;
 	}
-	puts ("crash cause diagnostics, log screen and IOSU fault screen passed");
+	puts ("crash cause diagnostics, registers, log screen and IOSU fault screen passed");
 	return 0;
 }

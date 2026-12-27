@@ -41,6 +41,14 @@ typedef struct {
 	int system;
 } Frame;
 
+/* In the kernel's report besides r0 to r31: SRR0 is pc, and SRR1 the msr with bits about the exception */
+enum { SPECIAL_PC,
+       SPECIAL_LR,
+       SPECIAL_CTR,
+       SPECIAL_CR,
+       SPECIAL_MSR,
+       SPECIAL_REGISTERS };
+
 typedef struct {
 	ReportKind kind;
 	/* The address the program touched (memory) or executed (illegal) */
@@ -50,7 +58,7 @@ typedef struct {
 	char program[LINE_LENGTH];
 	uint32_t core, process;
 	char uptime[9];
-	uint32_t registers[32];
+	uint32_t registers[32], special[SPECIAL_REGISTERS];
 	int has_registers;
 	/* Where SRR0 points */
 	Frame crash;

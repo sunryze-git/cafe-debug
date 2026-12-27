@@ -311,20 +311,31 @@ static uint32_t register_width (const Style *style)
 	return register_name_width (style) + 8 * digit_width (style);
 }
 
+static const char special_names[SPECIAL_REGISTERS][4] = { "pc", "lr", "ctr", "cr", "msr" };
+#define SPECIAL_ROWS 3
+
+static void draw_register (const Layout *layout, int32_t x, int32_t y, const char *name, uint32_t value)
+{
+	draw_string (layout->canvas, &layout->body, x, y, name, MUTED);
+	draw_value (layout->canvas, &layout->body, x + register_name_width (&layout->body), y, value);
+}
+
 static void draw_registers (const Layout *layout, Box box, const CrashReport *report)
 {
-	const Canvas *canvas = layout->canvas;
 	const Style *body = &layout->body;
 	int32_t top = draw_heading (layout, box, "Registers");
 	uint32_t second = register_width (body) + REGISTER_GAP * digit_width (body);
+	for (uint32_t n = 0; n < SPECIAL_REGISTERS; n++)
+		draw_register (layout, box.x0 + (n < SPECIAL_ROWS ? 0 : second), top + (n % SPECIAL_ROWS) * line_height (body),
+			       special_names[n], report->special[n]);
+	top += SPECIAL_ROWS * line_height (body) + layout->gap / 2;
 	for (uint32_t n = 0; n < 2 * REGISTER_ROWS; n++) {
 		Line name;
 		line_clear (&name);
 		line_add (&name, "r");
 		line_add_decimal (&name, n);
-		int32_t x = box.x0 + (n < REGISTER_ROWS ? 0 : second), y = top + (n % REGISTER_ROWS) * line_height (body);
-		draw_string (canvas, body, x, y, name.data, MUTED);
-		draw_value (canvas, body, x + register_name_width (body), y, report->registers[n]);
+		draw_register (layout, box.x0 + (n < REGISTER_ROWS ? 0 : second), top + (n % REGISTER_ROWS) * line_height (body),
+			       name.data, report->registers[n]);
 	}
 }
 
@@ -638,10 +649,8 @@ static void draw_fault_registers (const Layout *layout, Box box, const FaultRepo
 {
 	const Style *body = &layout->body;
 	int32_t x = box.x0, y = draw_heading (layout, box, "Registers");
-	for (uint32_t i = 0; i < FAULT_REGISTERS; i++, y += line_height (body)) {
-		draw_string (layout->canvas, body, x, y, fault_registers[i], MUTED);
-		draw_value (layout->canvas, body, x + register_name_width (body), y, report->registers[i]);
-	}
+	for (uint32_t i = 0; i < FAULT_REGISTERS; i++, y += line_height (body))
+		draw_register (layout, x, y, fault_registers[i], report->registers[i]);
 }
 
 /* Text over as many lines as it needs, returns the y below them */
@@ -931,6 +940,19 @@ static void parse_registers (const char *line, uint32_t length, CrashReport *rep
 	}
 }
 
+/* "CTR   = 0x01150CB8" */
+static void parse_special (const char *line, uint32_t length, CrashReport *report)
+{
+	static const char names[SPECIAL_REGISTERS][6] = { "SRR0 ", "LR ", "CTR ", "CR ", "SRR1 " };
+	for (uint32_t n = 0; n < SPECIAL_REGISTERS; n++) {
+		int32_t at = starts_with (line, length, names[n]) ? find_after (line, length, "= 0x") : -1;
+		if (at >= 0) {
+			uint32_t i = at;
+			report->special[n] = parse_hex (line, length, &i);
+		}
+	}
+}
+
 /* "SRR0  = 0x0C000C18 safe|run_core2+0x6C" */
 static void parse_crash_site (const char *line, uint32_t length, CrashReport *report)
 {
@@ -1074,6 +1096,7 @@ static void parse_context (const char *text, uint32_t context, uint32_t end, Cra
 	Lines lines = { text, end, context };
 	int in_stack = 0, stack_frames = 0;
 	while (next_line (&lines, &line, &n)) {
+		parse_special (line, n, report);
 		if (starts_with (line, n, "--Proc")) {
 			parse_thread (line, n, report);
 		} else if (starts_with (line, n, "SRR0")) {

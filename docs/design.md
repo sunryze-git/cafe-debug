@@ -156,7 +156,7 @@ recordings and timings would need the original assets and a direct comparison ag
 The crash screen that the agent draws on the TV and GamePad (`console/agent/render.c`) follows the console's
 own error screens rather than the toolkit: white text on black in the console's font, with grey for what
 matters less. The kind of crash is at the top, with the cause and the place in one line below it. Under them
-the stack trace, or the log, stands beside the registers, with a thin line between them. The first program
+the stack trace, or the log, stands beside the registers, with a thin line between them. The special registers, `pc` first, are above `r0` to `r31`. The first program
 frame sits on a grey band. The line at the bottom has the program's facts on the left and what POWER and
 EJECT do on the right. The IOSU fault screen has the same frame.
 
