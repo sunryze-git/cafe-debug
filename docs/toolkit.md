@@ -120,6 +120,8 @@ When connected, **Agent** lets you turn the crash handler, crash screen, crash L
 loading screens on or off. Each switch saves to [`agent.cfg` on the SD card](install.md#agent-settings).
 Restart the console to apply changes. Turning off the handler keeps the crash screen choice for later.
 Older agents ignore `crash_handler`, so update the agent from Dashboard before using that switch.
+An interrupted SD write can leave an incomplete file. If a save fails, reload the settings and
+check any entries you added by hand.
 
 The app uses the Geist font and generated tones. If you have the console's own font (`CafeStd.ttf`)
 or menu sounds (`SE_CMN_*.wav`, `SE_MEN_*.wav`), **Import font and sounds** uses them instead. Nothing

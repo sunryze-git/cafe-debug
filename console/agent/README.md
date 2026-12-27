@@ -28,8 +28,9 @@ calls only after reading its settings, so the boot module never waits for the SD
 - **Memory that other processes reach.** Buffers passed to `/dev/fsa`, `/dev/socket` or `/dev/bsp` must
   come from the heap the IOSU processes share (`shared.c`), not from the agent's own data.
 - **File changes stay on the SD card.** The desktop app saves `agent.cfg` with the same SD requests as
-  Files. The agent mounts the card at `/vol/storage_iosu_homebrew` when MochaPayload has not. BSP access
-  is a fixed allowlist of reads plus the notification LED, the DRH reset line and the fan control.
+  Files. The agent mounts the card at `/vol/storage_iosu_homebrew` when MochaPayload has not.
+- **Other writes.** `WriteMemory` is limited to the PowerPC application area and root's splash buffers.
+  BSP access is a fixed allowlist of reads plus the notification LED, the DRH reset line and the fan control.
 - **Never fault IOSU.** A read of unmapped memory panics IOSU, so every memory access is checked against
   the range tables in `server.c` before it happens.
 

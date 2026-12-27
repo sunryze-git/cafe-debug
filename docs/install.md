@@ -101,12 +101,17 @@ iosu_fault_screen = on
 ```
 
 Each value is `on` or `off`. Lines starting with `#` are comments, and the agent skips keys and values
-it doesn't know. Files over 1024 bytes are ignored. Changes take effect at the next boot.
+it doesn't know. Keep the file at or below 1024 bytes. Earlier agents read the first 1024 bytes
+of larger files. This agent ignores the whole file to avoid reading a truncated value.
+Changes take effect at the next boot.
 
-With `crash_handler = off`, the console handles PowerPC crashes. The agent sends no crash report,
-draws no crash screen and starts no LED pattern for those crashes. The screen and LED settings are
-kept. The loading log and the separate IOSU fault screen still work. With just `crash_screen = off`,
-the crash report still reaches the PC, and POWER and EJECT still turn the console off and restart it.
+With `crash_handler = off`, the agent leaves MCP's normal PowerPC crash handling in place. It skips
+the program's crash report, screen and LED pattern and keeps the saved choices. The loading log is
+independent. With just `crash_screen = off`, the report still reaches the PC, and POWER and EJECT
+still turn the console off and restart it.
+
+The separate `iosu_fault_screen` option still applies to IOSU panics. Whether it can catch a panic
+in MCP after a PowerPC crash with the handler off has not been tested on hardware.
 
 ### IOSU fault screen
 
