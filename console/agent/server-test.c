@@ -10,10 +10,13 @@
 #undef mcp_usleep
 #undef invalidate_dcache
 #undef flush_dcache
+#undef shutdown_ios
 #define mcp_usleep fake_usleep
+#define shutdown_ios fake_shutdown
 #define invalidate_dcache fake_invalidate
 #define flush_dcache fake_flush
 static void fake_usleep (uint32_t microseconds);
+static void fake_shutdown (uint32_t reboot);
 static void fake_invalidate (const volatile void *address, uint32_t length);
 static void fake_flush (const volatile void *address, uint32_t length);
 
@@ -28,7 +31,7 @@ static uint32_t fake_entries, fake_index;
 static int fake_read_error, fake_open_error, fake_close_directory;
 static int fake_allocation_error, fake_sd_mounts;
 Block block;
-volatile uint32_t crash_number, text_revision;
+volatile uint32_t crash_number, text_revision, shutdown_request;
 
 void config_load (void)
 {
@@ -52,10 +55,18 @@ static void record_cache (int flush, const volatile void *address, uint32_t leng
 	cache_count++;
 }
 
+static uint32_t fake_slept, fake_shutdowns, fake_shutdown_type;
+
 static void fake_usleep (uint32_t microseconds)
 {
-	assert (microseconds == THREAD_YIELD_US);
-	yields++;
+	fake_slept += microseconds;
+	yields += microseconds == THREAD_YIELD_US;
+}
+
+static void fake_shutdown (uint32_t reboot)
+{
+	fake_shutdowns++;
+	fake_shutdown_type = reboot;
 }
 static void fake_invalidate (const volatile void *address, uint32_t length) { record_cache (0, address, length); }
 static void fake_flush (const volatile void *address, uint32_t length) { record_cache (1, address, length); }
@@ -763,7 +774,15 @@ int main (void)
 	fail_send = 1;
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
 	fail_send = 0;
-	assert (used == 0);
+	assert (used == 0 && !shutdown_request && fake_shutdowns == 0);
+	/* The screen thread gets the time for a clean end before IOS_Shutdown */
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		used = fake_shutdowns = fake_slept = shutdown_request = 0;
+		assert (handle_request (42, reboot ? REQUEST_RESTART : REQUEST_POWER_OFF, 0, 0) == -1);
+		assert (output[3] == (reboot ? REPLY_RESTART : REPLY_POWERING_OFF) && shutdown_request == 1 + reboot);
+		assert (fake_shutdowns == 1 && fake_shutdown_type == reboot && fake_slept >= 35000000);
+	}
+	used = 0;
 	assert (handle_request (42, 0x13, 0, 0) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_UNKNOWN_TYPE);
 	used = 0;
