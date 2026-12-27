@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -74,6 +75,8 @@ pub enum Error {
         samples: u32,
     },
     NoCalibration,
+    /// The plugin closed the connection, as it does when the program ends
+    Closed,
 }
 
 impl fmt::Display for Error {
@@ -81,7 +84,7 @@ impl fmt::Display for Error {
         match self {
             Error::Connect { address, error } => write!(
                 f,
-                "cannot connect to {address}: {error}. This needs the remote-control Aroma plugin, turned on in the plugin menu, and a running program"
+                "cannot connect to {address}: {error}. This needs the remote-control Aroma plugin, turned on in the plugin menu, and a running program. If a program was just started or closed, wait a few seconds and try again"
             ),
             Error::Protocol(error) => write!(f, "remote control: {error}"),
             Error::Version(version) => write!(
@@ -100,6 +103,10 @@ impl fmt::Display for Error {
             Error::NotRead { samples } => write!(
                 f,
                 "the program stopped reading the GamePad, so the input was ended after {samples} samples"
+            ),
+            Error::Closed => write!(
+                f,
+                "the program ended during the request, or the plugin was turned off. Input sent until then may have caused it, for example by starting or leaving a program. Wait a few seconds, then take a screenshot"
             ),
             Error::NoCalibration => {
                 write!(
@@ -254,7 +261,17 @@ impl Remote {
     fn request(&mut self, kind: u8, payload: Vec<u8>, timeout: Duration) -> Result<Vec<u8>, Error> {
         self.stream.set_read_timeout(Some(timeout))?;
         Frame::new(kind, payload).write_to(&mut self.stream)?;
-        let reply = Frame::read_from(&mut self.stream)?;
+        let reply = Frame::read_from(&mut self.stream).map_err(|error| match error {
+            protocol::Error::Io(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+                ) =>
+            {
+                Error::Closed
+            }
+            error => error.into(),
+        })?;
         if reply.kind == kind | REPLY {
             Ok(reply.payload)
         } else if reply.kind == ERROR {
@@ -377,6 +394,26 @@ mod tests {
             Remote::connect(&address),
             Err(Error::Version(version)) if version == VERSION + 1
         ));
+    }
+
+    #[test]
+    fn a_program_that_ends_during_input_is_named() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            Frame::read_from(&mut stream).unwrap();
+            Frame::new(HELLO | REPLY, words(&[VERSION, 0, 0, 0, 0, 0]))
+                .write_to(&mut stream)
+                .unwrap();
+            Frame::read_from(&mut stream).unwrap();
+        });
+        let step = Step {
+            duration_ms: 100,
+            ..Step::default()
+        };
+        let result = Remote::connect(&address).unwrap().input(&[step]);
+        assert!(matches!(result, Err(Error::Closed)));
     }
 
     #[test]

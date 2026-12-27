@@ -93,7 +93,7 @@ All steps together last at most 60 seconds.
 
 | Part | Holds |
 |---|---|
-| `a` `b` `x` `y` `l` `r` `zl` `zr` `plus` `minus` `home` `tv` | A button |
+| `a` `b` `x` `y` `l` `r` `zl` `zr` `plus` `minus` `home` `tv` | A button. `home` does not open the HOME Menu |
 | `up` `down` `left` `right` | The D-pad |
 | `stick_l` `stick_r` | A stick pressed in |
 | `left=X,Y` `right=X,Y` | A stick's position, from -1 to 1. Right and up are positive |

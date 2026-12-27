@@ -23,7 +23,7 @@ pub fn duration_schema() -> Value {
 pub fn buttons_schema() -> Value {
     let names: Vec<_> = remote::BUTTONS.iter().map(|(name, _)| *name).collect();
     json!({"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "enum": names},
-        "description": "left, right, up and down are the D-pad; stick_l and stick_r press a stick in"})
+        "description": "left, right, up and down are the D-pad; stick_l and stick_r press a stick in; home does not open the HOME Menu"})
 }
 
 pub fn position_schema(kind: &str, min: i32, max: i32, description: &str) -> Value {

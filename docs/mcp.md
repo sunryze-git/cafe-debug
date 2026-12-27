@@ -68,6 +68,9 @@ connected.
 - A press lasts 100 ms unless `duration_ms` says otherwise. Every step reaches the program at least once,
   however slowly it runs.
 - Touch positions are pixels of the 854x480 GamePad screen.
+- `home` reaches the program, but does not open the HOME Menu.
+- When input starts or leaves a program, the tool may say that the program ended. Wait a few seconds and take
+  a screenshot.
 - The HOME Menu and the crash screen can't be captured or used. `crash_report` has the crash's text.
 
 The server can't write memory, restart or power off the console. Use the CLI or the app for those.
