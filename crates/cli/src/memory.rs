@@ -32,7 +32,7 @@ fn hex(bytes: &[u8]) -> String {
 /// What `write` says when it stops before contacting the console
 pub fn write_preview(address: u32, bytes: &[u8]) -> String {
     format!(
-        "not writing without --yes; it would write {} bytes at {address:#010x}: {}",
+        "not writing without --yes. It would write {} bytes at {address:#010x}: {}",
         bytes.len(),
         hex(bytes)
     )
@@ -44,7 +44,7 @@ pub fn write(client: &mut Client, address: u32, bytes: &[u8]) -> Result<(), Stri
         .map_err(|error| old_agent("write", error))?
     {
         WriteResult::Refused => Err(format!(
-            "write: the agent refused {} bytes at {address:#010x}; it writes only inside its writable ranges",
+            "write: the agent refused {} bytes at {address:#010x}. It writes only inside its writable ranges",
             bytes.len()
         )),
         WriteResult::Written(read_back) => {

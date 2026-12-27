@@ -66,6 +66,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Without that font it uses a small built-in one, enlarged.
 - The crash screen is drawn once. It was drawn again a few seconds later, when IOSU logged its count of
   crashes, although the count is only in the PC's crash report.
+- Desktop app messages say what happened or what to do without the app describing itself in the third
+  person, and the design guide has a Writing section for interface text.
+- The command line's help and messages, the MCP tool descriptions and the docs use plainer prose.
 
 ### Removed
 
