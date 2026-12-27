@@ -1,34 +1,18 @@
-/* The crash screen in the toolkit's light theme (docs/design.md): a dotted pale backdrop, a cyan title
- * strip, what is known about the crash, then white panels for the stack trace and the registers. Integer
- * only and without library calls, since the IOS-MCP build links nothing: divisions are by constants,
- * or go through divide(). At -Os, GCC still calls __aeabi_idiv for some constant divisors (/7, /40 in a
- * loop), so the IOS-MCP link fails when one appears. Shapes are smoothed by testing 4x4 points per
- * pixel, in 1/8 pixel units. */
+/* The crash screen, white on black as the console's own error screens (docs/design.md): the kind of crash and its
+ * cause, the stack trace beside the registers, and a line at the bottom with the program and what the
+ * buttons do. Integer only and without library calls, since the IOS-MCP build links nothing: divisions are by
+ * constants, or go through divide(). At -Os, GCC still calls __aeabi_idiv for some constant divisors (/7, /40
+ * in a loop), so the IOS-MCP link fails when one appears. */
 #include "render.h"
 #include "demangle.h"
 
 #define RGB(r, g, b) (((uint32_t) (r) << 24) | ((uint32_t) (g) << 16) | ((uint32_t) (b) << 8) | 0xff)
 
-#define BACKGROUND_TOP RGB (0xf7, 0xfa, 0xfb)
-#define BACKGROUND_BOTTOM RGB (0xea, 0xf1, 0xf3)
-#define DOT RGB (0xcb, 0xdd, 0xe0)
-#define STRIP_TOP RGB (0x58, 0xc5, 0xda)
-#define STRIP_BOTTOM RGB (0x19, 0x9d, 0xbb)
-#define SHADOW RGB (0x62, 0x76, 0x7d)
-#define PANEL RGB (0xff, 0xff, 0xff)
-#define BORDER RGB (0xd8, 0xe3, 0xe6)
-#define HIGHLIGHT RGB (0xe4, 0xf6, 0xfb)
-#define WHITE RGB (0xff, 0xff, 0xff)
-#define TEXT RGB (0x34, 0x43, 0x4a)
-#define MUTED RGB (0x69, 0x7b, 0x82)
-#define HEADING RGB (0x00, 0x89, 0xaa)
-#define VALUE RGB (0x8a, 0x59, 0x00)
-
-/* Weights of blend() */
-#define OPAQUE 256
-/* The backdrop's dots and the drop shadows, out of OPAQUE */
-#define DOT_OPACITY 128
-#define SHADOW_OPACITY 20
+#define BACKGROUND RGB (0x00, 0x00, 0x00)
+#define RULE RGB (0x40, 0x40, 0x40)
+#define HIGHLIGHT RGB (0x33, 0x33, 0x33)
+#define TEXT RGB (0xff, 0xff, 0xff)
+#define MUTED RGB (0xa0, 0xa0, 0xa0)
 
 /* Coordinates are designed for 1080 lines and scaled to the canvas */
 #define S(n) ((uint32_t) (n) * canvas->height / 1080)
@@ -42,19 +26,6 @@ static uint32_t divide (uint32_t n, uint32_t d)
 			q |= 1u << bit;
 		}
 	return q;
-}
-
-/* weight runs from 0 (under) to OPAQUE (over) */
-static uint32_t blend (uint32_t under, uint32_t over, uint32_t weight)
-{
-	if (weight >= OPAQUE)
-		return over;
-	uint32_t result = 0xff;
-	for (int shift = 8; shift < 32; shift += 8) {
-		uint32_t a = (under >> shift) & 0xff, b = (over >> shift) & 0xff;
-		result |= ((a * (OPAQUE - weight) + b * weight) >> 8) << shift;
-	}
-	return result;
 }
 
 static void fill_rect (const Canvas *canvas, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t color)
@@ -78,126 +49,87 @@ typedef struct {
 	int32_t x0, y0, x1, y1;
 } Box;
 
-/* How many of a pixel's 16 points lie within r of (cx, cy), all in 1/8 pixel units. The squares fit 32 bits
- * because callers only pass pixels beside the circle. */
-static uint32_t circle_coverage (int32_t x, int32_t y, int32_t cx, int32_t cy, int32_t r)
-{
-	uint32_t coverage = 0;
-	for (int32_t sy = 1; sy < 8; sy += 2)
-		for (int32_t sx = 1; sx < 8; sx += 2) {
-			int32_t dx = x * 8 + sx - cx, dy = y * 8 + sy - cy;
-			coverage += dx * dx + dy * dy <= r * r;
-		}
-	return coverage;
-}
-
-/* A box with corners of radius r, shaded from top at shade_top to bottom at its lower edge, and laid over
- * what is there at opacity. Rows from hidden_top to hidden_bottom are left out, for what is drawn over later. */
-static void fill_box (const Canvas *canvas, Box box, int32_t r, int32_t shade_top, uint32_t top, uint32_t bottom,
-		      uint32_t opacity, int32_t hidden_top, int32_t hidden_bottom)
-{
-	if (box.x1 <= box.x0 || box.y1 <= box.y0 || box.y1 <= shade_top)
-		return;
-	uint32_t step = divide (OPAQUE << 12, box.y1 - shade_top);
-	int32_t x0 = box.x0 > 0 ? box.x0 : 0, x1 = box.x1 < (int32_t) canvas->width ? box.x1 : (int32_t) canvas->width;
-	int32_t y0 = box.y0 > 0 ? box.y0 : 0, y1 = box.y1 < (int32_t) canvas->height ? box.y1 : (int32_t) canvas->height;
-	for (int32_t y = y0; y < y1; y++) {
-		if (y >= hidden_top && y < hidden_bottom)
-			continue;
-		uint32_t color = blend (top, bottom, y > shade_top ? ((y - shade_top) * step) >> 12 : 0);
-		int corner_row = y < box.y0 + r || y >= box.y1 - r;
-		int32_t cy = y < box.y0 + r ? box.y0 + r : box.y1 - r;
-		uint32_t *row = canvas->pixels + y * canvas->pitch;
-		if (!corner_row && opacity == OPAQUE) {
-			for (int32_t x = x0; x < x1; x++)
-				row[x] = color;
-			continue;
-		}
-		for (int32_t x = x0; x < x1; x++) {
-			uint32_t coverage = 16;
-			if (corner_row && (x < box.x0 + r || x >= box.x1 - r)) {
-				int32_t cx = x < box.x0 + r ? box.x0 + r : box.x1 - r;
-				coverage = circle_coverage (x, y, cx * 8, cy * 8, r * 8);
-			}
-			if (coverage)
-				row[x] = blend (row[x], color, (coverage * opacity) >> 4);
-		}
-	}
-}
-
-static void fill_plain (const Canvas *canvas, Box box, int32_t r, uint32_t color)
-{
-	fill_box (canvas, box, r, box.y0, color, color, OPAQUE, 0, 0);
-}
-
-/* A soft shadow below an opaque box to be drawn next, darkest just under its lower edge. The box covers the
- * shadow's rows between its corners. */
-static void draw_shadow (const Canvas *canvas, Box box, int32_t r, int32_t depth)
-{
-	for (int32_t shift = 2; shift >= 0; shift--) {
-		Box shadow = { box.x0, box.y0 + (depth >> shift), box.x1, box.y1 + (depth >> shift) };
-		fill_box (canvas, shadow, r, shadow.y0, SHADOW, SHADOW, SHADOW_OPACITY, box.y0 + r, box.y1 - r);
-	}
-}
-
-/* A white panel with its border and shadow */
-static void draw_card (const Canvas *canvas, Box box, int32_t r)
-{
-	int32_t border = S (2) > 1 ? S (2) : 1;
-	draw_shadow (canvas, box, r, S (4));
-	fill_plain (canvas, box, r, BORDER);
-	Box inside = { box.x0 + border, box.y0 + border, box.x1 - border, box.y1 - border };
-	fill_plain (canvas, inside, r - border, PANEL);
-}
-
-/* The workspace: a pale gradient with offset rows of dots, as the toolkit's backdrop */
-static void draw_backdrop (const Canvas *canvas)
-{
-	Box all = { 0, 0, canvas->width, canvas->height };
-	fill_box (canvas, all, 0, 0, BACKGROUND_TOP, BACKGROUND_BOTTOM, OPAQUE, 0, 0);
-	int32_t step = S (32) > 8 ? S (32) : 8, r = S (12) > 6 ? S (12) : 6;
-	for (int32_t row = 0, y = step / 2; y < (int32_t) canvas->height; row++, y += step)
-		for (int32_t x = (row & 1) ? step : step / 2; x < (int32_t) canvas->width; x += step) {
-			int32_t px = x * 8 + 4, py = y * 8 + 4;
-			for (int32_t yy = y - 1; yy <= y + 1; yy++) {
-				if (yy < 0 || yy >= (int32_t) canvas->height)
-					continue;
-				uint32_t *line = canvas->pixels + yy * canvas->pitch;
-				for (int32_t xx = x - 1; xx <= x + 1; xx++) {
-					uint32_t coverage = xx < (int32_t) canvas->width ? circle_coverage (xx, yy, px, py, r) : 0;
-					if (coverage)
-						line[xx] = blend (line[xx], DOT, (coverage * DOT_OPACITY) >> 4);
-				}
-			}
-		}
-}
-
+/* Letters of the console's own font at size pixels in lines of the given height, or without outlines those of
+ * Spleen, each pixel drawn scale times as large */
 typedef struct {
-	const uint8_t *glyphs;
-	uint32_t width, height, row_bytes, scale;
+	const Font *font;
+	uint32_t scale;
+	TrueType *outlines;
+	uint32_t size, line;
 } Style;
 
-static uint32_t glyph_width (const Style *style)
+/* Of a letter, or of the widest digit */
+static uint32_t letter_width (const Style *style, char c)
 {
-	return style->width * style->scale;
+	return style->outlines ? truetype_advance (style->outlines, c, style->size) : GLYPH_WIDTH * style->scale;
+}
+
+static uint32_t digit_width (const Style *style)
+{
+	return letter_width (style, '0');
 }
 
 static uint32_t line_height (const Style *style)
 {
-	return style->height * style->scale;
+	return style->outlines ? style->line : GLYPH_HEIGHT * style->scale;
+}
+
+static uint32_t text_width (const Style *style, const char *text)
+{
+	uint32_t width = 0;
+	while (*text)
+		width += letter_width (style, *text++);
+	return width;
+}
+
+/* weight runs from 0 (under) to 255 (over) */
+static uint32_t blend (uint32_t under, uint32_t over, uint32_t weight)
+{
+	if (weight == 255)
+		return over;
+	uint32_t result = 0xff;
+	for (int shift = 8; shift < 32; shift += 8) {
+		uint32_t a = (under >> shift) & 0xff, b = (over >> shift) & 0xff;
+		result |= ((a * (256 - weight) + b * weight) >> 8) << shift;
+	}
+	return result;
+}
+
+static void draw_outline (const Canvas *canvas, const Style *style, int32_t x, int32_t y, char c, uint32_t color)
+{
+	LetterBox box;
+	const uint8_t *cached = truetype_cached (style->outlines, c, style->size, &box);
+	if (!cached && !truetype_letter (style->outlines, c, style->size, &box))
+		return;
+	uint8_t drawn[TRUETYPE_MOST_WIDTH];
+	x += box.left;
+	/* The baseline is 13/16 down the line */
+	y += ((style->line * 13) >> 4) + box.top;
+	for (int32_t row = 0; row < box.height; row++) {
+		if (y + row < 0 || y + row >= (int32_t) canvas->height)
+			continue;
+		const uint8_t *coverage = cached ? cached + row * box.width : drawn;
+		if (!cached)
+			truetype_row (style->outlines, &box, row, drawn);
+		uint32_t *pixels = canvas->pixels + (y + row) * canvas->pitch;
+		for (int32_t i = 0; i < box.width; i++)
+			if (coverage[i] && x + i >= 0 && x + i < (int32_t) canvas->width)
+				pixels[x + i] = blend (pixels[x + i], color, coverage[i]);
+	}
 }
 
 static void draw_glyph (const Canvas *canvas, const Style *style, int32_t x, int32_t y, char c, uint32_t color)
 {
 	if (c < 0x20 || c > 0x7e)
 		c = '?';
-	const uint8_t *glyph = style->glyphs + (c - 0x20) * style->height * style->row_bytes;
-	for (uint32_t row = 0; row < style->height; row++) {
-		uint32_t bits = glyph[row * style->row_bytes];
-		if (style->row_bytes == 2)
-			bits = (bits << 8) | glyph[row * 2 + 1];
-		for (uint32_t column = 0; column < style->width; column++)
-			if (bits & (1u << (style->width - 1 - column)))
+	if (style->outlines) {
+		draw_outline (canvas, style, x, y, c, color);
+		return;
+	}
+	const uint8_t *glyph = style->font->glyphs[c - 0x20];
+	for (uint32_t row = 0; row < GLYPH_HEIGHT; row++) {
+		for (uint32_t column = 0; column < GLYPH_WIDTH; column++)
+			if (glyph[row] & (0x80 >> column))
 				fill_rect (canvas, x + column * style->scale, y + row * style->scale,
 					   x + (column + 1) * style->scale, y + (row + 1) * style->scale, color);
 	}
@@ -254,16 +186,19 @@ static void line_add (Line *line, const char *text)
 		line_add_char (line, *text);
 }
 
-/* Adds text, or its start and "..." when it is longer than max_chars */
-static void line_add_fitted (Line *line, const char *text, uint32_t max_chars)
+/* Adds text, or its start and "..." when it is wider than room pixels */
+static void line_add_fitted (Line *line, const Style *style, const char *text, uint32_t room)
 {
-	uint32_t length = string_length (text);
-	uint32_t kept = length <= max_chars ? length : (max_chars > 3 ? max_chars - 3 : 0);
-	for (uint32_t i = 0; i < kept; i++)
-		line_add_char (line, text[i]);
-	if (length > max_chars)
-		for (uint32_t i = 0; i < max_chars && i < 3; i++)
-			line_add_char (line, '.');
+	if (text_width (style, text) <= room) {
+		line_add (line, text);
+		return;
+	}
+	uint32_t used = text_width (style, "...");
+	if (used > room)
+		return;
+	while (*text && (used += letter_width (style, *text)) <= room)
+		line_add_char (line, *text++);
+	line_add (line, "...");
 }
 
 /* Lowercase, with at least min_digits digits */
@@ -301,13 +236,21 @@ static void line_add_decimal (Line *line, uint32_t value)
 static void draw_string (const Canvas *canvas, const Style *style, int32_t x, int32_t y, const char *text,
 			 uint32_t color)
 {
-	for (uint32_t i = 0; text[i]; i++)
-		draw_glyph (canvas, style, x + i * glyph_width (style), y, text[i], color);
+	for (; *text; x += letter_width (style, *text++))
+		draw_glyph (canvas, style, x, y, *text, color);
 }
 
-static uint32_t columns_between (const Style *style, int32_t x, int32_t right)
+/* Eight digits of the same width, to compare values above each other */
+static void draw_value (const Canvas *canvas, const Style *style, int32_t x, int32_t y, uint32_t value)
 {
-	return right > x ? divide (right - x, glyph_width (style)) : 0;
+	Line digits;
+	line_clear (&digits);
+	line_add_hex (&digits, value, 8);
+	uint32_t width = digit_width (style);
+	for (uint32_t i = 0; i < digits.length; i++) {
+		int32_t spare = width - letter_width (style, digits.data[i]);
+		draw_glyph (canvas, style, x + i * width + (spare > 0 ? spare >> 1 : 0), y, digits.data[i], TEXT);
+	}
 }
 
 /* One line, shortened with "..." when it does not fit */
@@ -316,42 +259,31 @@ static void draw_text (const Canvas *canvas, const Style *style, int32_t x, int3
 {
 	Line fitted;
 	line_clear (&fitted);
-	line_add_fitted (&fitted, text, columns_between (style, x, right));
+	line_add_fitted (&fitted, style, text, right > x ? right - x : 0);
 	draw_string (canvas, style, x, y, fitted.data, color);
-}
-
-/* Spleen has no bold, so text is drawn twice, a pixel apart */
-static void draw_bold (const Canvas *canvas, const Style *style, int32_t x, int32_t y, int32_t right,
-		       const char *text, uint32_t color)
-{
-	draw_text (canvas, style, x, y, right - 1, text, color);
-	draw_text (canvas, style, x + 1, y, right, text, color);
 }
 
 typedef struct {
 	const Canvas *canvas;
 	Style title, body;
-	int32_t margin, padding, gap, radius;
+	int32_t margin, gap;
 } Layout;
 
-/* Draws the panel and its bold heading, returns the y of the first line below the heading */
-static int32_t draw_panel (const Layout *layout, Box box, const char *heading)
+/* Draws a column's heading, returns the y of the first line below it */
+static int32_t draw_heading (const Layout *layout, Box box, const char *heading)
 {
-	const Canvas *canvas = layout->canvas;
-	draw_card (canvas, box, layout->radius);
-	int32_t x = box.x0 + layout->padding, y = box.y0 + layout->padding, right = box.x1 - layout->padding;
-	draw_bold (canvas, &layout->body, x, y, right, heading, HEADING);
-	return y + line_height (&layout->body) + layout->gap / 2;
+	draw_text (layout->canvas, &layout->body, box.x0, box.y0, box.x1, heading, MUTED);
+	return box.y0 + line_height (&layout->body) + layout->gap / 2;
 }
 
 static uint32_t rows_below (const Layout *layout, Box box, int32_t first)
 {
-	int32_t room = box.y1 - layout->padding - first;
+	int32_t room = box.y1 - first;
 	return room > 0 ? divide (room, line_height (&layout->body)) : 0;
 }
 
-/* "<function> +0x84" within columns, the function shortened first */
-static void frame_label (Line *label, const Frame *frame, uint32_t columns)
+/* "<function> +0x84" within room pixels, the function shortened first */
+static void frame_label (Line *label, const Style *style, const Frame *frame, uint32_t room)
 {
 	Line offset;
 	line_clear (&offset);
@@ -359,79 +291,83 @@ static void frame_label (Line *label, const Frame *frame, uint32_t columns)
 		line_add (&offset, " +0x");
 		line_add_hex (&offset, frame->offset, 1);
 	}
-	line_add_fitted (label, frame->function, columns > offset.length ? columns - offset.length : 0);
+	uint32_t reserved = text_width (style, offset.data);
+	line_add_fitted (label, style, frame->function, room > reserved ? room - reserved : 0);
 	line_add (label, offset.data);
 }
 
-/* Width of "r0  0c000284   r16 00000000" */
-#define REGISTER_CHARS 27
 #define REGISTER_ROWS 16
-#define REGISTER_SECOND_COLUMN 15
-/* Room left of a stack frame for the marker of the first program frame */
-#define FRAME_GUTTER 2
+/* Between the two columns of registers, in digits */
+#define REGISTER_GAP 3
+
+/* From a register's name to its value */
+static uint32_t register_name_width (const Style *style)
+{
+	return text_width (style, "r00") + digit_width (style);
+}
+
+static uint32_t register_width (const Style *style)
+{
+	return register_name_width (style) + 8 * digit_width (style);
+}
 
 static void draw_registers (const Layout *layout, Box box, const CrashReport *report)
 {
 	const Canvas *canvas = layout->canvas;
 	const Style *body = &layout->body;
-	int32_t y = draw_panel (layout, box, "Registers");
-	for (uint32_t row = 0; row < REGISTER_ROWS; row++)
-		for (uint32_t column = 0; column < 2; column++) {
-			uint32_t n = column * REGISTER_ROWS + row;
-			Line name, value;
-			line_clear (&name);
-			line_clear (&value);
-			line_add (&name, "r");
-			line_add_decimal (&name, n);
-			line_add_hex (&value, report->registers[n], 8);
-			int32_t x = box.x0 + layout->padding + column * REGISTER_SECOND_COLUMN * glyph_width (body);
-			draw_string (canvas, body, x, y + row * line_height (body), name.data, MUTED);
-			draw_string (canvas, body, x + 4 * glyph_width (body), y + row * line_height (body), value.data, TEXT);
-		}
+	int32_t top = draw_heading (layout, box, "Registers");
+	uint32_t second = register_width (body) + REGISTER_GAP * digit_width (body);
+	for (uint32_t n = 0; n < 2 * REGISTER_ROWS; n++) {
+		Line name;
+		line_clear (&name);
+		line_add (&name, "r");
+		line_add_decimal (&name, n);
+		int32_t x = box.x0 + (n < REGISTER_ROWS ? 0 : second), y = top + (n % REGISTER_ROWS) * line_height (body);
+		draw_string (canvas, body, x, y, name.data, MUTED);
+		draw_value (canvas, body, x + register_name_width (body), y, report->registers[n]);
+	}
 }
+
+/* More than any text is wide */
+#define ANY_WIDTH 0x10000
 
 /* The module column starts after the longest function, so that the eye does not travel across the panel */
 typedef struct {
 	uint32_t label, module;
 } FrameColumns;
 
-static FrameColumns measure_frames (const CrashReport *report, uint32_t shown, uint32_t columns)
+static FrameColumns measure_frames (const Style *style, const CrashReport *report, uint32_t shown, uint32_t room)
 {
 	FrameColumns widths = { 0, 0 };
-	uint32_t module_limit = (columns * 3) >> 3;
+	uint32_t module_limit = (room * 3) >> 3;
 	for (uint32_t i = 0; i < shown; i++) {
 		Line label;
 		line_clear (&label);
-		frame_label (&label, &report->frames[i], LINE_CAPACITY);
-		uint32_t module = string_length (report->frames[i].module);
-		if (label.length > widths.label)
-			widths.label = label.length;
+		frame_label (&label, style, &report->frames[i], ANY_WIDTH);
+		uint32_t width = text_width (style, label.data), module = text_width (style, report->frames[i].module);
+		if (width > widths.label)
+			widths.label = width;
 		if (module > widths.module)
 			widths.module = module < module_limit ? module : module_limit;
 	}
-	uint32_t reserved = FRAME_GUTTER + widths.module + 2;
-	uint32_t room = columns > reserved ? columns - reserved : 0;
-	if (widths.label > room)
-		widths.label = room;
+	uint32_t reserved = widths.module + 2 * digit_width (style);
+	uint32_t left = room > reserved ? room - reserved : 0;
+	if (widths.label > left)
+		widths.label = left;
 	return widths;
 }
 
-static void draw_frame_row (const Layout *layout, Box box, int32_t y, const Frame *frame, int highlighted,
-			    FrameColumns widths)
+static void draw_frame_row (const Layout *layout, Box box, int32_t y, const Frame *frame, FrameColumns widths)
 {
 	const Canvas *canvas = layout->canvas;
 	const Style *body = &layout->body;
-	int32_t x = box.x0 + layout->padding;
 	Line label, module;
 	line_clear (&label);
 	line_clear (&module);
-	frame_label (&label, frame, widths.label);
-	line_add_fitted (&module, frame->module, widths.module);
-	if (highlighted)
-		draw_string (canvas, body, x, y, ">", VALUE);
-	draw_string (canvas, body, x + FRAME_GUTTER * glyph_width (body), y, label.data,
-		     highlighted ? VALUE : (frame->system ? MUTED : TEXT));
-	draw_string (canvas, body, x + (FRAME_GUTTER + widths.label + 2) * glyph_width (body), y, module.data, MUTED);
+	frame_label (&label, body, frame, widths.label);
+	line_add_fitted (&module, body, frame->module, widths.module);
+	draw_string (canvas, body, box.x0, y, label.data, frame->system ? MUTED : TEXT);
+	draw_string (canvas, body, box.x0 + widths.label + 2 * digit_width (body), y, module.data, MUTED);
 }
 
 static void draw_more (const Layout *layout, int32_t x, int32_t y, uint32_t count, const char *noun)
@@ -456,10 +392,9 @@ static void draw_stack (const Layout *layout, Box box, const CrashReport *report
 {
 	const Canvas *canvas = layout->canvas;
 	const Style *body = &layout->body;
-	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
-	int32_t y = draw_panel (layout, box, "Stack trace");
+	int32_t y = draw_heading (layout, box, "Stack trace");
 	if (!report->frame_total) {
-		draw_text (layout->canvas, body, x, y, right, "No stack trace", MUTED);
+		draw_text (canvas, body, box.x0, y, box.x1, "No stack trace", MUTED);
 		return;
 	}
 	uint32_t rows = rows_below (layout, box, y), stored = report->frame_count;
@@ -467,34 +402,31 @@ static void draw_stack (const Layout *layout, Box box, const CrashReport *report
 	if (shown < report->frame_total && shown >= rows && rows)
 		shown = rows - 1;
 	int highlighted = first_program_frame (report);
-	/* The first program frame sits on a pale cyan band, as a selected row does in the toolkit. The band
-	 * reaches into the rows around it, so it goes down before any text. */
+	/* The first program frame sits on a grey band. It reaches
+	 * into the rows around it, so it goes down before any text. */
 	if (highlighted >= 0 && (uint32_t) highlighted < shown) {
-		int32_t inset = layout->padding / 2, top = y + highlighted * line_height (body), pad = S (4);
-		Box band = { box.x0 + inset, top - pad, box.x1 - inset, top + line_height (body) + pad };
-		fill_plain (canvas, band, S (10), HIGHLIGHT);
+		int32_t top = y + highlighted * line_height (body), pad = S (4);
+		fill_rect (canvas, box.x0 - layout->gap / 2, top - pad, box.x1, top + line_height (body) + pad, HIGHLIGHT);
 	}
-	FrameColumns widths = measure_frames (report, shown, columns_between (body, x, right));
+	FrameColumns widths = measure_frames (body, report, shown, box.x1 - box.x0);
 	for (uint32_t i = 0; i < shown; i++)
-		draw_frame_row (layout, box, y + i * line_height (body), &report->frames[i], (int) i == highlighted, widths);
+		draw_frame_row (layout, box, y + i * line_height (body), &report->frames[i], widths);
 	if (shown < report->frame_total && rows)
-		draw_more (layout, x + FRAME_GUTTER * glyph_width (body), y + shown * line_height (body),
-			   report->frame_total - shown, " more");
+		draw_more (layout, box.x0, y + shown * line_height (body), report->frame_total - shown, " more");
 }
 
 static void draw_raw (const Layout *layout, Box box, const CrashReport *report)
 {
 	const Style *body = &layout->body;
-	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
-	int32_t y = draw_panel (layout, box, "Log");
+	int32_t y = draw_heading (layout, box, "Log");
 	uint32_t rows = rows_below (layout, box, y), hidden = 0;
 	if (report->raw_count > (int) rows && rows) {
 		hidden = report->raw_count - (rows - 1);
-		draw_more (layout, x, y, hidden, " earlier");
+		draw_more (layout, box.x0, y, hidden, " earlier");
 		y += line_height (body);
 	}
 	for (int i = hidden; i < report->raw_count; i++, y += line_height (body))
-		draw_text (layout->canvas, body, x, y, right, report->raw[i], TEXT);
+		draw_text (layout->canvas, body, box.x0, y, box.x1, report->raw[i], TEXT);
 }
 
 static const char *title_text (ReportKind kind)
@@ -545,7 +477,9 @@ static void describe_memory_access (Line *line, uint32_t address)
 	}
 }
 
-static void describe_detail (Line *line, const CrashReport *report)
+/* What went wrong, and where. An abort is inside a system library: the first program frame, which the stack trace
+ * marks, says more than its place. */
+static void describe_detail (Line *line, const Style *style, const CrashReport *report, uint32_t room)
 {
 	line_clear (line);
 	switch (report->kind) {
@@ -558,6 +492,11 @@ static void describe_detail (Line *line, const CrashReport *report)
 		break;
 	default:
 		line_add (line, report->message);
+	}
+	if (report->has_crash && report->kind != REPORT_STOPPED && report->kind != REPORT_ABORT) {
+		line_add (line, line->length ? " in " : "In ");
+		uint32_t used = text_width (style, line->data);
+		frame_label (line, style, &report->crash, room > used ? room - used : 0);
 	}
 }
 
@@ -586,93 +525,73 @@ static void describe_facts (Line *line, const CrashReport *report)
 	}
 }
 
-/* The cyan strip across the top with the title, as the toolkit's header. Returns its lower edge. */
-static int32_t draw_strip (const Layout *layout, const char *text)
+static Layout make_layout (const Canvas *canvas, const Font *font, TrueType *outlines)
 {
-	const Canvas *canvas = layout->canvas;
-	const Style *title = &layout->title;
-	int32_t radius = S (40), bottom = S (144), right = canvas->width - layout->margin;
-	Box strip = { 0, -radius, canvas->width, bottom };
-	draw_shadow (canvas, strip, radius, S (8));
-	fill_box (canvas, strip, radius, 0, STRIP_TOP, STRIP_BOTTOM, OPAQUE, 0, 0);
-	int32_t x = layout->margin, y = (bottom - (int32_t) line_height (title)) / 2;
-	/* Scaled twice, the title is heavy enough already */
-	if (title->scale > 1)
-		draw_text (canvas, title, x, y, right, text, WHITE);
-	else
-		draw_bold (canvas, title, x, y, right, text, WHITE);
-	return bottom;
-}
-
-/* What is known about the crash, below the strip. Returns the y below. */
-static int32_t draw_summary (const Layout *layout, const CrashReport *report, int32_t top)
-{
-	const Canvas *canvas = layout->canvas;
-	const Style *body = &layout->body;
-	Line detail, facts;
-	describe_detail (&detail, report);
-	describe_facts (&facts, report);
-	int has_place = report->has_crash && report->kind != REPORT_STOPPED;
-	int program_frame = report->kind == REPORT_ABORT ? first_program_frame (report) : -1;
-	const Frame *place = program_frame >= 0 ? &report->frames[program_frame] : &report->crash;
-	int32_t x = layout->margin, right = canvas->width - layout->margin, y = top, line_gap = S (10);
-	if (detail.length) {
-		draw_text (canvas, body, x, y, right, detail.data, VALUE);
-		y += line_height (body) + line_gap;
-	}
-	if (has_place) {
-		Line module, label;
-		line_clear (&module);
-		line_clear (&label);
-		uint32_t columns = columns_between (body, x, right);
-		line_add_fitted (&module, place->module, columns >> 2);
-		line_add (&label, "in ");
-		uint32_t reserved = 3 + module.length + 2;
-		frame_label (&label, place, columns > reserved ? columns - reserved : 0);
-		draw_string (canvas, body, x, y, label.data, TEXT);
-		draw_string (canvas, body, x + (label.length + 2) * glyph_width (body), y, module.data, MUTED);
-		y += line_height (body) + line_gap;
-	}
-	if (facts.length) {
-		draw_text (canvas, body, x, y, right, facts.data, MUTED);
-		y += line_height (body) + line_gap;
-	}
-	return y > top ? y - line_gap : top;
-}
-
-static Layout make_layout (const Canvas *canvas, const Fonts *fonts)
-{
-	Style large = { fonts->large, 16, 32, 2, 1 }, small = { fonts->small, 8, 16, 1, 1 };
-	Layout layout = { canvas, large, small, S (60), S (28), S (24), S (24) };
-	if (canvas->height >= 1000) {
-		layout.title.scale = 2;
-		layout.body = large;
+	uint32_t scale = canvas->height >= 1000 ? 2 : 1;
+	Layout layout = { canvas, { font, 2 * scale, 0, 0, 0 }, { font, scale, 0, 0, 0 }, S (60), S (24) };
+	if (outlines) {
+		/* No smaller than on the GamePad, where 32 rows of 1080 would be hard to read */
+		uint32_t line = S (32) > 16 ? S (32) : 16;
+		line = line < TRUETYPE_MOST_SIZE / 2 ? line : TRUETYPE_MOST_SIZE / 2;
+		layout.body.line = line;
+		layout.body.size = (line * 7) >> 3;
+		layout.title.line = 2 * line;
+		layout.title.size = (line * 7) >> 2;
+		layout.body.outlines = layout.title.outlines = outlines;
 	}
 	return layout;
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
+/* Draws what surrounds the columns: the title and the detail, and the line at the bottom with the facts and what
+ * the buttons do. Returns the room between them. */
+static Box draw_frame (const Layout *layout, const char *title, const char *detail, const char *facts,
+		       const char *buttons)
 {
-	Layout layout = make_layout (canvas, fonts);
-	draw_backdrop (canvas);
+	const Canvas *canvas = layout->canvas;
+	const Style *large = &layout->title, *body = &layout->body;
+	int32_t left = layout->margin, right = canvas->width - left, height = canvas->height;
+	int32_t detail_y = S (36) + line_height (large) + S (4), top = detail_y + line_height (body) + S (24);
+	int32_t footer_y = height - S (28) - line_height (body), bottom = footer_y - S (20);
+	int32_t buttons_x = right - text_width (body, buttons);
 
-	int32_t left = layout.margin, right = canvas->width - layout.margin;
-	int32_t summary_top = draw_strip (&layout, title_text (report->kind)) + S (36);
-	int32_t panels_top = draw_summary (&layout, report, summary_top) + S (36);
-	int32_t panels_bottom = canvas->height - S (48);
+	fill_rect (canvas, 0, 0, canvas->width, height, BACKGROUND);
+	fill_rect (canvas, left, top, right, top + 1, RULE);
+	fill_rect (canvas, left, bottom, right, bottom + 1, RULE);
+	draw_text (canvas, large, left, S (36), right, title, TEXT);
+	draw_text (canvas, body, left, detail_y, right, detail, TEXT);
+	draw_text (canvas, body, left, footer_y, buttons_x - 2 * digit_width (body), facts, MUTED);
+	draw_string (canvas, body, buttons_x, footer_y, buttons, TEXT);
+	return (Box) { left, top + S (24), right, bottom - S (16) };
+}
+
+/* Takes a column of the given width, and the line beside it, off the right of the room */
+static Box split_right (const Layout *layout, Box *room, uint32_t width)
+{
+	Box column = *room;
+	column.x0 = room->x1 - width;
+	int32_t rule = column.x0 - layout->gap;
+	fill_rect (layout->canvas, rule, room->y0, rule + 1, room->y1, RULE);
+	room->x1 = rule - layout->gap;
+	return column;
+}
+
+#define BUTTONS "POWER: turn off   EJECT: restart"
+
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
+{
+	Layout layout = make_layout (canvas, font, outlines);
+	const Style *body = &layout.body;
+	Line detail, facts;
+	describe_detail (&detail, body, report, canvas->width - 2 * layout.margin);
+	describe_facts (&facts, report);
+	Box room = draw_frame (&layout, title_text (report->kind), detail.data, facts.data, BUTTONS);
 	if (report->kind == REPORT_STOPPED) {
-		Box box = { left, panels_top, right, panels_bottom };
-		draw_raw (&layout, box, report);
+		draw_raw (&layout, room, report);
 		return;
 	}
-	int32_t registers_width = REGISTER_CHARS * glyph_width (&layout.body) + 2 * layout.padding;
-	Box stack = { left, panels_top, right, panels_bottom };
-	if (report->has_registers) {
-		Box registers = { right - registers_width, panels_top, right, panels_bottom };
-		stack.x1 = registers.x0 - layout.gap;
-		draw_registers (&layout, registers, report);
-	}
-	draw_stack (&layout, stack, report);
+	if (report->has_registers)
+		draw_registers (&layout, split_right (&layout, &room, 2 * register_width (body) + REGISTER_GAP * digit_width (body)), report);
+	draw_stack (&layout, room, report);
 }
 
 /* The screen for a fault or panic in IOSU */
@@ -714,33 +633,31 @@ static void describe_fault_facts (Line *line, const FaultReport *report)
 
 static const char fault_registers[FAULT_REGISTERS][4] = { "pc", "lr", "sp", "r0", "r1", "r2", "r3", "r4",
 							  "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12" };
-/* Width of "r12 0502038c" */
-#define FAULT_REGISTER_CHARS 12
 
 static void draw_fault_registers (const Layout *layout, Box box, const FaultReport *report)
 {
 	const Style *body = &layout->body;
-	int32_t x = box.x0 + layout->padding, y = draw_panel (layout, box, "Registers");
+	int32_t x = box.x0, y = draw_heading (layout, box, "Registers");
 	for (uint32_t i = 0; i < FAULT_REGISTERS; i++, y += line_height (body)) {
-		Line value;
-		line_clear (&value);
-		line_add_hex (&value, report->registers[i], 8);
 		draw_string (layout->canvas, body, x, y, fault_registers[i], MUTED);
-		draw_string (layout->canvas, body, x + 4 * glyph_width (body), y, value.data, TEXT);
+		draw_value (layout->canvas, body, x + register_name_width (body), y, report->registers[i]);
 	}
 }
 
 /* Text over as many lines as it needs, returns the y below them */
 static int32_t draw_wrapped (const Layout *layout, int32_t x, int32_t y, int32_t right, const char *text, uint32_t color)
 {
-	uint32_t columns = columns_between (&layout->body, x, right);
-	while (*text && columns) {
+	const Style *body = &layout->body;
+	while (*text) {
 		Line line;
 		line_clear (&line);
-		while (*text && line.length < columns)
+		int32_t end = x;
+		do {
+			end += letter_width (body, *text);
 			line_add_char (&line, *text++);
-		draw_string (layout->canvas, &layout->body, x, y, line.data, color);
-		y += line_height (&layout->body);
+		} while (*text && end + (int32_t) letter_width (body, *text) <= right);
+		draw_string (layout->canvas, body, x, y, line.data, color);
+		y += line_height (body);
 	}
 	return y;
 }
@@ -757,41 +674,28 @@ static void draw_fault_notes (const Layout *layout, Box box, const FaultReport *
 				  : "pc is past the instruction: 8 bytes after a bad data access, 4 after a bad jump.",
 		report->in_kernel ? "It was in a system call, so the kernel's own data may be damaged now."
 				  : "The running program was stopped. The rest of IOSU is still running.",
-		report->no_buttons ? "IOS-BSP stopped, so hold POWER to turn the console off."
-				   : "Press POWER to turn the console off, or EJECT to restart it.",
 	};
-	int32_t x = box.x0 + layout->padding, right = box.x1 - layout->padding;
-	int32_t y = draw_panel (layout, box, "What happened");
+	int32_t y = draw_heading (layout, box, "What happened");
 	if (report->panicked) {
 		const char *message = report->message[0] ? report->message : "No message";
-		y = draw_wrapped (layout, x, y, right, message, VALUE) + layout->gap / 2;
+		y = draw_wrapped (layout, box.x0, y, box.x1, message, TEXT) + layout->gap / 2;
 	}
 	for (uint32_t i = 0; i < sizeof notes / sizeof notes[0]; i++, y += line_height (&layout->body))
-		draw_text (layout->canvas, &layout->body, x, y, right, notes[i], TEXT);
+		draw_text (layout->canvas, &layout->body, box.x0, y, box.x1, notes[i], report->panicked ? MUTED : TEXT);
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report)
 {
-	Layout layout = make_layout (canvas, fonts);
-	const Style *body = &layout.body;
-	draw_backdrop (canvas);
-
-	int32_t left = layout.margin, right = canvas->width - layout.margin;
-	int32_t y = draw_strip (&layout, report->panicked ? "IOSU panic" : "IOSU fault") + S (36);
-	Line line;
-	line_clear (&line);
-	describe_fault (&line, report);
-	draw_text (canvas, body, left, y, right, line.data, VALUE);
-	y += line_height (body) + S (10);
-	line_clear (&line);
-	describe_fault_facts (&line, report);
-	draw_text (canvas, body, left, y, right, line.data, MUTED);
-	y += line_height (body) + S (36);
-
-	int32_t bottom = canvas->height - S (48);
-	int32_t split = right - FAULT_REGISTER_CHARS * glyph_width (body) - 2 * layout.padding;
-	draw_fault_notes (&layout, (Box) { left, y, split - layout.gap, bottom }, report);
-	draw_fault_registers (&layout, (Box) { split, y, right, bottom }, report);
+	Layout layout = make_layout (canvas, font, outlines);
+	Line detail, facts;
+	line_clear (&detail);
+	line_clear (&facts);
+	describe_fault (&detail, report);
+	describe_fault_facts (&facts, report);
+	Box room = draw_frame (&layout, report->panicked ? "IOSU panic" : "IOSU fault", detail.data, facts.data,
+			       report->no_buttons ? "Hold POWER to turn off" : BUTTONS);
+	draw_fault_registers (&layout, split_right (&layout, &room, register_width (&layout.body)), report);
+	draw_fault_notes (&layout, room, report);
 }
 
 /* Adds the line to out and empties it, and returns out's new length */
@@ -1312,12 +1216,11 @@ static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_
 	for (; x < (uint32_t) left && x < canvas->width; x++)
 		pixels[x] = LOG_BACKGROUND;
 	for (uint32_t i = 0; i < count; i++) {
-		const uint8_t *glyph = style->glyphs + ((text[i] >= 0x20 && text[i] <= 0x7e ? text[i] : '?') - 0x20) * style->height * style->row_bytes;
-		uint32_t bits = glyph[glyph_row * style->row_bytes];
+		uint32_t bits = style->font->glyphs[(text[i] >= 0x20 && text[i] <= 0x7e ? text[i] : '?') - 0x20][glyph_row];
 		uint32_t color = i < time ? LOG_TIME : LOG_TEXT;
-		for (uint32_t column = 0; column < style->width; column++)
+		for (uint32_t column = 0; column < GLYPH_WIDTH; column++)
 			for (uint32_t k = 0; k < style->scale && x < canvas->width; k++, x++)
-				pixels[x] = bits & (1u << (style->width - 1 - column)) ? color : LOG_BACKGROUND;
+				pixels[x] = bits & (0x80 >> column) ? color : LOG_BACKGROUND;
 	}
 	for (; x < canvas->width; x++)
 		pixels[x] = LOG_BACKGROUND;
@@ -1325,11 +1228,12 @@ static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_
 
 /* Every pixel is written once, with its final value, from the top: the screen shows this buffer while it
  * is drawn, and clearing it first would flash */
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
 {
-	Style style = { fonts->small, 8, 16, 1, canvas->height >= 1000 ? 2 : 1 };
+	Style style = { font, canvas->height >= 1000 ? 2 : 1, 0, 0, 0 };
 	int32_t margin = S (24);
-	uint32_t columns = columns_between (&style, margin, canvas->width - margin);
+	int32_t room = canvas->width - 2 * margin;
+	uint32_t columns = room > 0 ? divide (room, digit_width (&style)) : 0;
 	uint32_t height = line_height (&style);
 	uint32_t rows = canvas->height > 2 * (uint32_t) margin ? divide (canvas->height - 2 * margin, height) : 0;
 	if (rows > LOG_MAX_ROWS)

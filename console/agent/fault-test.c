@@ -17,6 +17,7 @@
 #undef mcp_request_power_off
 #undef mcp_request_restart
 #undef mcp_held_suspend
+#undef mcp_shared_data
 #undef mcp_powerpc_crashed
 #undef resource_reply
 #undef kernel_command
@@ -33,6 +34,7 @@
 #define mcp_request_power_off test_request_power_off
 #define mcp_request_restart test_request_restart
 #define mcp_held_suspend held_suspend
+#define mcp_shared_data shared_data
 #define mcp_powerpc_crashed powerpc_crashed
 #define resource_reply test_resource_reply
 #define kernel_command test_kernel_command
@@ -52,6 +54,7 @@ int test_request_restart (void);
 int test_resource_reply (void *request, int result);
 static uint32_t transitions_enabled;
 static void *held_suspend;
+static const uint8_t shared_data[4];
 static uint32_t powerpc_crashed = 1;
 uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c);
 int test_printf (const char *format, ...);
@@ -60,6 +63,22 @@ int test_stop_heartbeat (void);
 
 #include "fault.c"
 #include "screen.c"
+
+static int font_loaded;
+
+int truetype_open_shared (TrueType *font, const uint8_t *shared, uint32_t length)
+{
+	/* Between root's splash buffers, which the displays may still show */
+	assert ((uintptr_t) font == 0x17500000 + 1280 * 720 * 4);
+	assert (shared == shared_data && length == SHARED_DATA_SIZE);
+	return font_loaded;
+}
+
+void truetype_cache (TrueType *font, void *memory, uint32_t length)
+{
+	assert (memory == font + 1);
+	assert ((uint32_t) (uintptr_t) memory + length == 0x178c0000);
+}
 
 /* The kernel's own limit, compared at 0x0812cb34 */
 #define KERNEL_THREADS 180
@@ -82,7 +101,7 @@ static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4],
  * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, O asks MCP for
  * a power off, 0 and 1 are IOS_Shutdown */
 static char events[64];
-static uint32_t slept, drawn_at, longest_sleep, messages, bsp_reads;
+static uint32_t slept, hidden_at, drawn_at, longest_sleep, messages, bsp_reads;
 static uint8_t smc_events;
 static FaultReport drawn;
 
@@ -149,6 +168,8 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 		gpu_selected = b;
 		return 0;
 	}
+	if (a == LT_GPUINDDATA && command == KERNEL_WRITE32 && (gpu_selected & ~D2_OFFSET) == GRPH_ENABLE && !b)
+		hidden_at = slept;
 	if (a == LT_GPUINDDATA)
 		return command == KERNEL_READ32 ? *gpu_register (gpu_selected) : (*gpu_register (gpu_selected) = b);
 	uint32_t *word = kernel_word (a);
@@ -296,20 +317,34 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) text, (void) length, (void) report;
 }
 
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
 {
-	(void) canvas, (void) fonts, (void) text, (void) length;
+	(void) canvas, (void) font, (void) text, (void) length;
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
+/* The program's buffer is tiled, so linear pixels in it look scrambled until the display reads it as linear: it
+ * has to be off, for longer than the frame in which that takes effect */
+static void check_hidden (const Canvas *canvas)
 {
-	(void) canvas, (void) fonts, (void) report;
+	assert (!*gpu_register (GRPH_ENABLE + (canvas->height == 480 ? D2_OFFSET : 0)));
+	assert (slept - hidden_at >= 1000000 / 50);
+}
+
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
+{
+	(void) font, (void) report;
+	check_hidden (canvas);
+	/* Neither appears before the other */
+	assert (!*gpu_register (GRPH_ENABLE) && !*gpu_register (GRPH_ENABLE + D2_OFFSET));
+	assert (!outlines == !font_loaded);
 	event ('C');
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report)
 {
-	(void) fonts;
+	(void) font;
+	assert (!outlines == !font_loaded);
+	check_hidden (canvas);
 	tv_draws += canvas->height == 720;
 	drawn = *report;
 	drawn_at = slept;
@@ -522,6 +557,7 @@ static void head_without_picture (void)
 		stop_fs ();
 		run_for (SHOWN_US, 0, 0);
 		assert (!strcmp (events, "BHAD") && tv_draws == 1);
+		assert (*gpu_register (GRPH_ENABLE + D2_OFFSET) == !!i);
 		assert (!*gpu_register (GRPH_CONTROL + D2_OFFSET) && *gpu_register (GRPH_CONTROL) == GRPH_CONTROL_LINEAR);
 
 		reset (1);
@@ -750,6 +786,18 @@ static void switch_title (void)
 	at_time = stop_usb;
 }
 
+static void print_count (void)
+{
+	append ("MCP: life time number of fatal errors - 7\n");
+}
+
+static void crash_and_count (void)
+{
+	crash_powerpc ();
+	act_at = slept + 5 * SETTLE_US;
+	at_time = print_count;
+}
+
 static void during_other_work (void)
 {
 	/* A title switch's log screen and an armed trace both end at once, long before their own time is up */
@@ -764,6 +812,9 @@ static void during_other_work (void)
 	reset (1);
 	run_for (4 * SETTLE_US, 0, crash_powerpc);
 	assert (!strcmp (events, "ASCC"));
+	for (uint32_t head = 0; head < 2; head++)
+		assert (*gpu_register (GRPH_ENABLE + head * D2_OFFSET) == 1
+			&& *gpu_register (GRPH_CONTROL + head * D2_OFFSET) == GRPH_CONTROL_LINEAR);
 	run_for (4 * SETTLE_US, 0, stop_fs);
 	assert (!strcmp (events, "ASCC") && crash_number == 1);
 	/* But MCP would wait for the stopped process, so a press does not ask it */
@@ -773,6 +824,14 @@ static void during_other_work (void)
 	run_for (4 * SETTLE_US, 0, crash_powerpc);
 	run_for (4 * STORE_WAIT_US, 0, press_power);
 	assert (!strcmp (events, "ASCCO0"));
+
+	/* MCP prints its count of fatal errors seconds later: the PC's text gets it, and the screen stays as it is */
+	reset (1);
+	uint32_t revision = text_revision;
+	font_loaded = 1;
+	run_for (8 * SETTLE_US, 0, crash_and_count);
+	assert (!strcmp (events, "ASCC") && text_revision == revision + 4);
+	assert (!memcmp (block.text + block.text_length - 17, "fatal errors - 7\n", 17));
 }
 
 int main (void)

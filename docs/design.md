@@ -41,7 +41,7 @@ its 0.6 em advance for aligned columns. Both are bundled in `crates/toolkit/asse
 Open Font License 1.1, in Regular, Medium and Bold. If they fail to load, the app uses system fonts and
 prints a diagnostic on stderr. A user-supplied `CafeStd.ttf` can replace the interface font
 ([toolkit.md](toolkit.md#settings)); it does not change the data font or the console crash
-screen's Spleen fonts.
+screen's Spleen font.
 
 ## Navigation and motion
 
@@ -153,10 +153,14 @@ recordings and timings would need the original assets and a direct comparison ag
 
 ## Console crash screen
 
-The crash screen that the agent draws on the TV and GamePad (`console/agent/render.c`) uses the same
-light theme. It has the dotted pale workspace and a cyan title strip with rounded lower corners that holds
-the crash title. The address, crash site and program facts sit below it. White panels with a border, a
-soft shadow and bold cyan headings hold the stack trace, registers or log. The first program frame sits on
-a pale cyan band. Spleen is the only font; headings, and the title below 1080 lines, are drawn twice one
-pixel apart to look bold. `scripts/preview-crash-screen.sh` renders it on the PC at 1080, 720 and 480
-lines ([building.md](building.md#previewing-the-crash-screen)).
+The crash screen that the agent draws on the TV and GamePad (`console/agent/render.c`) follows the console's
+own error screens rather than the toolkit: white text on black in the console's font, with grey for what
+matters less. The kind of crash is at the top, with the cause and the place in one line below it. Under them
+the stack trace, or the log, stands beside the registers, with a thin line between them. The first program
+frame sits on a grey band. The line at the bottom has the program's facts on the left and what POWER and
+EJECT do on the right. The IOSU fault screen has the same frame.
+
+The font is `CafeStd.ttf`, read from where Cafe OS keeps it in memory for every program, so the toolkit does
+not contain it. Without it the screen uses Spleen 8x16, which the agent has built in, with doubled pixels on a 1080 line display.
+`scripts/preview-crash-screen.sh` renders the screen on the PC at 1080, 720 and 480 lines
+([building.md](building.md#previewing-the-crash-screen)).

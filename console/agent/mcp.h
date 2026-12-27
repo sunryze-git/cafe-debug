@@ -43,6 +43,9 @@
 #define mcp_held_suspend (*(void *volatile *) 0x050a2760)
 /* Set by the thread that serves /dev/ppc_app when the PowerPC has crashed, once it has answered a request it held */
 #define mcp_powerpc_crashed (*(const volatile uint32_t *) 0x050a275c)
+/* What Cafe OS shares with every program, its fonts among it, readable by MCP */
+#define mcp_shared_data ((const uint8_t *) 0x18000000)
+#define SHARED_DATA_SIZE 0x03000000
 #define resource_reply ((int (*) (void *, int)) SYSCALL_STUB (SYSCALL_RESOURCE_REPLY))
 #define create_thread ((int (*) (int (*) (void *), void *, void *, uint32_t, uint32_t, uint32_t)) \
 			       SYSCALL_STUB (SYSCALL_CREATE_THREAD))

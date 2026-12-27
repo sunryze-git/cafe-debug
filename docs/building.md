@@ -114,7 +114,7 @@ libraries, then builds the agent:
 
 1. The Rust part as a static library for the big-endian ARM926 target in
    `console/agent/rust/armebv5te-mcp.json`.
-2. The Spleen fonts converted by `console/agent/fonts.py` into `build/agent/fonts.bin`.
+2. The Spleen font converted by `console/agent/font.py` into `build/agent/font.bin`.
 3. The C sources linked by `console/agent/agent.ld` into `build/agent/agent.elf`, then a raw
    `agent.bin`, embedded as `agent_blob.h` with its entry points in `agent_layout.h`.
 
@@ -208,13 +208,14 @@ gcc "${flags[@]}" "$agent/bsp-test.c" -o "$out/bsp-test"
 gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
 gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
 gcc "${flags[@]}" -Ibuild/agent "$agent/fault-test.c" -o "$out/fault-test"
-gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/demangle.c" -o "$out/render-test"
+gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/truetype.c" "$agent/demangle.c" -o "$out/render-test"
 gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
 gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
-for test in server bsp led screen fault render demangle config; do "$out/$test-test"; done
+gcc "${flags[@]}" "$agent/truetype-test.c" "$agent/truetype.c" -o "$out/truetype-test"
+for test in server bsp led screen fault render demangle config truetype; do "$out/$test-test"; done
 ```
 
-`screen-test.c` and `fault-test.c` include `screen.c`, which needs `build/agent/fonts_blob.h`, so run
+`screen-test.c` and `fault-test.c` include `screen.c`, which needs `build/agent/font_blob.h`, so run
 `scripts/build-mochapayload.sh` first. `render-test` also accepts a saved system log as its argument and
 checks it as an invalid memory access report.
 
@@ -227,6 +228,7 @@ checks it as an invalid memory access report.
 | `fault-test.c` | `iosu_fault_screen` against a fake IOSU kernel: the setting off, faults in one or several threads, IOS-FS and IOS-BSP, calls of `IOS_Panic`, and a kernel that does not look as expected |
 | `render-test.c` | Crash cause classification, the log screen, and that the IOSU fault screen shows every value |
 | `demangle-test.c` | The C demangler |
+| `truetype-test.c` | Reading letters from a TrueType font, with a made-up font and damaged copies of it. Also accepts a real font as its argument |
 | `config-test.c` | Parsing `agent.cfg`, defaults without it, and the retries of `/dev/fsa` |
 
 `scripts/test-memory-target.py` is a test against a real console: it uploads `memory-target.wuhb` with
@@ -241,7 +243,8 @@ bash scripts/preview-crash-screen.sh saved-syslog.txt
 
 Runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host, and renders the
 crash screen for each saved system log text file into `build/preview/<name>-1080.png`, `-720.png` and
-`-480.png`. It needs `build/agent/fonts.bin` from `scripts/build-mochapayload.sh`. Like the agent, the
+`-480.png`. It needs `build/agent/font.bin` from `scripts/build-mochapayload.sh`. Like the agent, the
 preview parses only the last 12 KiB of the text. With `--fault` or `--panic` in place of the files, it
 renders the screen of a made-up IOSU fault or panic into `build/preview/iosu-fault-*.png` or `iosu-panic-*.png`. These are host renders, not captures
-of the console.
+of the console. Set `WIIU_FONT` to a copy of the console's
+`CafeStd.ttf` to draw with the console's font, as the agent does; without it, the built-in font is used.

@@ -1,6 +1,7 @@
-/* Renders the crash screen on the PC: preview [--log|--fault|--panic] <fonts.bin> <syslog text> <width> <height> <out.ppm>.
+/* Renders the crash screen on the PC: preview [--log|--fault|--panic] <font.bin> <syslog text> <width> <height> <out.ppm>.
  * Like the agent, it parses only the last REPORT_TEXT bytes of the text. --log renders the transition
- * screen's log instead, and --fault and --panic the screen of a made-up fault or panic in IOS-FS, without using the text. */
+ * screen's log instead, and --fault and --panic the screen of a made-up fault or panic in IOS-FS, without using the text.
+ * With WIIU_FONT set to a copy of the console's CafeStd.ttf it uses that font, as the agent does on the console. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,14 +36,27 @@ int main (int argc, char **argv)
 		argc--;
 	}
 	if (argc != 6) {
-		fprintf (stderr, "usage: %s [--log|--fault|--panic] fonts.bin syslog.txt width height out.ppm\n", argv[0]);
+		fprintf (stderr, "usage: %s [--log|--fault|--panic] font.bin syslog.txt width height out.ppm\n", argv[0]);
 		return 1;
 	}
 	long font_size, text_size;
-	Fonts *fonts = read_file (argv[1], &font_size);
+	Font *font = read_file (argv[1], &font_size);
 	char *text = read_file (argv[2], &text_size);
-	if (!fonts || !text)
+	if (!font || !text)
 		return 1;
+	static TrueType console_font;
+	TrueType *outlines = 0;
+	if (getenv ("WIIU_FONT")) {
+		long length;
+		uint8_t *data = read_file (getenv ("WIIU_FONT"), &length);
+		if (!data || !truetype_open (&console_font, data, length)) {
+			fprintf (stderr, "WIIU_FONT is not a usable TrueType font\n");
+			return 1;
+		}
+		static uint32_t letters[0x3c000 / 4];
+		truetype_cache (&console_font, letters, sizeof letters);
+		outlines = &console_font;
+	}
 	if (text_size > REPORT_TEXT) {
 		text += text_size - REPORT_TEXT;
 		text_size = REPORT_TEXT;
@@ -52,7 +66,7 @@ int main (int argc, char **argv)
 	canvas.pixels = calloc (canvas.pitch * canvas.height, 4);
 
 	if (log) {
-		draw_log_screen (&canvas, fonts, text, text_size);
+		draw_log_screen (&canvas, font, text, text_size);
 	} else if (fault || panic) {
 		static FaultReport report = {
 			.process = 5,
@@ -67,11 +81,11 @@ int main (int argc, char **argv)
 			strcpy (report.message, "FSA: made-up panic at line 1234 of a source file with a rather long name, "
 						"to show how the message wraps on each screen");
 		}
-		draw_fault_screen (&canvas, fonts, &report);
+		draw_fault_screen (&canvas, font, outlines, &report);
 	} else {
 		static CrashReport report;
 		parse_report (text, text_size, &report);
-		draw_crash_screen (&canvas, fonts, &report);
+		draw_crash_screen (&canvas, font, outlines, &report);
 	}
 
 	FILE *out = fopen (argv[5], "wb");

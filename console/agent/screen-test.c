@@ -17,6 +17,7 @@
 #undef mcp_request_power_off
 #undef mcp_request_restart
 #undef mcp_held_suspend
+#undef mcp_shared_data
 #undef mcp_powerpc_crashed
 #undef resource_reply
 #undef kernel_command
@@ -30,6 +31,7 @@
 #define mcp_request_power_off test_request_power_off
 #define mcp_request_restart test_request_restart
 #define mcp_held_suspend held_suspend
+#define mcp_shared_data shared_data
 #define mcp_powerpc_crashed powerpc_crashed
 #define resource_reply test_resource_reply
 #define kernel_command screen_test_kernel_command
@@ -46,10 +48,22 @@ int test_request_restart (void);
 int test_resource_reply (void *request, int result);
 static uint32_t transitions_enabled;
 static void *held_suspend;
+static const uint8_t shared_data[4];
 static uint32_t powerpc_crashed = 1;
 uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c);
 
 #include "screen.c"
+
+int truetype_open_shared (TrueType *font, const uint8_t *shared, uint32_t length)
+{
+	(void) font, (void) shared, (void) length;
+	return 0;
+}
+
+void truetype_cache (TrueType *font, void *memory, uint32_t length)
+{
+	(void) font, (void) memory, (void) length;
+}
 
 volatile uint32_t config_changed;
 static uint32_t crash_draws;
@@ -221,9 +235,9 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) report;
 }
 
-void draw_log_screen (const Canvas *canvas, const Fonts *fonts, const char *text, uint32_t length)
+void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
 {
-	(void) fonts, (void) text, (void) length;
+	(void) font, (void) text, (void) length;
 	if (log_draws < 8)
 		log_heights[log_draws] = canvas->height;
 	log_draws++;
@@ -246,9 +260,9 @@ void fault_read (uint32_t context, FaultReport *report)
 	assert (0);
 }
 
-void draw_fault_screen (const Canvas *canvas, const Fonts *fonts, const FaultReport *report)
+void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const FaultReport *report)
 {
-	(void) canvas, (void) fonts, (void) report;
+	(void) canvas, (void) font, (void) outlines, (void) report;
 	assert (0);
 }
 
@@ -259,10 +273,12 @@ uint32_t write_fault_text (const FaultReport *report, char *out)
 	return 0;
 }
 
-void draw_crash_screen (const Canvas *canvas, const Fonts *fonts, const CrashReport *report)
+void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
 {
+	(void) outlines;
+	(void) outlines;
 	(void) canvas;
-	(void) fonts;
+	(void) font;
 	(void) report;
 	crash_draws++;
 }

@@ -2,18 +2,19 @@
 # Renders the crash screen for saved syslog text into build/preview/: <name>-1080.png, <name>-720.png and
 # <name>-480.png for each input, after running the demangler test. --fault or --panic renders the
 # screen of a made-up IOSU fault or panic into iosu-fault-*.png or iosu-panic-*.png instead.
+# WIIU_FONT names a copy of the console's CafeStd.ttf to draw with; without it, the built-in font is used.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 agent=$root/console/agent
-fonts=$root/build/agent/fonts.bin
+font=$root/build/agent/font.bin
 work=$root/build/preview
 
-[ -f "$fonts" ] || { echo "$fonts is missing: run scripts/build-mochapayload.sh first" >&2; exit 1; }
+[ -f "$font" ] || { echo "$font is missing: run scripts/build-mochapayload.sh first" >&2; exit 1; }
 mkdir -p "$work"
 gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/demangle-test" "$agent/demangle-test.c" "$agent/demangle.c"
 "$work/demangle-test"
-gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/preview" "$agent/preview.c" "$agent/render.c" "$agent/demangle.c"
+gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/preview" "$agent/preview.c" "$agent/render.c" "$agent/truetype.c" "$agent/demangle.c"
 
 mode=()
 if [ "${1:-}" = --fault ] || [ "${1:-}" = --panic ]; then
@@ -27,7 +28,7 @@ for text in "$@"; do
     [ ${#mode[@]} = 0 ] || text=$work/empty.txt
     for size in "1920 1080" "1280 720" "854 480"; do
         set -- $size
-        "$work/preview" "${mode[@]}" "$fonts" "$text" "$1" "$2" "$work/out.ppm"
+        "$work/preview" "${mode[@]}" "$font" "$text" "$1" "$2" "$work/out.ppm"
         python3 -I "$agent/png.py" "$work/out.ppm" "$name-$2.png"
     done
 done

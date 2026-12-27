@@ -39,7 +39,7 @@ Corresponding source for every asset is this repository at the release tag, toge
 | zlib 1.3 | https://zlib.net, as packaged by devkitPro (`ppc-zlib`) | zlib License, Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler (terms in section 5.9) | `agent-installer.wuhb` |
 | Mozilla root certificate list | https://wiki.mozilla.org/CA, as packaged in the build system's CA bundle | MPL-2.0 (text in section 5.4) | the trusted roots compiled into `agent-installer.wuhb` |
 | libgcc | the arm-none-eabi toolchain | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | the IOSU payloads of MochaPayload (`-lgcc`) |
-| Spleen 8x16 and 16x32 bitmap fonts | https://github.com/fcambus/spleen at 2db6bed91a82b7dd193a513df21717161f5c0afc | BSD-2-Clause, Copyright (c) 2018-2026 Frederic Cambus (text in section 5) | glyph data compiled into the IOSU agent inside `00_mocha.rpx` |
+| Spleen 8x16 bitmap font | https://github.com/fcambus/spleen at 2db6bed91a82b7dd193a513df21717161f5c0afc | BSD-2-Clause, Copyright (c) 2018-2026 Frederic Cambus (text in section 5) | glyph data compiled into the IOSU agent inside `00_mocha.rpx` |
 | Rust `core` and `compiler_builtins` | the Rust toolchain's `rust-src` | `core`: MIT OR Apache-2.0. `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | the Rust part of the IOSU agent |
 
 The IOSU agent in `console/agent` and the other programs in `console/` are Cafe Debug's own code. The agent uses the socket and filesystem IPC layouts that MochaPayload's `ios_mcp` also uses; it contains no MochaPayload source.

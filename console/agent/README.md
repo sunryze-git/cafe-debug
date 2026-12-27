@@ -42,9 +42,10 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, makes `IOS_Panic` respect it, finds the threads that a fault or panic stopped in the kernel's thread table and reads their registers |
 | `block.h` | The crash text (up to 12 KiB) and parsed report shared by the screen and server threads |
 | `render.c`, `render.h` | The crash screen: parses the report and draws it into a 32-bit pixel canvas. Free of console calls, so it also runs on the PC (`preview.c`) |
+| `truetype.c`, `truetype.h` | Draws letters from the console's own font, `CafeStd.ttf`, which Cafe OS keeps in the memory it shares with every program (physical `0x18000000`). The agent holds no copy, and uses Spleen when the font is not there |
 | `demangle.c`, `demangle.h` | Readable names for Itanium and CodeWarrior C++ symbols, for the host builds |
 | `rust/` | A `no_std` Rust port of the demangler, built as a static library. The agent links it in place of `demangle.c` |
-| `fonts.py` | Converts the Spleen 8x16 and 16x32 BDF fonts into the fonts blob of `render.h` |
+| `font.py` | Converts the Spleen 8x16 BDF font into the `Font` of `render.h` |
 | `server.c`, `server.h` | The TCP server thread: frames, every request, the readable and writable range tables, thread scans, CPU idle times, and storage and log archive requests |
 | `protocol.h` | Frame layout, message types and status codes shared with `crates/protocol` |
 | `net.c`, `net.h` | Sockets through the ioctls of `/dev/socket` |
@@ -53,7 +54,7 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
 | `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash screen, crash LED and title switch log are off, and whether the IOSU fault screen is on |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |
-| `bin2h.cmake` | Turns a binary file into a C array, for the fonts and for embedding the agent |
+| `bin2h.cmake` | Turns a binary file into a C array, for the font and for embedding the agent |
 | `preview.c`, `png.py` | Host tool that renders the crash screen for saved log text (`scripts/preview-crash-screen.sh`) |
 | `*-test.c` | Host tests ([building.md](../../docs/building.md#host-tests-of-the-agent)) |
 
