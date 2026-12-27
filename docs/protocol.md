@@ -300,6 +300,43 @@ The optional `cpu-flusher` Aroma plugin writes them back every 100 ms.
 A core reports a nonzero status while its contexts cannot be read, for example briefly while the
 foreground application changes.
 
+## Remote control
+
+The optional `remote-control` Aroma plugin (`console/remote-control`, client in `crates/remote`) listens on
+TCP port 7972 of the console while a program runs. It is not part of the agent, but uses the same frames.
+It serves one client at a time and drops one that is silent for 30 seconds.
+
+| Request | Request payload | Reply | Reply payload |
+|---|---|---|---|
+| `0x20` Hello | none | `0xa0` | `u32` version (1), `u64` title ID, then since the program started: `u32` GamePad reads, `u32` TV frames, `u32` GamePad frames. Then the plugin's name in ASCII |
+| `0x21` Capture | `u32` screen (0 TV, 1 GamePad), `u32` how long to wait for a frame in ms (at most 10000) | `0xa1` | `u32` status, `u32` width, `u32` height, `u32` 1 if the values are linear light and need sRGB encoding, else 0 |
+| `0x22` CaptureRows | `u32` first row, `u32` count | `0xa2` | `u32` status, then on status 0 the rows, 3 bytes (red, green, blue) per pixel. The rows must fit one frame |
+| `0x23` Input | 1 to 256 steps of 24 bytes | `0xa3` | `u32` status, `u32` GamePad samples the program read with this input. Sent when the input has ended |
+
+`Capture` copies the next frame the program hands to the display and keeps it for `CaptureRows` until the
+next `Capture` or the end of the connection.
+
+Each input step is:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | duration in ms, at least 20. All steps together last at most 60000 |
+| 4 | 4 | buttons, as `VPADButtons` of wut. SYNC and the stick direction bits are refused |
+| 8 | 8 | left x, left y, right x, right y as `i16`, -32767 to 32767. Right and up are positive |
+| 16 | 4 | touch x (0 to 853) and y (0 to 479) as `u16` |
+| 20 | 4 | 1 to touch, else 0 |
+
+A step ends when its time is over and the program has read it at least once. Input ends early, and
+everything is released, when the client disconnects or sends anything else.
+
+| Reply | Status |
+|---|---|
+| Capture, CaptureRows | 0 success, 1 the program drew no frame in time, 2 no memory for the copy, 3 refused |
+| Input | 0 done, 1 refused, 2 ended because the program did not read the GamePad for 3 seconds, 3 the console gave no touch calibration |
+
+An unknown type, a wrong payload length and a bad header are answered as in [Bad requests](#bad-requests),
+but every bad header, also one with too long a payload, gets `Error` code 3 and ends the connection.
+
 ## Bad requests
 
 - A request with the wrong payload length for its type, a `ReadMemory`, `ReadSystemLog` or `ReadSd`

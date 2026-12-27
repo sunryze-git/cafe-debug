@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/protocol", "crates/report", "crates/logs", "crates/history", "crates/runner", "crates/mcp", "crates/cli", "crates/toolkit"]
+members = ["crates/protocol", "crates/report", "crates/logs", "crates/history", "crates/runner", "crates/remote", "crates/mcp", "crates/cli", "crates/toolkit"]
 exclude = ["console/agent/rust"]
 resolver = "3"
 

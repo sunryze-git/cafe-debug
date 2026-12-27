@@ -72,16 +72,18 @@ case $platform in
     sd-card)
         module=$build/mochapayload/00_mocha.rpx
         installer=$build/agent-installer/agent-installer.wuhb
-        plugin=$build/cpu-flusher/cpu-flusher.wps
+        plugins=("$build/cpu-flusher/cpu-flusher.wps" "$build/remote-control/remote-control.wps")
         documents=("$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md")
-        require "$module" "$installer" "$plugin" "${documents[@]}"
+        require "$module" "$installer" "${plugins[@]}" "${documents[@]}"
         rm -rf "$stage"
         for file in "${documents[@]}"; do
             place "$file" "$stage/$(basename "$file")"
         done
         place "$module" "$stage/wiiu/environments/aroma/modules/setup/00_mocha.rpx"
         place "$installer" "$stage/wiiu/apps/cafe-debug-agent-installer.wuhb"
-        place "$plugin" "$stage/optional/wiiu/environments/aroma/plugins/cpu-flusher.wps"
+        for file in "${plugins[@]}"; do
+            place "$file" "$stage/optional/wiiu/environments/aroma/plugins/$(basename "$file")"
+        done
         # The installer finds the module by this name in the latest release
         place "$module" "$out/cafe-debug-$version-00_mocha.rpx"
         place "$installer" "$out/cafe-debug-$version-agent-installer.wuhb"

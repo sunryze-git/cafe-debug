@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- MCP tools that let an agent see and use the running program: `screenshot` returns the TV or GamePad image,
+  and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input. They need the new
+  optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
+- `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

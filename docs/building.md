@@ -104,6 +104,7 @@ sums:
 | `build/agent-update/toolkit-install.wuhb`, `manifest.json` | The update package the desktop app installs |
 | `build/vwii-launch/vwii-launch.wuhb` | The Wii Mode launcher |
 | `build/cpu-flusher/cpu-flusher.wps` | The optional Aroma plugin for current CPU readings |
+| `build/remote-control/remote-control.wps` | The optional Aroma plugin for screenshots and GamePad input |
 
 It runs the scripts below, which can also be run on their own.
 
@@ -149,10 +150,10 @@ To use a package with a development build of the app, set `WIIU_AGENT_UPDATE_DIR
 next to the executable as `agent-update/`. A build run from the source tree also finds
 `build/agent-update`.
 
-### scripts/build-cpu-flusher.sh
+### scripts/build-plugins.sh
 
-Fetches and builds the pinned Wii U Plugin System (WUPS) into `build/deps`, then builds
-`console/cpu-flusher` into `build/cpu-flusher/cpu-flusher.wps`.
+Fetches and builds the pinned Wii U Plugin System (WUPS) and libmappedmemory into `build/deps`, then
+builds `console/cpu-flusher` and `console/remote-control` into `build/<plugin>/<plugin>.wps`.
 
 ### Other console programs
 
@@ -234,6 +235,24 @@ checks it as an invalid memory access report.
 `scripts/test-memory-target.py` is a test against a real console: it uploads `memory-target.wuhb` with
 the external `wiiload` tool, then compares agent reads with the known pattern. It needs a console and is
 not part of the host tests.
+
+## Host tests of the remote-control plugin
+
+These need the headers of WUPS and wut, so run `scripts/build-plugins.sh` first:
+
+```sh
+plugin=console/remote-control
+headers=(-Ibuild/deps/prefix/wups/include -idirafter "$DEVKITPRO/wut/include")
+gcc -std=gnu11 -O2 -Wall -Wextra "${headers[@]}" "$plugin/input-test.c" -o build/host-tests/input-test
+gcc -std=gnu99 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -Wl,--gc-sections "${headers[@]}" \
+    "$plugin/server-test.c" "$plugin/src/input.c" -pthread -o build/host-tests/remote-server-test
+build/host-tests/input-test
+build/host-tests/remote-server-test
+```
+
+`input-test.c` checks the limits of input steps and how they merge into GamePad samples.
+`server-test.c` checks the replies over a socket, and that input ends when the client disconnects. Taking
+a frame (`capture.c`) can only be tested on a console.
 
 ## Previewing the crash screen
 

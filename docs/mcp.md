@@ -1,7 +1,7 @@
 # MCP server
 
 `cafe-debug-mcp` lets AI agents (Claude Code, Cursor, and others) read crashes, memory and files on
-your console, and run programs on it. It speaks MCP over stdio.
+your console, run programs on it, and see and use what is on its screens. It speaks MCP over stdio.
 
 ## Setup
 
@@ -45,10 +45,33 @@ time, so disconnect the desktop app and stop `cafe-debug watch` first.
 | `bsp_pulse_led` | Set the notification LED for a while | LED |
 | `bsp_restore_led` | Put the LED back | LED |
 | `launch_program` | Upload and start a `.wuhb` or `.rpx` | starts a program |
+| `screenshot` | The next frame the program shows on the TV or the GamePad, as an image | |
+| `press_buttons` | Hold GamePad buttons together | GamePad input |
+| `move_stick` | Hold a stick in a position | GamePad input |
+| `touch` | Tap or drag on the GamePad's touch screen | GamePad input |
+| `input_sequence` | Run timed input steps on the console | GamePad input |
 | `run_program` | Like [`cafe-debug run`](cli.md#run): run and wait for a log line | starts a program |
 
 `launch_program` and `run_program` need Aroma's WIILOAD plugin. `run_program` also needs ports 7965
 and 4405 free on the PC.
+
+### Seeing and using a program
+
+`screenshot` and the input tools need the `remote-control` plugin
+([setup](install.md#remote-control)). They use their own connection, so the desktop app can stay
+connected.
+
+- Input is merged with the real GamePad, which keeps working. It works only in programs that read the
+  GamePad. A program that reads only a Wii Remote or a Pro Controller does not see it.
+- Each input tool returns once the program has read the input, with the number of GamePad samples that had
+  it. Input lasts at most 60 seconds, and ends when the connection closes.
+- A press lasts 100 ms unless `duration_ms` says otherwise. Every step reaches the program at least once,
+  however slowly it runs.
+- Touch positions are pixels of the 854x480 GamePad screen.
+- `home` reaches the program, but does not open the HOME Menu.
+- When input starts or leaves a program, the tool may say that the program ended. Wait a few seconds and take
+  a screenshot.
+- The HOME Menu and the crash screen can't be captured or used. `crash_report` has the crash's text.
 
 The server can't write memory, restart or power off the console. Use the CLI or the app for those.
 

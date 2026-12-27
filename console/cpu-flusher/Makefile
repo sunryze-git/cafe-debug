@@ -8,7 +8,7 @@ endif
 
 TOPDIR ?= $(CURDIR)
 
-# The toolkit's WUPS checkout is built into build/deps/prefix/wups by scripts/build-cpu-flusher.sh
+# The toolkit's WUPS checkout is built into build/deps/prefix/wups by scripts/build-plugins.sh
 WUPS_ROOT ?= $(CURDIR)/../../build/deps/prefix/wups
 
 include $(WUPS_ROOT)/share/wups_rules

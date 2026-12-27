@@ -40,7 +40,9 @@ stock module does still works.
 4. Optional: copy `optional/wiiu/environments/aroma/plugins/cpu-flusher.wps` to
    `wiiu/environments/aroma/plugins/`. Without it, CPU readings can be wrong when the running program
    is mostly idle.
-5. Put the card back and boot into Aroma.
+5. Optional: copy `remote-control.wps` from the same folder to `wiiu/environments/aroma/plugins/`, for
+   screenshots and GamePad input from the PC. See [Remote control](#remote-control).
+6. Put the card back and boot into Aroma.
 
 Instead of steps 2 and 3 you can install from the console: copy only
 `wiiu/apps/cafe-debug-agent-installer.wuhb` from the zip to the card (or send it with WIILOAD), and
@@ -58,6 +60,15 @@ Find the console's IP address in your router or in the console's internet settin
 
 The agent accepts one client at a time. Disconnect the app before you use the CLI or the MCP server,
 and the other way around.
+
+## Remote control
+
+The `remote-control` plugin lets the CLI and AI agents take screenshots and send GamePad input. After
+copying it to the card, turn it on once: open Aroma's plugin menu (L + D-pad Down + Minus), choose
+**Cafe Debug remote control** and set **Allow control from the network**. The setting is kept.
+
+It has no password. While it is on, anyone on your network can see your screens and press buttons, so turn
+it off when you don't need it, and never forward its port.
 
 ## Updating the agent
 
@@ -133,7 +144,7 @@ fork and will roll those back.
 
 1. Put your backed-up `00_mocha.rpx` back in `wiiu/environments/aroma/modules/setup/`. If you lost
    it, take the one from your Aroma release.
-2. Delete any `00_mocha.rpx.*.bak` files next to it, `cpu-flusher.wps` if you installed it, and
+2. Delete any `00_mocha.rpx.*.bak` files next to it, `cpu-flusher.wps` and `remote-control.wps` if you installed them, and
    `wiiu/cafe-debug/` if you created `agent.cfg`.
 3. On the PC, delete the program folder, `~/.local/share/cafe-debug` and `~/.config/cafe-debug`.
 
@@ -168,6 +179,7 @@ Uploads are also refused after a crash. Restart the console first.
 | Port | Direction | Used for |
 |---|---|---|
 | TCP 7970 | PC to console | The agent |
+| TCP 7972 | PC to console | The `remote-control` plugin |
 | TCP 4299 | PC to console | WIILOAD uploads |
 | UDP 4445 | PC to console | Asks the console to start sending its system log |
 | TCP 7965 | console to PC | System log |

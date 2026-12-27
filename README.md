@@ -42,6 +42,8 @@ IOSU stays running, so you can see what happened.
 - **SD card browser** with downloads, uploads, renames and deletes.
 - **Run and wait**: upload a `.wuhb` or `.rpx`, capture its logs, and stop when a marker shows up.
   It requires WIILOAD and suits hardware tests in CI.
+- **Remote control**: screenshots and GamePad input from the command line or an AI agent, with an optional
+  plugin.
 - **CPU monitor**, hardware readings and LED control.
 - **Restart** the console, even after a crash.
 

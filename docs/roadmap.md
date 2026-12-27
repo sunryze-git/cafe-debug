@@ -47,10 +47,10 @@ A PowerPC module would report through the app what IOSU cannot see on its own:
 
 ## Graphics, audio and input
 
-- Screenshots and video of the TV and GamePad images, and GX2 frame capture with a texture and shader
+- Video of the TV and GamePad images, screenshots of the HOME Menu and crash screens, and GX2 frame capture with a texture and shader
   viewer.
 - An AX voice list, DSP load, underrun reports and output capture.
-- An input viewer, and input injection and replay from the PC or a script.
+- An input viewer, input replay, and input for programs that read a Wii Remote or a Pro Controller.
 
 ## Files and storage
 
@@ -61,6 +61,6 @@ A PowerPC module would report through the app what IOSU cannot see on its own:
 
 - MCP tools for every function above, with permission tiers: read, change running state, change
   persistent state.
-- Screenshots and input in scripts and run-and-wait, for hardware tests in CI.
+- Screenshots and input in run-and-wait, for hardware tests in CI.
 - Running the same build in Cemu and on the console and comparing logs, screenshots and timing.
 - An audit log of every action that changed the console, with who asked for it.

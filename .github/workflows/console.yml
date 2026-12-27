@@ -51,7 +51,11 @@ jobs:
           gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
           gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
           gcc "${flags[@]}" "$agent/truetype-test.c" "$agent/truetype.c" -o "$out/truetype-test"
-          for test in server bsp led screen fault render demangle config truetype; do
+          plugin=console/remote-control
+          headers=(-Ibuild/deps/prefix/wups/include -idirafter "$DEVKITPRO/wut/include")
+          gcc "${flags[@]}" "${headers[@]}" "$plugin/input-test.c" -o "$out/input-test"
+          gcc "${flags[@]}" -std=gnu99 "${headers[@]}" "$plugin/server-test.c" "$plugin/src/input.c" -pthread -o "$out/remote-server-test"
+          for test in server bsp led screen fault render demangle config truetype input remote-server; do
             "$out/$test-test"
           done
 
@@ -66,3 +70,4 @@ jobs:
             build/agent-installer/agent-installer.wuhb
             build/vwii-launch/vwii-launch.wuhb
             build/cpu-flusher/cpu-flusher.wps
+            build/remote-control/remote-control.wps

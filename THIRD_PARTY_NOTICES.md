@@ -9,7 +9,7 @@ Contents: 1. How the licenses combine. 2. Console components. 3. Components of t
 Cafe Debug's own code is GPL-2.0-or-later. Several parts of the release assets include code that cannot be combined with GPL-2.0-only code, so those binaries are conveyed under the terms of the GNU General Public License version 3 (which the "or any later version" option permits). The reasons are the Free Software Foundation's own compatibility statements:
 
 - The Apache License 2.0 is "compatible with version 3 of the GNU GPL" but "not compatible with GPL version 2" (https://www.gnu.org/licenses/license-list.html#apache2). The desktop application links Apache-2.0-only crates (the GPUI framework and others, listed in section 3).
-- The GPL FAQ compatibility matrix (https://www.gnu.org/licenses/gpl-faq.html#AllCompatibility) says a GPLv2-only program may not use an LGPLv3 library, and that a GPLv2-or-later program may, with the combination under GPLv3. libmocha, libstroopwafel and libwups are LGPL-3.0.
+- The GPL FAQ compatibility matrix (https://www.gnu.org/licenses/gpl-faq.html#AllCompatibility) says a GPLv2-only program may not use an LGPLv3 library, and that a GPLv2-or-later program may, with the combination under GPLv3. libmocha, libstroopwafel, libwups and libmappedmemory are LGPL-3.0.
 - `wups/config.h` and `wups/hooks.h` of WiiUPluginSystem carry "GPL version 3 or (at your option) any later version" notices and are included by `wups.h`.
 
 | Release asset | Third-party code it contains | Conveyed under |
@@ -21,8 +21,9 @@ Cafe Debug's own code is GPL-2.0-or-later. Several parts of the release assets i
 | `cafe-debug-<version>-agent-installer.wuhb` (also in the SD card package) | wut, devkitPPC runtime libraries, curl, Mbed TLS, zlib, Mozilla's root certificate list | GPL-2.0-or-later |
 | `00_mocha.rpx` (SD card package) | MochaPayload fork, libmocha, libstroopwafel, wut, the IOSU agent with Spleen glyphs | GPL-3.0 |
 | `cpu-flusher.wps` (SD card package) | WiiUPluginSystem headers and libwups, wut | GPL-3.0 |
+| `remote-control.wps` (SD card package) | WiiUPluginSystem headers and libwups, libmappedmemory, wut | GPL-3.0 |
 
-Corresponding source for every asset is this repository at the release tag, together with the upstream revisions pinned in `scripts/build-mochapayload.sh` and `scripts/build-cpu-flusher.sh` and the Cargo dependency versions fixed in `Cargo.lock`.
+Corresponding source for every asset is this repository at the release tag, together with the upstream revisions pinned in `scripts/build-mochapayload.sh` and `scripts/build-plugins.sh` and the Cargo dependency versions fixed in `Cargo.lock`.
 
 ## 2. Console components
 
@@ -31,7 +32,8 @@ Corresponding source for every asset is this repository at the release tag, toge
 | MochaPayload, forked in `console/mochapayload` | https://github.com/wiiu-env/MochaPayload, imported at commit 383a334fc3e304d403dd69b994baaee3752c01dc ("20260419-100518"); alterations are listed in `console/mochapayload/TOOLKIT.md` | GNU GPL version 2 (`console/mochapayload/LICENSE`). Upstream's source files carry no GPL version notice. Most `ios_kernel` and `ios_mcp` files carry the zlib-style notice "Copyright (C) 2016 by Dimok", `elf_abi.h` the 3-clause BSD notice of Erik Theisen (both reproduced in section 5) | `00_mocha.rpx` |
 | libmocha | https://github.com/wiiu-env/libmocha at 50fefdf8307a875c63bdbdcf6c973779d4ddac92 | LGPL-3.0 (repository `LICENSE`; `disc_interface.c` and `disc_interface.h` carry the zlib-style notice of Dimok) | `00_mocha.rpx`; `utils.cpp` is compiled into `toolkit-install.wuhb` |
 | libstroopwafel | https://github.com/StroopwafelCFW/libstroopwafel at a516bef932edf91415f94b106df3002891530082 | LGPL-3.0 (repository `LICENSE`) | `00_mocha.rpx` |
-| WiiUPluginSystem (WUPS) | https://github.com/wiiu-env/WiiUPluginSystem at 0e26d9fd2d9db6c356c973a1a79000757802d883 | Repository `LICENSE` is LGPL-3.0 (libwups). `wups.h`, `wups/common.h`, `wups/function_patching.h` and `wups/meta.h` carry an MIT notice; `wups/config.h` and `wups/hooks.h` carry a GPL-3.0-or-later notice | `cpu-flusher.wps` |
+| WiiUPluginSystem (WUPS) | https://github.com/wiiu-env/WiiUPluginSystem at 0e26d9fd2d9db6c356c973a1a79000757802d883 | Repository `LICENSE` is LGPL-3.0 (libwups). `wups.h`, `wups/common.h`, `wups/function_patching.h` and `wups/meta.h` carry an MIT notice; `wups/config.h` and `wups/hooks.h` carry a GPL-3.0-or-later notice | `cpu-flusher.wps`, `remote-control.wps` |
+| libmappedmemory | https://github.com/wiiu-env/libmappedmemory at 8a2273bfa47d7c207bda81f3e823026c5be72f92 | LGPL-3.0 (repository `LICENSE`) | `remote-control.wps` |
 | wut | https://github.com/devkitPro/wut, as installed by devkitPro | zlib-style license (`LICENSE.txt`, text in section 5) | every console binary built with the PowerPC toolchain |
 | devkitPPC runtime libraries | https://devkitpro.org | libgcc and libstdc++: GPL-3.0-or-later with the GCC Runtime Library Exception 3.1. newlib: a collection of BSD-style licenses (COPYING.NEWLIB, section 5) | the PowerPC binaries and wuhb installers |
 | curl 8.7.1 | https://curl.se, as packaged by devkitPro (`wiiu-curl`) | curl license, Copyright (c) 1996 - 2024, Daniel Stenberg and contributors (text in section 5.15) | `agent-installer.wuhb` |
@@ -873,7 +875,7 @@ You should also get your employer (if you work as a programmer) or school, if an
 The GNU General Public License does not permit incorporating your program into proprietary programs. If your program is a subroutine library, you may consider it more useful to permit linking proprietary applications with the library. If this is what you want to do, use the GNU Lesser General Public License instead of this License. But first, please read <https://www.gnu.org/philosophy/why-not-lgpl.html>.
 ```
 
-### 5.2 GNU Lesser General Public License, version 3 (libmocha, libstroopwafel, libwups)
+### 5.2 GNU Lesser General Public License, version 3 (libmocha, libstroopwafel, libwups, libmappedmemory)
 
 ```text
 GNU LESSER GENERAL PUBLIC LICENSE

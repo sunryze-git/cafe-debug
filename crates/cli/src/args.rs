@@ -55,6 +55,13 @@ commands:
   bsp fan 0|1                    set the fan control (`fan_mode`). Which value is fast is not known
   launch PROGRAM [--timeout SECONDS]
                                  upload PROGRAM and report upload completion. Execution is not confirmed
+  screenshot tv|gamepad FILE     save what the program shows on a screen as a new PNG file. Needs the
+                                 remote-control Aroma plugin, as does input
+  input STEP...                  hold GamePad input, one step after the other. A step is what to hold,
+                                 joined by +, then : and a time in ms (default 100): a+b:200,
+                                 left=0,1:500 (stick, -1 to 1), touch=427,240 (GamePad pixels) or
+                                 wait:300. Buttons: a b x y up down left right l r zl zr plus minus
+                                 home stick_l stick_r tv
   watch                         stay connected and print each crash as it happens
   run PROGRAM --until TEXT --out DIR [options]
                                 launch PROGRAM with the built-in uploader; --until matches literal program-log
@@ -68,7 +75,7 @@ ADDR is a host or host:port, port {DEFAULT_PORT} by default. It defaults to $WII
 Numbers are decimal or 0x hexadecimal.")
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Command {
     Info,
     Regions,
@@ -95,6 +102,13 @@ pub enum Command {
     Launch {
         program: PathBuf,
         timeout: Duration,
+    },
+    Screenshot {
+        screen: remote::Screen,
+        file: PathBuf,
+    },
+    Input {
+        steps: Vec<remote::Step>,
     },
     Watch,
     Run(RunOptions),
@@ -158,7 +172,7 @@ pub struct CrashOptions {
     pub file: Option<PathBuf>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Options {
     pub console: String,
     pub command: Command,
@@ -274,12 +288,35 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("sd", rest) => parse_sd(rest),
         ("bsp", rest) => parse_bsp(rest),
         ("launch", rest) => parse_launch(rest),
+        ("screenshot", rest) => parse_screenshot(rest),
+        ("input", rest) => parse_input(rest),
         ("run", rest) => parse_run(rest),
         ("info" | "regions" | "led" | "restart" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
     }
+}
+
+fn parse_screenshot(arguments: &[String]) -> Result<Command, String> {
+    let [screen, file] = arguments else {
+        return Err("expected `screenshot tv FILE` or `screenshot gamepad FILE`".into());
+    };
+    let screen = remote::Screen::from_name(screen)
+        .ok_or_else(|| format!("unknown screen `{screen}`; use tv or gamepad"))?;
+    Ok(Command::Screenshot {
+        screen,
+        file: PathBuf::from(file),
+    })
+}
+
+fn parse_input(arguments: &[String]) -> Result<Command, String> {
+    let steps = arguments
+        .iter()
+        .map(|step| remote::parse_step(step))
+        .collect::<Result<Vec<_>, _>>()?;
+    remote::check(&steps)?;
+    Ok(Command::Input { steps })
 }
 
 fn parse_bsp(arguments: &[String]) -> Result<Command, String> {
@@ -753,6 +790,38 @@ mod tests {
         assert_eq!(console_target("wiiu.lan:99"), "wiiu.lan:99");
         assert_eq!(console_target("::1"), "[::1]:7970");
         assert_eq!(console_target("[::1]:5"), "[::1]:5");
+    }
+
+    #[test]
+    fn remote_control_commands_parse() {
+        assert_eq!(
+            parse_words("screenshot gamepad a.png", Some("c"))
+                .unwrap()
+                .command,
+            Command::Screenshot {
+                screen: remote::Screen::GamePad,
+                file: "a.png".into()
+            }
+        );
+        let Command::Input { steps } = parse_words("input a:200 wait left=0,-1", Some("c"))
+            .unwrap()
+            .command
+        else {
+            panic!("not an input command");
+        };
+        assert_eq!(steps.len(), 3);
+        assert_eq!((steps[0].duration_ms, steps[1].duration_ms), (200, 100));
+        assert_eq!(steps[2].left_stick, (0.0, -1.0));
+
+        for wrong in [
+            "screenshot",
+            "screenshot drc a.png",
+            "input",
+            "input a:5",
+            "input q",
+        ] {
+            assert!(parse_words(wrong, Some("c")).is_err(), "{wrong}");
+        }
     }
 
     #[test]

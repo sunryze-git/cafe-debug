@@ -885,6 +885,7 @@ version = "0.5.0"
 dependencies = [
  "logs",
  "protocol",
+ "remote",
  "report",
  "runner",
  "serde_json",
@@ -3272,8 +3273,10 @@ dependencies = [
 name = "mcp"
 version = "0.5.0"
 dependencies = [
+ "base64",
  "logs",
  "protocol",
+ "remote",
  "runner",
  "serde_json",
 ]
@@ -4634,6 +4637,14 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "remote"
+version = "0.5.0"
+dependencies = [
+ "png 0.18.1",
+ "protocol",
+]
 
 [[package]]
 name = "report"
