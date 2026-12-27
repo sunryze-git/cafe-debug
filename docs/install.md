@@ -41,7 +41,7 @@ stock module does still works.
    `wiiu/environments/aroma/plugins/`. Without it, CPU readings can be wrong when the running program
    is mostly idle.
 5. Optional: copy `remote-control.wps` from the same folder to `wiiu/environments/aroma/plugins/`, for
-   screenshots and GamePad input from the PC. See [Remote control](#remote-control).
+   screenshots, GamePad input and starting programs from the PC. See [Remote control](#remote-control).
 6. Put the card back and boot into Aroma.
 
 Instead of steps 2 and 3 you can install from the console: copy only
@@ -63,11 +63,11 @@ and the other way around.
 
 ## Remote control
 
-The `remote-control` plugin lets the CLI and AI agents take screenshots and send GamePad input. After
-copying it to the card, turn it on once: open Aroma's plugin menu (L + D-pad Down + Minus), choose
+The `remote-control` plugin lets the CLI and AI agents take screenshots and send GamePad input, and AI agents also list
+and start titles. After copying it to the card, turn it on once: open Aroma's plugin menu (L + D-pad Down + Minus), choose
 **Cafe Debug remote control** and set **Allow control from the network**. The setting is kept.
 
-It has no password. While it is on, anyone on your network can see your screens and press buttons, so turn
+It has no password. While it is on, anyone on your network can see your screens, press buttons and start programs, so turn
 it off when you don't need it, and never forward its port.
 
 ## Updating the agent

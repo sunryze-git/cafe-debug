@@ -51,7 +51,7 @@ CXXFLAGS += -DDEBUG -DVERBOSE_DEBUG -g
 CFLAGS += -DDEBUG -DVERBOSE_DEBUG -g
 endif
 
-LIBS	:= -lwups -lmappedmemory -lwut
+LIBS	:= -lwups -lmappedmemory -lrpxloader -lwut
 
 #-------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level

@@ -89,6 +89,33 @@ void VPADGetTPCalibratedPointEx (VPADChan channel, VPADTouchPadResolution resolu
 	out->y = calibrated ? (4000 - in->y) / 10 : 0;
 }
 
+static Title installed[20];
+static bool readable = true;
+static bool in_front = true;
+/* The HOME Menu opens after this many more looks at what is in front, or 0 for never */
+static uint32_t looks_until_covered;
+static uint64_t started_title = 1;
+static char started_path[PROGRAM_PATH_SIZE], running_path[PROGRAM_PATH_SIZE];
+
+bool titles_load (TitleList *list)
+{
+	*list = (TitleList) { installed, readable ? 20 : 0 };
+	return readable;
+}
+
+void titles_free (TitleList *list) { memset (list, 0, sizeof *list); }
+void title_name (uint64_t id, char out[TITLE_NAME_SIZE]) { snprintf (out, TITLE_NAME_SIZE, "Title %x", (unsigned) id); }
+void program_path (char path[PROGRAM_PATH_SIZE]) { strcpy (path, running_path); }
+bool program_in_front (void)
+{
+	bool now = in_front;
+	if (looks_until_covered && !--looks_until_covered)
+		in_front = false;
+	return now;
+}
+void title_start (uint64_t id) { started_title = id; }
+void program_start (const char *path) { strcpy (started_path, path); }
+
 static int32_t no_gamepad (VPADChan channel, VPADStatus *samples, uint32_t size, VPADReadError *error)
 {
 	(void) channel;
@@ -260,6 +287,105 @@ static void test_disconnect_releases (void)
 	CHECK (my_VPADRead (VPAD_CHAN_0, &sample, 1, &error) == 0 && error == VPAD_READ_INVALID_CONTROLLER);
 }
 
+static void test_program (void)
+{
+	connect_client ();
+	ask (REQUEST_PROGRAM, NULL, 0);
+	CHECK (receive (0xa4) == 8 + 1 + 14 + 1 && got[8] == 14 && !memcmp (got + 9, "Title 12345678", 14) && got[23] == 0);
+	CHECK (get_u32 (got + 4) == 1);
+	in_front = false;
+	ask (REQUEST_PROGRAM, NULL, 0);
+	CHECK (receive (0xa4) == 8 + 1 + 14 + 1 && get_u32 (got + 4) == 0);
+	in_front = true;
+	/* The next program's path does not count before it starts */
+	strcpy (running_path, "wiiu/apps/a.wuhb");
+	ask (REQUEST_PROGRAM, NULL, 0);
+	CHECK (receive (0xa4) == 8 + 1 + 14 + 1);
+	server_reset ();
+	ask (REQUEST_PROGRAM, NULL, 0);
+	CHECK (receive (0xa4) == 8 + 1 + 1 + 16 && got[8] == 0 && got[9] == 16 && !memcmp (got + 10, running_path, 16));
+	disconnect_client ();
+}
+
+static void test_titles (void)
+{
+	for (uint32_t i = 0; i < 20; i++)
+		installed[i] = (Title) { 0x0005000000000000 + i, i == 19 ? TITLE_KIND_WII : TITLE_KIND_GAME };
+	connect_client ();
+	ask_two (REQUEST_TITLES, 0, TITLES_PER_REPLY);
+	CHECK (receive (0xa5) == 12 + 16 * (13 + 7) && get_u32 (got) == TITLES_OK);
+	CHECK (get_u32 (got + 4) == 20 && get_u32 (got + 8) == 16);
+	ask_two (REQUEST_TITLES, 18, TITLES_PER_REPLY);
+	CHECK (receive (0xa5) == 12 + 2 * (13 + 8) && get_u32 (got + 8) == 2);
+	CHECK (get_u32 (got + 12) == 0x00050000 && get_u32 (got + 16) == 18 && got[24] == 8 && !memcmp (got + 25, "Title 12", 8));
+	CHECK (get_u32 (got + 12 + 21 + 8) == TITLE_KIND_WII);
+	ask_two (REQUEST_TITLES, UINT32_MAX, 1);
+	CHECK (receive (0xa5) == 12 && get_u32 (got) == TITLES_OK && get_u32 (got + 8) == 0);
+	ask_two (REQUEST_TITLES, 0, TITLES_PER_REPLY + 1);
+	CHECK (receive (0xa5) == 12 && get_u32 (got) == TITLES_REFUSED);
+	readable = false;
+	ask_two (REQUEST_TITLES, 0, 1);
+	CHECK (receive (0xa5) == 12 && get_u32 (got) == TITLES_UNREADABLE);
+	readable = true;
+	disconnect_client ();
+}
+
+static uint32_t start (uint32_t high, uint32_t low)
+{
+	started_title = 1;
+	ask_two (REQUEST_START_TITLE, high, low);
+	CHECK (receive (0xa6) == 4);
+	uint32_t status = get_u32 (got);
+	/* The title starts after the reply, and before the next one */
+	ask (REQUEST_HELLO, NULL, 0);
+	receive (0xa0);
+	return status;
+}
+
+static void test_starting (void)
+{
+	connect_client ();
+	CHECK (start (0x00050000, 3) == START_OK && started_title == 0x0005000000000003);
+	CHECK (start (0, 0) == START_OK && started_title == 0);
+	CHECK (start (0x00050000, 77) == START_NOT_INSTALLED && started_title == 1);
+	CHECK (start (0x00050000, 19) == START_WII && started_title == 1);
+	readable = false;
+	CHECK (start (0x00050000, 3) == START_UNREADABLE && started_title == 1);
+	readable = true;
+
+	/* A covered program would crash */
+	in_front = false;
+	CHECK (start (0x00050000, 3) == START_COVERED && started_title == 1);
+	CHECK (start (0, 0) == START_COVERED && started_title == 1);
+	ask (REQUEST_START_FILE, (const uint8_t *) "a.wuhb", 6);
+	CHECK (receive (0xa7) == 4 && get_u32 (got) == START_COVERED && !started_path[0]);
+	in_front = true;
+	/* The same when it is covered while the reply is sent */
+	looks_until_covered = 1;
+	CHECK (start (0, 0) == START_OK && started_title == 1);
+	in_front = true;
+	looks_until_covered = 1;
+	ask (REQUEST_START_FILE, (const uint8_t *) "a.wuhb", 6);
+	CHECK (receive (0xa7) == 4 && get_u32 (got) == START_OK);
+	ask (REQUEST_HELLO, NULL, 0);
+	receive (0xa0);
+	CHECK (!started_path[0]);
+	in_front = true;
+
+	static uint8_t path[PROGRAM_PATH_SIZE];
+	memset (path, 'a', sizeof path);
+	ask (REQUEST_START_FILE, path, sizeof path);
+	CHECK (receive (0xa7) == 4 && get_u32 (got) == START_REFUSED);
+	ask (REQUEST_START_FILE, NULL, 0);
+	CHECK (receive (0xa7) == 4 && get_u32 (got) == START_REFUSED);
+	ask (REQUEST_START_FILE, (const uint8_t *) "a\0b", 3);
+	CHECK (receive (0xa7) == 4 && get_u32 (got) == START_REFUSED && !started_path[0]);
+	ask (REQUEST_START_FILE, (const uint8_t *) "wiiu/apps/b.wuhb", 16);
+	CHECK (receive (0xa7) == 4 && get_u32 (got) == START_OK);
+	disconnect_client ();
+	CHECK (!strcmp (started_path, "wiiu/apps/b.wuhb"));
+}
+
 /* A program can end without server_stop, and its threads end with it. This memory stays, so the next program
  * must not take the old thread for its own. */
 static void test_starts_after_a_program_that_did_not_stop_it (void)
@@ -282,6 +408,9 @@ int main (void)
 	test_hello_and_errors ();
 	test_capture ();
 	test_input ();
+	test_program ();
+	test_titles ();
+	test_starting ();
 	test_disconnect_releases ();
 	test_starts_after_a_program_that_did_not_stop_it ();
 	puts ("server-test: ok");

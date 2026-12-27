@@ -21,8 +21,18 @@ const HELLO: u8 = 0x20;
 const CAPTURE: u8 = 0x21;
 const CAPTURE_ROWS: u8 = 0x22;
 const INPUT: u8 = 0x23;
+const PROGRAM: u8 = 0x24;
+const TITLES: u8 = 0x25;
+const START_TITLE: u8 = 0x26;
+const START_FILE: u8 = 0x27;
 const REPLY: u8 = 0x80;
 const ERROR: u8 = 0xff;
+const ERROR_UNKNOWN_TYPE: u32 = 1;
+const TITLES_PER_REPLY: u32 = 16;
+/// Far above what fits on a console
+const MAX_TITLES: u32 = 4096;
+/// The plugin reads each title's name from storage
+const TITLES_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -47,6 +57,33 @@ pub struct ProgramInfo {
     pub gamepad_reads: u32,
     pub tv_frames: u32,
     pub gamepad_frames: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    pub running_ms: u32,
+    /// False while the HOME Menu or a system message covers it
+    pub in_front: bool,
+    /// Empty for homebrew and when the console has no name for it
+    pub name: String,
+    /// Where homebrew is on the SD card, such as `wiiu/apps/a.wuhb`; empty for installed titles
+    pub sd_path: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleKind {
+    Game,
+    Demo,
+    System,
+    /// Runs in Wii mode, so it cannot be started from here
+    Wii,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Title {
+    pub id: u64,
+    pub kind: TitleKind,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +112,14 @@ pub enum Error {
         samples: u32,
     },
     NoCalibration,
+    /// The plugin predates the request
+    Unsupported,
+    TitlesUnreadable,
+    NotInstalled(u64),
+    WiiTitle(u64),
+    Covered,
+    /// The connection is open, but no answer came
+    Silent,
     /// The plugin closed the connection, as it does when the program ends
     Closed,
 }
@@ -102,11 +147,31 @@ impl fmt::Display for Error {
             Error::Refused => write!(f, "the remote-control plugin refused the request"),
             Error::NotRead { samples } => write!(
                 f,
-                "the program stopped reading the GamePad, so the input was ended after {samples} samples"
+                "the program stopped reading the GamePad, so the input was ended after {samples} samples. It may be loading, covered by a system screen, or never read the GamePad: console_status tells"
+            ),
+            Error::Silent => write!(
+                f,
+                "the remote-control plugin did not answer. It serves one client at a time, so another one may be using it, or the running program hangs or just ended. Wait a few seconds and try again"
+            ),
+            Error::Unsupported => write!(
+                f,
+                "the console's remote-control plugin is too old for this: install the one of this release"
+            ),
+            Error::TitlesUnreadable => write!(f, "the console could not list its titles"),
+            Error::NotInstalled(id) => {
+                write!(f, "no title {id:016x} that can be started is installed")
+            }
+            Error::WiiTitle(id) => write!(
+                f,
+                "{id:016x} runs in Wii mode, where the console cannot be reached, so it was not started"
+            ),
+            Error::Covered => write!(
+                f,
+                "the HOME Menu or a system message, such as an error, covers the running program, which cannot start anything then. A program that is closing is also covered for some seconds. Otherwise only a person at the console, or a restart, can close what covers it"
             ),
             Error::Closed => write!(
                 f,
-                "the program ended during the request, or the plugin was turned off. Input sent until then may have caused it, for example by starting or leaving a program. Wait a few seconds, then take a screenshot"
+                "the program ended during the request. An earlier start of another program or the input itself may have caused it. Wait a few seconds, then take a screenshot"
             ),
             Error::NoCalibration => {
                 write!(
@@ -258,6 +323,88 @@ impl Remote {
         }
     }
 
+    pub fn program(&mut self) -> Result<Program, Error> {
+        let reply = self.request(PROGRAM, Vec::new(), REPLY_TIMEOUT)?;
+        let running_ms = word(&reply, 0)?;
+        let in_front = word(&reply, 1)? != 0;
+        let mut rest = &reply[8..];
+        Ok(Program {
+            running_ms,
+            in_front,
+            name: one_line(&text(&mut rest)?),
+            sd_path: text(&mut rest)?,
+        })
+    }
+
+    /// Everything installed that a user could start, in the console's order
+    pub fn titles(&mut self) -> Result<Vec<Title>, Error> {
+        let mut titles = Vec::new();
+        loop {
+            let request = words(&[titles.len() as u32, TITLES_PER_REPLY]);
+            let reply = self.request(TITLES, request, TITLES_TIMEOUT)?;
+            match word(&reply, 0)? {
+                0 => {}
+                2 => return Err(Error::TitlesUnreadable),
+                _ => return Err(Error::Refused),
+            }
+
+            let (total, count) = (word(&reply, 1)?, word(&reply, 2)?);
+            if total > MAX_TITLES || count > TITLES_PER_REPLY {
+                return Err(Error::Reply("too many titles"));
+            }
+            if count == 0 && (titles.len() as u32) < total {
+                return Err(Error::Reply("titles are missing"));
+            }
+            let mut rest = &reply[12..];
+            for _ in 0..count {
+                let id = u64::from(word(rest, 0)?) << 32 | u64::from(word(rest, 1)?);
+                let kind = match word(rest, 2)? {
+                    0 => TitleKind::Game,
+                    1 => TitleKind::Demo,
+                    2 => TitleKind::System,
+                    3 => TitleKind::Wii,
+                    _ => return Err(Error::Reply("unknown kind of title")),
+                };
+                rest = &rest[12..];
+                let name = one_line(&text(&mut rest)?);
+                titles.push(Title { id, kind, name });
+            }
+            if titles.len() >= total as usize {
+                return Ok(titles);
+            }
+        }
+    }
+
+    /// Asks for `id`, or the Wii U Menu for `None`. The running program is still ending on return.
+    pub fn start_title(&mut self, id: Option<u64>) -> Result<(), Error> {
+        let id = id.unwrap_or(0);
+        let request = words(&[(id >> 32) as u32, id as u32]);
+        match word(&self.request(START_TITLE, request, REPLY_TIMEOUT)?, 0)? {
+            0 => Ok(()),
+            1 => Err(Error::NotInstalled(id)),
+            2 => Err(Error::WiiTitle(id)),
+            3 => Err(Error::TitlesUnreadable),
+            5 => Err(Error::Covered),
+            _ => Err(Error::Refused),
+        }
+    }
+
+    /// Asks for a program on the SD card, by its path from the card's root. The plugin does not check
+    /// that the file exists.
+    pub fn start_file(&mut self, sd_path: &str) -> Result<(), Error> {
+        let reply = self.request(START_FILE, sd_path.as_bytes().to_vec(), REPLY_TIMEOUT)?;
+        match word(&reply, 0)? {
+            0 => Ok(()),
+            5 => Err(Error::Covered),
+            _ => Err(Error::Refused),
+        }
+    }
+
+    /// Another handle to the connection. Shutting it down ends a request that is waiting.
+    pub fn stream(&self) -> std::io::Result<TcpStream> {
+        self.stream.try_clone()
+    }
+
     fn request(&mut self, kind: u8, payload: Vec<u8>, timeout: Duration) -> Result<Vec<u8>, Error> {
         self.stream.set_read_timeout(Some(timeout))?;
         Frame::new(kind, payload).write_to(&mut self.stream)?;
@@ -270,12 +417,20 @@ impl Remote {
             {
                 Error::Closed
             }
+            protocol::Error::Io(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                Error::Silent
+            }
             error => error.into(),
         })?;
         if reply.kind == kind | REPLY {
             Ok(reply.payload)
         } else if reply.kind == ERROR {
-            Err(Error::Refused)
+            Err(match word(&reply.payload, 0)? {
+                ERROR_UNKNOWN_TYPE => Error::Unsupported,
+                _ => Error::Refused,
+            })
         } else {
             Err(protocol::Error::UnexpectedMessage(reply.kind).into())
         }
@@ -294,6 +449,21 @@ fn word(payload: &[u8], index: usize) -> Result<u32, Error> {
         .get(index * 4..index * 4 + 4)
         .map(|bytes| u32::from_be_bytes(bytes.try_into().expect("four bytes")))
         .ok_or(Error::Reply("too short"))
+}
+
+/// Takes a length byte and that many bytes of text off the front
+fn text(rest: &mut &[u8]) -> Result<String, Error> {
+    let (&length, tail) = rest.split_first().ok_or(Error::Reply("too short"))?;
+    let (bytes, tail) = tail
+        .split_at_checked(length.into())
+        .ok_or(Error::Reply("too short"))?;
+    *rest = tail;
+    Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// Names of titles have line breaks
+fn one_line(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -414,6 +584,126 @@ mod tests {
         };
         let result = Remote::connect(&address).unwrap().input(&[step]);
         assert!(matches!(result, Err(Error::Closed)));
+    }
+
+    fn title(id: u32, kind: u32, name: &str) -> Vec<u8> {
+        let mut entry = words(&[0x50000, id, kind]);
+        entry.push(name.len() as u8);
+        entry.extend_from_slice(name.as_bytes());
+        entry
+    }
+
+    #[test]
+    fn titles_are_read_page_by_page() {
+        let page = |entries: &[Vec<u8>]| {
+            let mut reply = words(&[0, 3, entries.len() as u32]);
+            reply.extend(entries.concat());
+            reply
+        };
+        let (address, thread) = plugin(
+            VERSION,
+            vec![
+                page(&[title(1, 0, "One\nTwo"), title(2, 3, "")]),
+                page(&[title(3, 2, "Pok\u{e9}")]),
+                words(&[2, 0, 0]),
+                [words(&[0, 1, 1]), title(1, 0, "Cut")[..14].to_vec()].concat(),
+            ],
+        );
+        let mut remote = Remote::connect(&address).unwrap();
+        let titles = remote.titles().unwrap();
+        assert_eq!(titles.len(), 3);
+        assert_eq!(
+            (titles[0].id, titles[0].name.as_str()),
+            (0x5_0000_0000_0001, "One Two")
+        );
+        assert_eq!(
+            (titles[1].kind, titles[2].kind),
+            (TitleKind::Wii, TitleKind::System)
+        );
+        assert_eq!(titles[2].name, "Pok\u{e9}");
+        assert!(matches!(remote.titles(), Err(Error::TitlesUnreadable)));
+        assert!(matches!(remote.titles(), Err(Error::Reply(_))));
+        drop(remote);
+        assert_eq!(thread.join().unwrap()[2].payload, words(&[2, 16]));
+    }
+
+    #[test]
+    fn a_list_of_titles_that_does_not_add_up_is_an_error() {
+        let many = (0..17).map(|id| title(id, 0, "A")).collect::<Vec<_>>();
+        for reply in [
+            words(&[0, 3, 0]),
+            words(&[0, MAX_TITLES + 1, 0]),
+            [words(&[0, 17, 17]), many.concat()].concat(),
+        ] {
+            let (address, _thread) = plugin(VERSION, vec![reply]);
+            let result = Remote::connect(&address).unwrap().titles();
+            assert!(matches!(result, Err(Error::Reply(_))));
+        }
+        let (address, _thread) = plugin(VERSION, vec![words(&[0, 0, 0])]);
+        assert!(
+            Remote::connect(&address)
+                .unwrap()
+                .titles()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_program_is_named_or_has_a_path() {
+        let mut reply = words(&[1500, 1]);
+        reply.push(0);
+        reply.push(5);
+        reply.extend(b"a  .b");
+        let (address, _thread) = plugin(VERSION, vec![reply]);
+        let program = Remote::connect(&address).unwrap().program().unwrap();
+        assert_eq!((program.running_ms, program.in_front), (1500, true));
+        assert_eq!(
+            (program.name.as_str(), program.sd_path.as_str()),
+            ("", "a  .b")
+        );
+    }
+
+    #[test]
+    fn starting_says_why_it_was_refused() {
+        let replies = [0, 1, 2, 3, 5, 5].map(|status| words(&[status])).to_vec();
+        let (address, thread) = plugin(VERSION, replies);
+        let mut remote = Remote::connect(&address).unwrap();
+        let id = 0x5_0000_1234_5678;
+        remote.start_title(None).unwrap();
+        assert!(matches!(remote.start_title(Some(id)), Err(Error::NotInstalled(got)) if got == id));
+        assert!(matches!(
+            remote.start_title(Some(id)),
+            Err(Error::WiiTitle(_))
+        ));
+        assert!(matches!(
+            remote.start_title(Some(id)),
+            Err(Error::TitlesUnreadable)
+        ));
+        assert!(matches!(remote.start_title(None), Err(Error::Covered)));
+        assert!(matches!(remote.start_file("a"), Err(Error::Covered)));
+        drop(remote);
+        let requests = thread.join().unwrap();
+        assert_eq!(requests[1].payload, words(&[0, 0]));
+        assert_eq!(requests[2].payload, words(&[0x50000, 0x1234_5678]));
+    }
+
+    #[test]
+    fn an_old_plugin_is_named() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            for (kind, reply) in [
+                (HELLO | REPLY, words(&[VERSION, 0, 0, 0, 0, 0])),
+                (ERROR, words(&[ERROR_UNKNOWN_TYPE])),
+            ] {
+                Frame::read_from(&mut stream).unwrap();
+                Frame::new(kind, reply).write_to(&mut stream).unwrap();
+            }
+        });
+        let result = Remote::connect(&address).unwrap().titles();
+        assert!(matches!(result, Err(Error::Unsupported)));
     }
 
     #[test]

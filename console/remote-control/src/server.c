@@ -20,6 +20,7 @@
 
 #include "capture.h"
 #include "input.h"
+#include "titles.h"
 #include "wire.h"
 
 #define STACK_SIZE 0x4000
@@ -52,6 +53,9 @@ static OSSpinLock input_lock;
 static InputState input;
 static uint64_t last_real_ms;
 static volatile uint32_t pad_reads;
+static uint64_t program_start_ms;
+/* Read when the program starts: RPXLoader names the next one as soon as its start is asked for */
+static char sd_path[PROGRAM_PATH_SIZE];
 
 static uint64_t now_ms (void)
 {
@@ -262,6 +266,98 @@ static bool answer_input (int client, uint32_t length)
 	return send_reply (client, REQUEST_INPUT | REPLY_BIT, 8);
 }
 
+static uint8_t *put_text (uint8_t *out, const char *text)
+{
+	size_t length = strnlen (text, UINT8_MAX);
+	*out++ = length;
+	memcpy (out, text, length);
+	return out + length;
+}
+
+static bool answer_program (int client)
+{
+	static char name_text[TITLE_NAME_SIZE];
+	/* Homebrew runs inside a system program, whose name would mislead */
+	if (sd_path[0])
+		name_text[0] = 0;
+	else
+		title_name (OSGetTitleID (), name_text);
+	uint8_t *start = reply + FRAME_HEADER, *out = start;
+	put_u32 (out, now_ms () - program_start_ms);
+	put_u32 (out + 4, program_in_front ());
+	out = put_text (out + 8, name_text);
+	out = put_text (out, sd_path);
+	return send_reply (client, REQUEST_PROGRAM | REPLY_BIT, out - start);
+}
+
+static bool answer_titles (int client)
+{
+	static char name_text[TITLE_NAME_SIZE];
+	uint32_t first = get_u32 (request), limit = get_u32 (request + 4), count = 0;
+	uint8_t *start = reply + FRAME_HEADER, *out = start + 12;
+	uint32_t status = TITLES_REFUSED;
+	TitleList list = { 0 };
+	if (limit >= 1 && limit <= TITLES_PER_REPLY)
+		status = titles_load (&list) ? TITLES_OK : TITLES_UNREADABLE;
+	for (uint32_t i = first; i < list.count && count < limit && !stop; i++, count++) {
+		put_u32 (out, list.titles[i].id >> 32);
+		put_u32 (out + 4, list.titles[i].id);
+		put_u32 (out + 8, list.titles[i].kind);
+		title_name (list.titles[i].id, name_text);
+		out = put_text (out + 12, name_text);
+	}
+	put_u32 (start, status);
+	put_u32 (start + 4, list.count);
+	put_u32 (start + 8, count);
+	titles_free (&list);
+	return send_reply (client, REQUEST_TITLES | REPLY_BIT, out - start);
+}
+
+static uint32_t start_status (uint64_t id)
+{
+	TitleList list;
+	if (!program_in_front ())
+		return START_COVERED;
+	if (!id)
+		return START_OK;
+	if (!titles_load (&list))
+		return START_UNREADABLE;
+	uint32_t status = START_NOT_INSTALLED;
+	for (uint32_t i = 0; i < list.count; i++)
+		if (list.titles[i].id == id)
+			status = list.titles[i].kind == TITLE_KIND_WII ? START_WII : START_OK;
+	titles_free (&list);
+	return status;
+}
+
+/* The reply goes first: starting something ends the running program, and the connection with it */
+static bool answer_start_title (int client)
+{
+	uint64_t id = (uint64_t) get_u32 (request) << 32 | get_u32 (request + 4);
+	uint32_t status = start_status (id);
+	put_u32 (reply + FRAME_HEADER, status);
+	bool sent = send_reply (client, REQUEST_START_TITLE | REPLY_BIT, 4);
+	if (sent && status == START_OK && program_in_front ())
+		title_start (id);
+	return sent;
+}
+
+static bool answer_start_file (int client, uint32_t length)
+{
+	static char path[PROGRAM_PATH_SIZE];
+	bool valid = length > 0 && length < sizeof path && !memchr (request, 0, length);
+	bool in_front = program_in_front ();
+	put_u32 (reply + FRAME_HEADER, !valid ? START_REFUSED : in_front ? START_OK
+									 : START_COVERED);
+	bool sent = send_reply (client, REQUEST_START_FILE | REPLY_BIT, 4);
+	if (sent && valid && in_front && program_in_front ()) {
+		memcpy (path, request, length);
+		path[length] = 0;
+		program_start (path);
+	}
+	return sent;
+}
+
 /* False ends the connection */
 static bool answer (int client)
 {
@@ -280,6 +376,10 @@ static bool answer (int client)
 	case REQUEST_CAPTURE: return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : answer_capture (client);
 	case REQUEST_CAPTURE_ROWS: return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : answer_rows (client);
 	case REQUEST_INPUT: return answer_input (client, length);
+	case REQUEST_PROGRAM: return length ? send_error (client, ERROR_BAD_LENGTH) : answer_program (client);
+	case REQUEST_TITLES: return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : answer_titles (client);
+	case REQUEST_START_TITLE: return length != 8 ? send_error (client, ERROR_BAD_LENGTH) : answer_start_title (client);
+	case REQUEST_START_FILE: return answer_start_file (client, length);
 	default: return send_error (client, ERROR_UNKNOWN_TYPE);
 	}
 }
@@ -337,7 +437,8 @@ void server_start (void)
 	if (running)
 		return;
 	stop = false;
-	if (!OSCreateThread (&thread, serve, 0, NULL, stack + STACK_SIZE, STACK_SIZE, PRIORITY, OS_THREAD_ATTRIB_AFFINITY_ANY)) {
+	/* Core 2 is the only one that still runs a program's threads while the HOME Menu or a system message covers it */
+	if (!OSCreateThread (&thread, serve, 0, NULL, stack + STACK_SIZE, STACK_SIZE, PRIORITY, OS_THREAD_ATTRIB_AFFINITY_CPU2)) {
 		OSReport ("remote-control: cannot start the server thread\n");
 		return;
 	}
@@ -364,5 +465,7 @@ void server_reset (void)
 	input.active = false;
 	input.held = 0;
 	pad_reads = 0;
+	program_start_ms = now_ms ();
+	program_path (sd_path);
 	capture_reset ();
 }

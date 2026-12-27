@@ -312,6 +312,10 @@ It serves one client at a time and drops one that is silent for 30 seconds.
 | `0x21` Capture | `u32` screen (0 TV, 1 GamePad), `u32` how long to wait for a frame in ms (at most 10000) | `0xa1` | `u32` status, `u32` width, `u32` height, `u32` 1 if the values are linear light and need sRGB encoding, else 0 |
 | `0x22` CaptureRows | `u32` first row, `u32` count | `0xa2` | `u32` status, then on status 0 the rows, 3 bytes (red, green, blue) per pixel. The rows must fit one frame |
 | `0x23` Input | 1 to 256 steps of 24 bytes | `0xa3` | `u32` status, `u32` GamePad samples the program read with this input. Sent when the input has ended |
+| `0x24` Program | none | `0xa4` | `u32` how long the program has run in ms, `u32` 1 when it is in front or 0 when the HOME Menu or a system message covers it, its name, its path from the root of the SD card. The name is empty for homebrew, the path for anything else |
+| `0x25` Titles | `u32` first, `u32` limit (1 to 16) | `0xa5` | `u32` status, `u32` number of titles, `u32` count in this reply, then per title: `u64` ID, `u32` kind (0 game, 1 demo, 2 system, 3 Wii), name |
+| `0x26` StartTitle | `u64` title ID, or 0 for the Wii U Menu | `0xa6` | `u32` status |
+| `0x27` StartFile | a path from the root of the SD card, 1 to 255 bytes without a terminator | `0xa7` | `u32` status |
 
 `Capture` copies the next frame the program hands to the display and keeps it for `CaptureRows` until the
 next `Capture` or the end of the connection.
@@ -333,6 +337,18 @@ everything is released, when the client disconnects or sends anything else.
 |---|---|
 | Capture, CaptureRows | 0 success, 1 the program drew no frame in time, 2 no memory for the copy, 3 refused |
 | Input | 0 done, 1 refused, 2 ended because the program did not read the GamePad for 3 seconds, 3 the console gave no touch calibration |
+| Titles | 0 success, 1 refused limit, 2 the console could not list them |
+| StartTitle | 0 accepted, 1 no such title in Titles, 2 a Wii title, 3 the console could not list its titles, 5 the program is covered |
+| StartFile | 0 accepted, 4 refused length or a NUL in the path, 5 as for StartTitle |
+
+`Titles` leaves out what a user could not start, such as updates, add-on content, applets, account apps and the system updater. A program that the HOME Menu or a
+system message covers would crash when it starts another one, so the plugin refuses with status 5. Names are
+UTF-8, a `u8` length and that many bytes. Requests `0x24` to `0x27` came with version 0.2 of the plugin. An
+older one answers them with `Error` code 1.
+
+The plugin replies to `StartTitle` and `StartFile` before it asks the running program to exit, which then
+closes the connection. A client sees the new program when Program reports less time than has passed since
+the request. `StartFile` does not check that the file exists.
 
 An unknown type, a wrong payload length and a bad header are answered as in [Bad requests](#bad-requests),
 but every bad header, also one with too long a payload, gets `Error` code 3 and ends the connection.

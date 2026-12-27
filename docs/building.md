@@ -104,7 +104,7 @@ sums:
 | `build/agent-update/toolkit-install.wuhb`, `manifest.json` | The update package the desktop app installs |
 | `build/vwii-launch/vwii-launch.wuhb` | The Wii Mode launcher |
 | `build/cpu-flusher/cpu-flusher.wps` | The optional Aroma plugin for current CPU readings |
-| `build/remote-control/remote-control.wps` | The optional Aroma plugin for screenshots and GamePad input |
+| `build/remote-control/remote-control.wps` | The optional Aroma plugin for screenshots, GamePad input and starting programs |
 
 It runs the scripts below, which can also be run on their own.
 
@@ -252,7 +252,7 @@ build/host-tests/remote-server-test
 
 `input-test.c` checks the limits of input steps and how they merge into GamePad samples.
 `server-test.c` checks the replies over a socket, and that input ends when the client disconnects. Taking
-a frame (`capture.c`) can only be tested on a console.
+a frame (`capture.c`) and listing and starting titles (`titles.c`) can only be tested on a console.
 
 ## Previewing the crash screen
 

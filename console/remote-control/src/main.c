@@ -1,4 +1,5 @@
-/* Lets a PC see and use the running program: screenshots of the TV and the GamePad, and GamePad input.
+/* Lets a PC see and use the running program: screenshots of the TV and the GamePad, GamePad input, and starting
+ * another program.
  * Anyone on the network can connect, so it is off until it is turned on in Aroma's plugin menu. */
 #include <stdbool.h>
 
@@ -7,10 +8,11 @@
 #include <wups/config/WUPSConfigItemBoolean.h>
 
 #include "server.h"
+#include "titles.h"
 
 WUPS_PLUGIN_NAME ("Cafe Debug remote control");
-WUPS_PLUGIN_DESCRIPTION ("Screenshots and GamePad input for cafe-debug on the PC.");
-WUPS_PLUGIN_VERSION ("v0.1");
+WUPS_PLUGIN_DESCRIPTION ("Screenshots, GamePad input and starting programs for cafe-debug on the PC.");
+WUPS_PLUGIN_VERSION ("v0.2");
 WUPS_PLUGIN_AUTHOR ("sunryze");
 WUPS_PLUGIN_LICENSE ("GPL");
 
@@ -57,6 +59,7 @@ INITIALIZE_PLUGIN ()
 		OSReport ("remote-control: cannot add the settings\n");
 	if (WUPSStorageAPI_GetBool (NULL, ENABLED_KEY, &enabled) != WUPS_STORAGE_ERROR_SUCCESS)
 		enabled = false;
+	titles_init ();
 }
 
 ON_APPLICATION_START ()
