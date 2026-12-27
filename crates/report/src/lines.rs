@@ -5,8 +5,8 @@
 const UPTIME_LENGTH: usize = 13;
 
 pub struct Line<'a> {
-    /// `hh:mm:ss` of the prefix, without the milliseconds
-    pub uptime: Option<String>,
+    /// The original `hh;mm;ss;mmm` or `hh:mm:ss:mmm` prefix
+    pub uptime: Option<&'a str>,
     /// Without the prefix
     pub text: &'a str,
 }
@@ -45,7 +45,7 @@ fn strip_uptime(piece: &str) -> Line<'_> {
     };
 
     Line {
-        uptime: Some(piece[..8].replace(';', ":")),
+        uptime: Some(&piece[..UPTIME_LENGTH - 1]),
         text: &piece[skip..],
     }
 }
@@ -74,7 +74,8 @@ mod tests {
     #[test]
     fn a_prefix_is_removed_and_kept_as_uptime() {
         let lines = split("00;01;03;109: hello\n00:01:03:314: COS");
-        assert_eq!(lines[0].uptime.as_deref(), Some("00:01:03"));
+        assert_eq!(lines[0].uptime, Some("00;01;03;109"));
+        assert_eq!(lines[1].uptime, Some("00:01:03:314"));
         assert_eq!(lines[0].text, "hello");
         assert_eq!(lines[1].text, "COS");
     }
@@ -98,7 +99,7 @@ mod tests {
     fn a_prefix_alone_leaves_an_empty_line() {
         let lines = split("00;01;03;109: \nnext");
         assert_eq!(lines[0].text, "");
-        assert_eq!(lines[0].uptime.as_deref(), Some("00:01:03"));
+        assert_eq!(lines[0].uptime, Some("00;01;03;109"));
         assert_eq!(lines[1].text, "next");
     }
 

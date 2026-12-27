@@ -34,7 +34,7 @@ impl Report {
         };
 
         if let Some(marker) = marker {
-            report.uptime = lines[marker].uptime.clone().unwrap_or_default();
+            report.uptime = lines[marker].uptime.unwrap()[..8].replace(';', ":");
             report.crash_count = crash_count(&lines[marker..]);
         }
 
@@ -192,7 +192,7 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
     } else if line.starts_with("OSPanic") {
         report.kind = Kind::Abort;
         report.message = match previous_text(lines, index) {
-            Some(previous) if logged_with(lines, previous, index) => {
+            Some(previous) if panic_message(lines, previous, index) => {
                 clean(lines[previous].text.trim_end_matches(' '))
             }
             _ => panic_place(line),
@@ -200,22 +200,30 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
     }
 }
 
-/// Seconds since boot of the uptime prefix on or nearest above `index`
-fn uptime_seconds(lines: &[Line], index: usize) -> Option<u32> {
-    let uptime = lines[..=index]
-        .iter()
-        .rev()
-        .find_map(|line| line.uptime.as_deref())?;
-    uptime.split(':').try_fold(0, |total, part| {
+/// A prefix on its own line also timestamps the following text.
+fn uptime_millis(lines: &[Line], index: usize) -> Option<u32> {
+    let uptime = lines[..=index].iter().rev().find_map(|line| line.uptime)?;
+    let seconds = uptime[..8].split([';', ':']).try_fold(0, |total, part| {
         Some(total * 60 + part.parse::<u32>().ok()?)
-    })
+    })?;
+    Some(seconds * 1000 + uptime[9..].parse::<u32>().ok()?)
 }
 
-/// Whether the message line was logged together with the panic, as `Abort called.` is, rather than
-/// being an unrelated earlier log line
-fn logged_with(lines: &[Line], message: usize, panic: usize) -> bool {
-    match (uptime_seconds(lines, message), uptime_seconds(lines, panic)) {
-        (Some(message), Some(panic)) => panic.abs_diff(message) <= 1,
+fn panic_message(lines: &[Line], message: usize, panic: usize) -> bool {
+    let text = lines[message].text;
+    if NOISE_PREFIXES.iter().any(|prefix| text.starts_with(prefix))
+        || text.starts_with("ProcUI:")
+        || text.starts_with("MCP:")
+        || text.starts_with("AppPanic ")
+        || text.starts_with("--Proc")
+        || text.starts_with("OSPanic")
+        || is_core_cause(text)
+    {
+        return false;
+    }
+
+    match (uptime_millis(lines, message), uptime_millis(lines, panic)) {
+        (Some(message), Some(panic)) => panic.abs_diff(message) <= 1000,
         _ => true,
     }
 }
@@ -670,6 +678,39 @@ mod tests {
         assert_eq!((report.process, report.core), (2, 1));
         assert_eq!(report.program, "men");
         assert_eq!(report.place().unwrap().label(), ".text +0x99fd8");
+    }
+
+    #[test]
+    fn a_panic_ignores_system_messages_and_lines_more_than_a_second_old() {
+        for previous in [
+            "00;20;34;583: ProcUI: Releasing foreground",
+            "00;20;34;584: INFO: nn::ipc avoided busy close from pid = 21",
+            "00;20;33;001: Finished loading the course",
+        ] {
+            let text = stamped(&[
+                previous,
+                "00;20;34;584: OSPanic in \"seadAssertCafe.cpp\" at line 23 o",
+                "00;20;34;584: --Proc2-Core1--------- OSContext 0x100457E0 ----",
+            ]);
+            assert_eq!(
+                Report::parse(&text).detail(),
+                "OSPanic in seadAssertCafe.cpp at line 23",
+                "{previous}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_panic_keeps_a_message_just_before_the_minute_changed() {
+        let text = stamped(&[
+            "00;19;59;999: Assertion failed: heap != NULL",
+            "00;20;00;001: OSPanic in \"heap.cpp\" at line 23",
+            "00;20;00;001: --Proc2-Core1--------- OSContext 0x100457E0 ----",
+        ]);
+        assert_eq!(
+            Report::parse(&text).detail(),
+            "Assertion failed: heap != NULL"
+        );
     }
 
     #[test]

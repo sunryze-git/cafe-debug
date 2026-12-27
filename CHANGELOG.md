@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The crash screen now shows the source of an `OSPanic` even when the previous log entry ran
   straight into the panic's timestamp, as happened on a Wii U Menu assertion.
+- Crash reports no longer use nearby system messages such as `ProcUI:` as the panic message.
+  Both the crash screen and the PC check the full timestamp against the one-second cutoff.
 
 ## [0.5.0] - 2026-12-26
 

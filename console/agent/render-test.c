@@ -52,6 +52,12 @@ static int check_panic_messages (void)
 	snprintf (text, sizeof text, "%s%s", previous, assertion);
 	if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
 		return 1;
+	snprintf (text, sizeof text, "00;20;34;583: ProcUI: Releasing foreground\r%s", assertion);
+	if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
+		return 1;
+	snprintf (text, sizeof text, "00;20;33;001: Finished loading the course\r%s", assertion);
+	if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
+		return 1;
 	snprintf (text, sizeof text, "%s\r%s", previous, assertion);
 	return check_message (text, "OSPanic in seadAssertCafe.cpp at line 23") || check_message (abort_called, "Abort called.");
 }

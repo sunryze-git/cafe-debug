@@ -1050,16 +1050,20 @@ static int line_before (const char *text, uint32_t position, const char **line, 
 	return 0;
 }
 
-/* Seconds since boot of the uptime prefix on or nearest above the given text, or -1. */
-static int32_t uptime_seconds (const char *text, uint32_t position)
+/* Milliseconds since boot of the uptime prefix on or nearest above the given text, or -1. */
+static int32_t uptime_millis (const char *text, uint32_t position)
 {
 	uint32_t end = position;
 	for (;;) {
 		uint32_t start = line_start (text, end);
 		const char *l = text + start;
-		if (has_uptime (l, end - start))
-			return ((l[0] - '0') * 10 + l[1] - '0') * 3600 + ((l[3] - '0') * 10 + l[4] - '0') * 60
-			       + (l[6] - '0') * 10 + l[7] - '0';
+		if (has_uptime (l, end - start)) {
+			int32_t hours = (l[0] - '0') * 10 + l[1] - '0';
+			int32_t minutes = (l[3] - '0') * 10 + l[4] - '0';
+			int32_t seconds = (l[6] - '0') * 10 + l[7] - '0';
+			int32_t millis = (l[9] - '0') * 100 + (l[10] - '0') * 10 + l[11] - '0';
+			return ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis;
+		}
 		if (!start)
 			return -1;
 		end = start - 1;
@@ -1101,6 +1105,33 @@ static void panic_place (const char *line, uint32_t length, CrashReport *report)
 	copy (report->message, sizeof report->message, place, used);
 }
 
+static int is_cause (const char *line, uint32_t length)
+{
+	if (starts_with (line, length, "OSPanic"))
+		return 1;
+	if (!starts_with (line, length, "Core") || length < 6 || !is_digit (line[4]))
+		return 0;
+	uint32_t i = 4;
+	while (i < length && is_digit (line[i]))
+		i++;
+	return i < length && line[i] == ':';
+}
+
+static int is_noise (const char *line, uint32_t n)
+{
+	return starts_with (line, n, "KiCbl") || starts_with (line, n, "Pending") || starts_with (line, n, "INFO");
+}
+
+static int panic_message (const char *text, const char *line, uint32_t n, const char *panic)
+{
+	if (is_noise (line, n) || is_cause (line, n) || starts_with (line, n, "--Proc")
+	    || starts_with (line, n, "ProcUI:") || starts_with (line, n, "MCP:") || starts_with (line, n, "AppPanic "))
+		return 0;
+	int32_t before = uptime_millis (text, line - text);
+	int32_t now = uptime_millis (text, panic - text);
+	return before < 0 || now < 0 || (now - before <= 1000 && before - now <= 1000);
+}
+
 /* The kernel's line above the context: what kind of crash it is */
 static void parse_cause (const char *text, const char *line, uint32_t length, CrashReport *report)
 {
@@ -1124,30 +1155,13 @@ static void parse_cause (const char *text, const char *line, uint32_t length, Cr
 		const char *previous;
 		uint32_t previous_length;
 		report->kind = REPORT_ABORT;
-		/* The line above is the panic's message, like wut's "Abort called.", only if it was logged with
-		 * the panic; a sead assertion prints none, and the line above is then an unrelated older entry */
-		if (line_before (text, line - text, &previous, &previous_length)) {
-			int32_t message = uptime_seconds (text, previous - text);
-			int32_t panic = uptime_seconds (text, line - text);
-			if (message < 0 || panic < 0 || (panic - message <= 1 && message - panic <= 1)) {
-				copy (report->message, sizeof report->message, previous, previous_length);
-				return;
-			}
+		if (line_before (text, line - text, &previous, &previous_length)
+		    && panic_message (text, previous, previous_length, line)) {
+			copy (report->message, sizeof report->message, previous, previous_length);
+			return;
 		}
 		panic_place (line, length, report);
 	}
-}
-
-static int is_cause (const char *line, uint32_t length)
-{
-	if (starts_with (line, length, "OSPanic"))
-		return 1;
-	if (!starts_with (line, length, "Core") || length < 6 || !is_digit (line[4]))
-		return 0;
-	uint32_t i = 4;
-	while (i < length && is_digit (line[i]))
-		i++;
-	return i < length && line[i] == ':';
 }
 
 static void parse_context (const char *text, uint32_t context, uint32_t end, CrashReport *report)
@@ -1203,7 +1217,7 @@ static void parse_raw (const char *text, uint32_t end, CrashReport *report)
 	char lines[RAW_LINES][LINE_LENGTH];
 	while (count < RAW_LINES && line_before (text, position, &line, &n)) {
 		position = line - text;
-		if (starts_with (line, n, "KiCbl") || starts_with (line, n, "Pending") || starts_with (line, n, "INFO"))
+		if (is_noise (line, n))
 			continue;
 		copy (lines[count++], LINE_LENGTH, line, n);
 	}
