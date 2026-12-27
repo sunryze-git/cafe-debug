@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `crash_handler = off` in `wiiu/cafe-debug/agent.cfg` leaves PowerPC crashes to the console.
+  The agent still serves the PC and can show the log during title switches.
 - MCP tools that let an agent see and use the running program: `screenshot` returns the TV or GamePad image,
   and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input. They need the new
   optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.

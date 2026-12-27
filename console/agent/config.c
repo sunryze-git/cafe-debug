@@ -62,7 +62,8 @@ static uint32_t parse_line (const char *line, uint32_t length, uint32_t changed)
 	int on = switch_value (line + value, end - value);
 	const char *key = line + start;
 	uint32_t key_length = key_end - start;
-	uint32_t feature = equals (key, key_length, "crash_screen")        ? CONFIG_CRASH_SCREEN
+	uint32_t feature = equals (key, key_length, "crash_handler")       ? CONFIG_CRASH_HANDLER
+			   : equals (key, key_length, "crash_screen")      ? CONFIG_CRASH_SCREEN
 			   : equals (key, key_length, "crash_led")         ? CONFIG_CRASH_LED
 			   : equals (key, key_length, "title_switch_log")  ? CONFIG_TITLE_SWITCH_LOG
 			   : equals (key, key_length, "iosu_fault_screen") ? CONFIG_IOSU_FAULT_SCREEN
@@ -91,9 +92,10 @@ static void read_config (Fsa *fsa)
 	int handle;
 	if (fsa_open_file (fsa, FSA_SD_VOLUME CONFIG_PATH, "r", &handle))
 		return;
-	char *text = shared_alloc (CONFIG_MAX);
-	int length = text ? fsa_read_file (fsa, text, CONFIG_MAX, handle) : 0;
-	if (length > 0)
+	/* Never take a truncated value at the size limit for a valid setting. */
+	char *text = shared_alloc (CONFIG_MAX + 1);
+	int length = text ? fsa_read_file (fsa, text, CONFIG_MAX + 1, handle) : 0;
+	if (length > 0 && length <= CONFIG_MAX)
 		config_changed = config_parse (text, (uint32_t) length, config_changed);
 	if (text)
 		shared_free (text);

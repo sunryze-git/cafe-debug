@@ -550,6 +550,39 @@ static void show_fault (const volatile SyslogRing *ring, uint32_t context)
 	}
 }
 
+/* MCP normally panics when the PowerPC crashes. Only keep it running if we will handle the crash. */
+static const struct {
+	uint32_t address, original, patched;
+} panic_calls[] = {
+	{ 0x05034554, 0xf024fe94, 0x46c046c0 },
+	{ 0x05020414, 0x1c31f038, 0x1c3146c0 },
+	{ 0x05020418, 0xff33e7d2, 0x46c0e7d2 },
+};
+#define PANIC_CALLS (sizeof panic_calls / sizeof panic_calls[0])
+
+static void install_crash_handler (void)
+{
+	if (!config_enabled (CONFIG_CRASH_HANDLER))
+		return;
+	for (uint32_t i = 0; i < PANIC_CALLS; i++) {
+		uint32_t address = panic_calls[i].address;
+		if (kernel_command (KERNEL_READ32, address, 0, 0) != panic_calls[i].original) {
+			mcp_printf ("cafe-debug: unexpected code at %08x, MCP's panic calls stay\n", address);
+			return;
+		}
+	}
+	for (uint32_t i = 0; i < PANIC_CALLS; i++)
+		kernel_command (KERNEL_WRITE32, panic_calls[i].address, panic_calls[i].patched, 0);
+	for (uint32_t i = 0; i < PANIC_CALLS; i++) {
+		uint32_t address = panic_calls[i].address;
+		if (kernel_command (KERNEL_READ32, address, 0, 0) != panic_calls[i].patched) {
+			mcp_printf ("cafe-debug: the patch at %08x did not take\n", address);
+			return;
+		}
+	}
+	mcp_printf ("cafe-debug: MCP's panic calls patched\n");
+}
+
 static void watch (const volatile SyslogRing *ring, uint32_t seen);
 
 __attribute__ ((section (".text.entry"))) int run (void)
@@ -558,10 +591,13 @@ __attribute__ ((section (".text.entry"))) int run (void)
 		*word = 0;
 	const volatile SyslogRing *ring = *ACTIVE_SYSLOG;
 	uint32_t seen = ring->write_offset;
-	start_server ();
-	start_led ();
+	/* Let MochaPayload continue booting while /dev/fsa comes up. */
 	agent_ready = 1;
 	flush_dcache (&agent_ready, sizeof agent_ready);
+	config_load ();
+	start_server ();
+	start_led ();
+	install_crash_handler ();
 	watch (ring, seen);
 	return 0;
 }
@@ -582,7 +618,7 @@ static void watch (const volatile SyslogRing *ring, uint32_t seen)
 			continue;
 		}
 		seen = now;
-		if (!crashed)
+		if (!crashed || !config_enabled (CONFIG_CRASH_HANDLER))
 			continue;
 		silence_audio ();
 		mcp_usleep (SETTLE_US);

@@ -13,8 +13,8 @@ upstream file starts with a comment that names its change.
 - `source/ios_kernel/source/kernel_patches.c`: `KERNEL_WRITE32` stores a 4-byte aligned address with one 32-bit
   store instead of `kernel_memcpy`, which copies byte by byte.
 - `source/toolkit.cpp`, `source/toolkit.h` (new): `InstallToolkit()` sets `SetPanicBehavior(1)`, writes the
-  agent (`console/agent/`) to `TOOLKIT_TEXT_START`, starts it as an IOSU thread and, once it reports ready, patches
-  MCP's panic calls.
+  agent (`console/agent/`) to `TOOLKIT_TEXT_START`, starts it as an IOSU thread and waits for it to report
+  ready. The agent now handles MCP's panic calls after it reads `crash_handler` from the SD card.
 - `source/main.cpp`: calls `InstallToolkit()` after the ioctl that starts the MCP thread, not in
   `StartMCPThreadIfMochaAlreadyRunning`.
 

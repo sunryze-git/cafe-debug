@@ -129,9 +129,14 @@ static void event (char c)
 	events[n] = c;
 }
 
+static uint32_t mcp_code[PANIC_CALLS];
+
 static uint32_t *kernel_word (uint32_t address)
 {
 	assert (address % 4 == 0);
+	for (uint32_t i = 0; i < PANIC_CALLS; i++)
+		if (address == panic_calls[i].address)
+			return &mcp_code[i];
 	uint32_t offset = address - THREAD_TABLE;
 	if (address >= THREAD_TABLE && offset < sizeof threads)
 		return &threads[offset / CONTEXT_SIZE][offset % CONTEXT_SIZE / 4];
@@ -469,7 +474,7 @@ static void setting_off (void)
 	assert (!kernel_calls && mask == PANIC_MASK_DEFAULT && !messages && !events[0] && code[0][0] == HOOK_LOAD);
 	assert (longest_sleep == POLL_US);
 
-	/* The server thread reads agent.cfg some seconds after the start */
+	/* Start watching as soon as the option is set. */
 	run_for (SHOWN_US, 2 * POLL_US, setting_on);
 	assert (!strcmp (events, "BHADD"));
 }
@@ -797,6 +802,30 @@ static void crash_and_count (void)
 	at_time = print_count;
 }
 
+static void crash_handler (void)
+{
+	reset (0);
+	for (uint32_t i = 0; i < PANIC_CALLS; i++)
+		mcp_code[i] = panic_calls[i].original;
+	config_changed = CONFIG_CRASH_HANDLER;
+	install_crash_handler ();
+	assert (!kernel_calls);
+
+	/* Leave PowerPC crashes to MCP, even with the crash screen and LED settings on. */
+	uint32_t revision = text_revision;
+	run_for (4 * SETTLE_US, 0, crash_powerpc);
+	assert (!kernel_calls && !events[0] && !crash_number && !bsp_reads && text_revision == revision);
+
+	config_changed = 0;
+	mcp_code[PANIC_CALLS - 1] = 0;
+	install_crash_handler ();
+	assert (mcp_code[0] == panic_calls[0].original && !mcp_code[PANIC_CALLS - 1]);
+	mcp_code[PANIC_CALLS - 1] = panic_calls[PANIC_CALLS - 1].original;
+	install_crash_handler ();
+	for (uint32_t i = 0; i < PANIC_CALLS; i++)
+		assert (mcp_code[i] == panic_calls[i].patched);
+}
+
 static void during_other_work (void)
 {
 	/* A title switch's log screen ends at once, long before its own time is up */
@@ -832,6 +861,7 @@ static void during_other_work (void)
 
 int main (void)
 {
+	crash_handler ();
 	setting_off ();
 	no_fault ();
 	one_fault ();
