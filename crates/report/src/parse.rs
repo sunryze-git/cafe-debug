@@ -13,11 +13,6 @@ impl Report {
     /// Parses syslog text that holds MCP's "COS encountered unrecoverable error" and may go on after it
     pub fn parse(text: &str) -> Report {
         let lines = lines::split(text);
-        let marker = lines
-            .iter()
-            .rposition(|line| line.uptime.is_some() && line.text.contains(MARKER));
-        let end = marker.unwrap_or(lines.len());
-
         let mut report = Report {
             kind: Kind::Fatal,
             address: 0,
@@ -33,20 +28,31 @@ impl Report {
             log: Vec::new(),
         };
 
-        if let Some(marker) = marker {
-            report.uptime = lines[marker].uptime.unwrap()[..8].replace(';', ":");
-            report.crash_count = crash_count(&lines[marker..]);
+        // A log can contain several reports. Only the lines between the last two
+        // markers can hold the latest crash's cause, context and stack.
+        let mut markers = lines.iter().enumerate().rev().filter_map(|(index, line)| {
+            let uptime = line.uptime?;
+            let text = line.text.strip_prefix("MCP: ").unwrap_or(line.text);
+            text.starts_with(MARKER).then_some((index, uptime))
+        });
+        let mut end = lines.len();
+        if let Some((marker, uptime)) = markers.next() {
+            report.uptime = uptime[..8].replace(';', ":");
+            report.crash_count = crash_count(&lines[marker + 1..]);
+            end = marker;
         }
+        let start = markers.next().map_or(0, |(marker, _)| marker + 1);
+        let lines = &lines[start..end];
 
-        match lines[..end]
+        match lines
             .iter()
             .rposition(|line| line.text.starts_with("--Proc"))
         {
             Some(context) => {
-                parse_context(&lines, context, end, &mut report);
+                parse_context(lines, context, &mut report);
                 report.program = program_name(&report);
             }
-            None => report.log = log_lines(&lines[..end]),
+            None => report.log = log_lines(lines),
         }
 
         report
@@ -107,7 +113,7 @@ fn after<'a>(text: &'a str, needle: &str) -> Option<&'a str> {
 /// MCP prints the count a few seconds after the marker; the last one counts
 fn crash_count(lines: &[Line]) -> Option<u32> {
     lines.iter().rev().find_map(|line| {
-        let rest = after(line.text, CRASH_COUNT_PREFIX)?;
+        let rest = line.text.strip_prefix(CRASH_COUNT_PREFIX)?;
         let digits = rest
             .find(|c: char| !c.is_ascii_digit())
             .unwrap_or(rest.len());
@@ -129,7 +135,7 @@ fn cause_before_context(lines: &[Line], before: usize) -> Option<usize> {
 
     for index in (0..before).rev() {
         let text = lines[index].text.trim_end_matches(' ');
-        if text.starts_with("--Proc") || text.contains(MARKER) {
+        if text.starts_with("--Proc") {
             break;
         }
 
@@ -169,6 +175,7 @@ fn log_lines(lines: &[Line]) -> Vec<String> {
         .rev()
         .map(|line| line.text.trim_end_matches(' '))
         .filter(|text| !text.is_empty())
+        .filter(|text| !text.starts_with(CRASH_COUNT_PREFIX))
         .filter(|text| !NOISE_PREFIXES.iter().any(|prefix| text.starts_with(prefix)))
         .take(LOG_LINES)
         .map(clean)
@@ -364,7 +371,7 @@ fn parse_stack_line(text: &str, first: bool, report: &mut Report) {
     report.frames.push(frame);
 }
 
-fn parse_context(lines: &[Line], context: usize, end: usize, report: &mut Report) {
+fn parse_context(lines: &[Line], context: usize, report: &mut Report) {
     match cause_before_context(lines, context) {
         Some(cause) => parse_cause(lines, cause, report),
         None => report.kind = Kind::Exception,
@@ -373,7 +380,7 @@ fn parse_context(lines: &[Line], context: usize, end: usize, report: &mut Report
     let mut in_stack = false;
     let mut stack_lines = 0;
 
-    for (index, line) in lines.iter().enumerate().take(end).skip(context) {
+    for (index, line) in lines.iter().enumerate().skip(context) {
         let text = line.text;
         let is_register_line =
             text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit());
@@ -381,10 +388,7 @@ fn parse_context(lines: &[Line], context: usize, end: usize, report: &mut Report
         if text.starts_with("--Proc") {
             parse_thread(text, report);
         } else if text.starts_with("SRR0") {
-            let next = lines
-                .get(index + 1)
-                .filter(|_| index + 1 < end)
-                .map(|next| next.text);
+            let next = lines.get(index + 1).map(|next| next.text);
             parse_crash_site(text, next, report);
         } else if is_register_line {
             parse_registers(text, report);
@@ -761,6 +765,52 @@ mod tests {
         assert_eq!(report.frames[0].function, "SceneObject::tick");
         assert_eq!(report.frames[0].symbol, "tick__11SceneObjectFv");
         assert_eq!(report.frames[0].label(), "SceneObject::tick +0x4");
+    }
+
+    #[test]
+    fn a_second_fatal_error_without_context_does_not_reuse_the_first_crash() {
+        let first = crash_text(MEMORY_CAUSE, "0x0C000284 safe|main+0x198", &STACK);
+        let text = stamped(&[
+            &first,
+            "00:00:52:315: MCP: life time number of fatal errors - 286",
+            "00;10;41;012: FS: media error",
+            "00:10:42:044: COS encountered unrecoverable error...",
+            "00:10:47:049: MCP: life time number of fatal errors - 287",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Fatal);
+        assert_eq!(report.log, ["FS: media error"]);
+        assert_eq!(report.uptime, "00:10:42");
+        assert_eq!(report.crash_count, Some(287));
+        assert!(report.frames.is_empty());
+        assert!(report.registers.is_none());
+    }
+
+    #[test]
+    fn a_previous_fatal_error_is_not_a_panic_message() {
+        let text = stamped(&[
+            "00:20:34:001: COS encountered unrecoverable error...",
+            "00;20;34;584: OSPanic in \"seadAssertCafe.cpp\" at line 23 o",
+            "00;20;34;584: --Proc2-Core1--------- OSContext 0x100457E0 ----",
+            "00:20:35:020: COS encountered unrecoverable error...",
+        ]);
+        assert_eq!(
+            Report::parse(&text).detail(),
+            "OSPanic in seadAssertCafe.cpp at line 23"
+        );
+    }
+
+    #[test]
+    fn messages_quoting_mcp_do_not_change_the_crash_time_or_count() {
+        let text = stamped(&[
+            "00:00:47:314: COS encountered unrecoverable error...",
+            "00:00:52:315: MCP: life time number of fatal errors - 286",
+            "00;00;53;400: INFO: last error: COS encountered unrecoverable error...",
+            "00;00;53;401: INFO: previous MCP: life time number of fatal errors - 285",
+        ]);
+        let report = Report::parse(&text);
+        assert_eq!(report.uptime, "00:00:47");
+        assert_eq!(report.crash_count, Some(286));
     }
 
     #[test]

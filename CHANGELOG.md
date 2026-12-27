@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   straight into the panic's timestamp, as happened on a Wii U Menu assertion.
 - Crash reports no longer use nearby system messages such as `ProcUI:` as the panic message.
   Both the crash screen and the PC check the full timestamp against the one-second cutoff.
+- When the system log contains several crashes, PC reports keep the latest crash separate
+  from earlier contexts and messages. Log lines quoting MCP no longer change its time or count.
 
 ## [0.5.0] - 2026-12-26
 
