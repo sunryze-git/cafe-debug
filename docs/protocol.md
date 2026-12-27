@@ -34,7 +34,7 @@ length followed by that many bytes, with no terminator.
 | `0x01` Hello | none | `0x81` | `u16` protocol version, `u16` 0, then the agent's name in ASCII |
 | `0x02` ReadMemory | `u32` address, `u32` length (at most `0x10000`) | `0x82` | `u32` status (0 read, 1 refused), then on status 0 exactly `length` bytes |
 | `0x03` CrashReport | none | `0x83` | `u32` crash number since the agent started (0: none yet), then the system log text the agent saved for it (at most 12 KiB) |
-| `0x04` Restart | none | `0x84` | none. The agent then closes the connection and restarts the console with `IOS_Shutdown(1)` |
+| `0x04` Restart | none | `0x84` | none. The agent then closes the connection and restarts the console: MCP suspends IOSU's services first, and `IOS_Shutdown(1)` ends it if that has not worked after 15 seconds |
 | `0x05` ListSystemLogs | none | `0x85` | `u32` status, `u32` count, then per file: `u32` size, the 8-byte created and 8-byte modified words of the directory entry, and the name. At most 256 files |
 | `0x06` ReadSystemLog | `u32` offset, `u32` length (at most `0x10000`), name | `0x86` | `u32` status, then on status 0 the bytes read, fewer than asked at the end of the file |
 | `0x07` MemoryRegions | none | `0x87` | `u32` count, then per range: `u32` start, `u32` end (exclusive), `u32` read method (0 kernel read32, 1 MCP loads) |
@@ -44,7 +44,7 @@ length followed by that many bytes, with no terminator.
 | `0x0b` ReadBsp | `u32` attribute ID | `0x8b` | `i32` BSP status; on status 0, the attribute's bytes (exactly its catalog size) |
 | `0x0c` PulseLed | `u32` LED byte (`0x00` to `0x3f`), `u32` duration in ms (100 to 5000, or 0 to hold until restored) | `0x8c` | `i32` status, `u32` ticket (0 unless status is 0) |
 | `0x0d` BspLedStatus | none | `0x8d` | `u32` ticket, `u32` state, `i32` last error, `u32` requested byte, `u32` original byte, `u32` requested duration in ms |
-| `0x0e` PowerOff | none | `0x8e` | none. The agent then closes the connection and turns the console off with `IOS_Shutdown(0)` |
+| `0x0e` PowerOff | none | `0x8e` | none. The agent then closes the connection and turns the console off, in the same way as Restart |
 | `0x0f` CpuTimes | none | `0x8f` | `u32` count (3), then per core 20 bytes: `u32` status, `u64` idle ticks, `u64` idle start time |
 | `0x10` RestoreLed | `u32` ticket | `0x90` | `i32` status: 0 when the ticket's queued or active preview will restore the original byte, `-1004` otherwise |
 | `0x11` WriteMemory | `u32` address (4-byte aligned), `u32` length (4 to 64, a multiple of 4), then exactly that many bytes | `0x91` | `u32` status (0 written, 1 refused), then on status 0 the bytes read back after the write |

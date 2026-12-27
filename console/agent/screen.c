@@ -122,6 +122,7 @@ static void silence_audio (void)
 Block block;
 volatile uint32_t crash_number;
 volatile uint32_t text_revision;
+volatile uint32_t shutdown_request;
 /* Only the screen thread uses these: the transition screen's text is done with before a crash is parsed */
 static union {
 	CrashReport report;
@@ -335,13 +336,18 @@ static void shut_down (uint32_t reboot)
 	shutdown_ios (reboot);
 }
 
-/* Waits one poll, then after a crash turns the console off for POWER or restarts it for EJECT, once MCP
- * has stored the crash's logs */
+/* Waits one poll, then turns the console off or restarts it if the PC asked for that, or after a crash for POWER
+ * or EJECT. After a crash, MCP stores its logs first. */
 static void poll (const volatile SyslogRing *ring)
 {
 	wait_poll ();
+	uint32_t asked = shutdown_request;
+	if (asked && !crash_number)
+		shut_down (asked - 1);
 	if (!crash_number)
 		return;
+	if (asked)
+		pressed (asked - 1);
 	read_buttons (ring);
 	if (press != NO_PRESS && (stored || since_crash_us >= STORE_WAIT_US))
 		shut_down (press);
@@ -418,14 +424,14 @@ static int splash_canvas (uint32_t offset, Canvas *canvas)
 
 /* Draws the syslog's newest lines over root's splash on each head that shows it, at most every
  * REDRAW_STEPS steps and only when something changed, until no head shows it after one did, a crash
- * or an IOSU fault starts, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
+ * or an IOSU fault starts, the PC asks to end IOSU, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
 static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
 {
 	uint32_t drawn_heads = 0, drawn_at = 0, since_draw = REDRAW_STEPS;
 	for (uint32_t step = 0; step < TRANSITION_STEPS; step++, since_draw++) {
 		Canvas canvases[2];
 		uint32_t heads = splash_canvas (0, &canvases[0]) | splash_canvas (D2_OFFSET, &canvases[1]) << 1;
-		if ((drawn_heads && !heads) || fault_seen ())
+		if ((drawn_heads && !heads) || shutdown_request || fault_seen ())
 			break;
 		uint32_t now = ring->write_offset;
 		if (now != seen) {

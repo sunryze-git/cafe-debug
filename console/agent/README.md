@@ -87,6 +87,8 @@ reset (otherwise both keep repeating their last few milliseconds of sound), pars
 it. The display controllers are reached through Latte's indirect GPU register access with MochaPayload's
 kernel commands. It then increments `crash_number`, which the server and LED threads watch.
 
+### Turning the console off
+
 After a crash, one press of POWER turns the console off and one press of EJECT restarts it, since Cafe OS is no
 longer there to do it. Every 250 ms the thread
 reads SMC's `SystemEventFlag` through BSP and looks for the power (0x40) and eject (0x20) button bits, and
@@ -117,6 +119,10 @@ would wait for that process. In those 15 seconds the thread only answers for the
 the hardware to MCP.
 The request is made on a fourth thread, started for it, since MCP's functions wait without a limit for a lock and for room in
 the worker's queue.
+
+The `Restart` and `PowerOff` requests of the PC take the same way, also without a crash: the server thread sets
+`shutdown_request`, and the screen thread acts on it at its next poll. Should that thread be stuck, the server calls
+`IOS_Shutdown` after 40 seconds.
 
 ### IOSU faults
 

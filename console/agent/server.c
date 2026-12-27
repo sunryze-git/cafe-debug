@@ -18,6 +18,8 @@
 #define POLL_US 10000
 #define RETRY_US 1000000
 #define RESTART_DELAY_US 200000
+/* More than the screen thread waits for MCP to store a crash's logs and then for a clean end */
+#define SHUTDOWN_LIMIT_US 40000000
 #define REWRITE_WAIT_US 1000
 #define CHUNK_SIZE 0x1000
 #define CACHE_LINE 32
@@ -1141,6 +1143,7 @@ static int handle_read_system_log (int client, const uint8_t *payload, uint32_t 
 	return result;
 }
 
+/* The screen thread ends IOSU cleanly, as for POWER and EJECT. This thread does it only if that one is stuck. */
 static int handle_power (int client, uint32_t reboot)
 {
 	uint8_t reply = reboot ? REPLY_RESTART : REPLY_POWERING_OFF;
@@ -1149,6 +1152,8 @@ static int handle_power (int client, uint32_t reboot)
 	mcp_usleep (RESTART_DELAY_US);
 	net_close (client);
 	net_close (listener);
+	shutdown_request = 1 + reboot;
+	mcp_usleep (SHUTDOWN_LIMIT_US);
 	shutdown_ios (reboot);
 	return -1;
 }

@@ -294,6 +294,7 @@ static void reset (void)
 	flag = 0;
 	bsp_status = 0;
 	transitions_enabled = 1;
+	shutdown_request = 0;
 	transition_holds = enable_calls = request_result = thread_error = thread_stuck = start_error = replies = 0;
 	powerpc_crashed = 1;
 	hold_suspend = held_suspend = 0;
@@ -320,6 +321,39 @@ static void press_stored (uint8_t button)
 	append ("MCP: Finished storing current logs\n");
 	flag = button;
 	poll (&ring);
+}
+
+/* The PC's requests, before a crash and after one */
+static void asked_by_the_pc (void)
+{
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		reset ();
+		crash_number = 0;
+		polls (4);
+		assert (!requests[0] && !shutdowns);
+		shutdown_request = 1 + reboot;
+		poll (&ring);
+		assert (!strcmp (requests, reboot ? "R" : "O"));
+		assert (shutdowns == 1 && shutdown_type == reboot && shutdown_at - requested_at == 15000000);
+
+		/* MCP stores a crash's logs first, as for the buttons */
+		crash ();
+		shutdown_request = 1 + reboot;
+		polls (4);
+		assert (!requests[0] && !shutdowns);
+		append ("MCP: Finished storing current logs\n");
+		poll (&ring);
+		assert (!strcmp (requests, reboot ? "R" : "O") && shutdowns == 1 && shutdown_type == reboot);
+	}
+
+	/* A title switch's log screen does not hold it up */
+	reset ();
+	crash_number = 0;
+	shutdown_request = 1;
+	sleeps = 0;
+	show_transition (&ring, ring.write_offset);
+	assert (!sleeps);
+	shutdown_request = 0;
 }
 
 static void clean_shutdowns (void)
@@ -514,6 +548,7 @@ int main (void)
 	assert (shutdown_type == 1);
 
 	clean_shutdowns ();
+	asked_by_the_pc ();
 
 	/* The copied text goes back past the ring's start once it has wrapped, and never into what was not written */
 	char copied[CAPACITY];

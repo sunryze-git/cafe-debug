@@ -230,4 +230,5 @@ Shows whether the crash LED (blinking blue/red after a crash) is running, and an
 cafe-debug restart
 ```
 
-Restarts the console. Works after a crash too.
+Restarts the console, after IOSU has finished writing to storage. Works after a crash too. If IOSU does not finish
+within 15 seconds, the console restarts anyway.

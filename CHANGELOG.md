@@ -74,6 +74,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `cafe-debug restart` and the desktop app's restart and power off let IOSU finish writing to storage first. They
+  cut the console off at once, so each restart also left a false crash in the console's log archive.
 - The desktop app opened History on Sessions when it was last closed on Crashes or Console archive,
   while the page switch showed the saved page.
 - `scripts/build-mochapayload.sh` builds on Linux distributions whose programs load through `/lib64`,
