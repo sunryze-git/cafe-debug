@@ -29,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   message or the next timestamped entry as the crashed program.
 - A print beginning with a hex digit, such as `FS:`, can no longer extend the PC report's
   32-bit crash address.
+- Both parsers ignore file system and input manager messages before a panic. PC reports also
+  skip register dumps and quoted faults and retain a cause interrupted by an `INFO:` line.
 
 ## [0.5.0] - 2026-12-26
 

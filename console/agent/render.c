@@ -1125,7 +1125,8 @@ static int is_noise (const char *line, uint32_t n)
 static int panic_message (const char *text, const char *line, uint32_t n, const char *panic)
 {
 	if (is_noise (line, n) || is_cause (line, n) || starts_with (line, n, "--Proc")
-	    || starts_with (line, n, "ProcUI:") || starts_with (line, n, "MCP:") || starts_with (line, n, "AppPanic "))
+	    || starts_with (line, n, "ProcUI:") || starts_with (line, n, "MCP:") || starts_with (line, n, "FSA:")
+	    || starts_with (line, n, "FS:") || starts_with (line, n, "IM:") || starts_with (line, n, "AppPanic "))
 		return 0;
 	int32_t before = uptime_millis (text, line - text);
 	int32_t now = uptime_millis (text, panic - text);

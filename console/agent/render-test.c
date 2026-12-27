@@ -47,19 +47,20 @@ static int check_panic_messages (void)
 		"00;20;34;584: --Proc2-Core1--------- OSContext 0x100457E0 --------------------\r"
 		"AppPanic 0x00060000 OSPanic in \"D:/home/Cafe/.../seadAssertCafe.cpp\" at line 23 o\r";
 	/* In the Wii U Menu log the two entries arrived without a line break. */
-	static const char previous[] = "00;19;52;429: ProcUI: Received Acquire Foreground message";
-	char text[sizeof previous + sizeof assertion];
-	snprintf (text, sizeof text, "%s%s", previous, assertion);
-	if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
-		return 1;
-	snprintf (text, sizeof text, "00;20;34;583: ProcUI: Releasing foreground\r%s", assertion);
-	if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
-		return 1;
-	snprintf (text, sizeof text, "00;20;33;001: Finished loading the course\r%s", assertion);
-	if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
-		return 1;
-	snprintf (text, sizeof text, "%s\r%s", previous, assertion);
-	return check_message (text, "OSPanic in seadAssertCafe.cpp at line 23") || check_message (abort_called, "Abort called.");
+	static const char *const previous[] = {
+		"00;19;52;429: ProcUI: Received Acquire Foreground message",
+		"00;19;52;429: ProcUI: Received Acquire Foreground message\r",
+		"00;20;34;583: ProcUI: Releasing foreground\r",
+		"00;20;34;583: FSA: Data buffer is not aligned\r",
+		"00;20;33;001: Finished loading the course\r",
+	};
+	for (uint32_t i = 0; i < sizeof previous / sizeof previous[0]; i++) {
+		char text[sizeof assertion + LINE_LENGTH];
+		snprintf (text, sizeof text, "%s%s", previous[i], assertion);
+		if (check_message (text, "OSPanic in seadAssertCafe.cpp at line 23"))
+			return 1;
+	}
+	return check_message (abort_called, "Abort called.");
 }
 
 /* The log screen with a font whose every glyph is a full block: each pixel is written, the newest line

@@ -6,6 +6,8 @@ use crate::report::{Frame, Kind, Report};
 
 const MARKER: &str = "COS encountered unrecoverable";
 const CRASH_COUNT_PREFIX: &str = "MCP: life time number of fatal errors - ";
+const INVALID_ACCESS: &str = "invalid access of 0x";
+const ILLEGAL_INSTRUCTION: &str = "Illegal instruction/operation at or around 0x";
 const LOG_LINES: usize = 12;
 const NOISE_PREFIXES: [&str; 3] = ["KiCbl", "Pending", "INFO"];
 
@@ -160,8 +162,8 @@ fn cause_before_context(lines: &[Line], before: usize, core: u32) -> Option<usiz
             return Some(index);
         }
 
-        if examined == 1 && source.is_none() && !is_diagnostic(text) {
-            nearest = Some(index);
+        if !is_noise(text) {
+            nearest.get_or_insert(index);
         }
 
         if examined == 16 {
@@ -169,7 +171,10 @@ fn cause_before_context(lines: &[Line], before: usize, core: u32) -> Option<usiz
         }
     }
 
-    nearest
+    nearest.filter(|&index| {
+        let text = lines[index].text;
+        cause_core(text).is_none() && !is_diagnostic(text)
+    })
 }
 
 fn cause_core(text: &str) -> Option<u32> {
@@ -177,15 +182,34 @@ fn cause_core(text: &str) -> Option<u32> {
     core.parse().ok()
 }
 
-fn is_diagnostic(text: &str) -> bool {
+fn is_register_line(text: &str) -> bool {
+    text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn is_noise(text: &str) -> bool {
     NOISE_PREFIXES.iter().any(|prefix| text.starts_with(prefix))
-        || text.starts_with("ProcUI:")
-        || text.starts_with("MCP:")
-        || text.starts_with("AppPanic ")
-        || text.starts_with("--Proc")
-        || text.starts_with("SRR0 ")
-        || text.starts_with("Address:")
+}
+
+fn is_diagnostic(text: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "ProcUI:",
+        "MCP:",
+        "FSA:",
+        "FS:",
+        "IM:",
+        "AppPanic ",
+        "--Proc",
+        "--Stack Trace",
+        "SRR0 ",
+        "SRR1 ",
+        "Address:",
+    ];
+    is_noise(text)
+        || PREFIXES.iter().any(|prefix| text.starts_with(prefix))
+        || is_register_line(text)
         || (text.starts_with("0x") && text.contains(": "))
+        || text.contains(INVALID_ACCESS)
+        || text.contains(ILLEGAL_INSTRUCTION)
 }
 
 fn log_lines(lines: &[Line]) -> Vec<String> {
@@ -195,7 +219,7 @@ fn log_lines(lines: &[Line]) -> Vec<String> {
         .map(|line| line.text.trim_end_matches(' '))
         .filter(|text| !text.is_empty())
         .filter(|text| !text.starts_with(CRASH_COUNT_PREFIX))
-        .filter(|text| !NOISE_PREFIXES.iter().any(|prefix| text.starts_with(prefix)))
+        .filter(|text| !is_noise(text))
         .take(LOG_LINES)
         .map(clean)
         .collect();
@@ -218,12 +242,10 @@ fn parse_cause(lines: &[Line], index: usize, report: &mut Report) {
             _ => panic_place(line),
         };
     } else if cause_core(line).is_some() {
-        if let Some(address) = fault_address(line, "invalid access of 0x") {
+        if let Some(address) = fault_address(line, INVALID_ACCESS) {
             report.kind = Kind::Memory;
             report.address = address;
-        } else if let Some(address) =
-            fault_address(line, "Illegal instruction/operation at or around 0x")
-        {
+        } else if let Some(address) = fault_address(line, ILLEGAL_INSTRUCTION) {
             report.kind = Kind::Illegal;
             report.address = address;
         }
@@ -427,16 +449,13 @@ fn parse_context(lines: &[Line], context: usize, report: &mut Report) {
 
     for (index, line) in lines.iter().enumerate().skip(context + 1) {
         let text = line.text;
-        let is_register_line =
-            text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit());
-
         if text.starts_with("SRR0") {
             let next = lines
                 .get(index + 1)
                 .filter(|next| next.uptime.is_none())
                 .map(|next| next.text);
             parse_crash_site(text, next, report);
-        } else if is_register_line {
+        } else if is_register_line(text) {
             parse_registers(text, report);
         } else if text.starts_with("Address:") {
             in_stack = true;
@@ -599,6 +618,10 @@ mod tests {
             "00;00;47;099: Core2: Illegal instruction/operation at or around 0x0C000C18 (from SRR0)",
             "00;00;47;099: ProcUI: Received Acquire Foreground message",
             "00;00;47;099: INFO: nn::ipc avoided busy close from pid = 21",
+            "00;00;47;099: FSA: *WARNING!* Data buffer is not aligned",
+            "00;00;47;099: SRR1  = 0x0000D072",
+            "00;00;47;099: r31  = 0x1052ccb0 (           0)",
+            "00;00;47;099: --Stack Trace--------------------------",
             "00;00;47;099: 0x1052ccb0:   0x1052ccd8    0x0c000284 safe|main+0x198",
             "00;00;47;099: AppPanic 0x00060000 \nOSPanic in \"OSFatal.c\" at line 103 on thread = 0x12414420.",
         ] {
@@ -613,6 +636,16 @@ mod tests {
             assert_eq!(report.kind, Kind::Exception, "{previous}");
             assert_eq!(report.detail(), "", "{previous}");
         }
+    }
+
+    #[test]
+    fn an_interleaved_info_line_does_not_hide_the_kernel_diagnostic() {
+        let text = stamped(&[
+            "00;00;47;099: Current thread diagnostics",
+            "00;00;47;100: INFO: nn::ipc avoided busy close from pid = 21",
+            "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
+        ]);
+        assert_eq!(Report::parse(&text).detail(), "Current thread diagnostics");
     }
 
     #[test]
@@ -643,7 +676,9 @@ mod tests {
             "00;00;47;099: Last exception: Core1: Instruction at 0x01032314 (from SRR0) invalid access of 0xE2800000",
             "00;00;47;100: --Proc15-Core1--------- OSContext 0x100457E0 ----",
         ]);
-        assert_eq!(Report::parse(&text).kind, Kind::Exception);
+        let report = Report::parse(&text);
+        assert_eq!(report.kind, Kind::Exception);
+        assert_eq!(report.detail(), "");
     }
 
     #[test]
@@ -857,6 +892,7 @@ mod tests {
         for previous in [
             "00;20;34;583: ProcUI: Releasing foreground",
             "00;20;34;584: INFO: nn::ipc avoided busy close from pid = 21",
+            "00;20;34;584: FSA: *WARNING!* Data buffer is not aligned",
             "00;20;33;001: Finished loading the course",
         ] {
             let text = stamped(&[
