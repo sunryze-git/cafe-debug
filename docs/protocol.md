@@ -55,6 +55,7 @@ length followed by that many bytes, with no terminator.
 | `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
 | `0x18` ResetDrh | `u32` mode: 1 release, 3 hold, 4 reset | `0x98` | `i32` status (see [DRH reset](#drh-reset)) |
 | `0x19` SetFanMode | `u32` value, 0 or 1 | `0x99` | `i32` status (see [Fan control](#fan-control)) |
+| `0x1a` DisplayHeads | none | `0x9a` | for the TV's display controller and then the GamePad's, 7 `u32` registers (see [Display](#display)) |
 
 Type `0x17` was DisplayTrace in 0.3.0 and 0.4.0 and is not reused.
 
@@ -123,6 +124,16 @@ then invalidates the lines and reads the range back into the reply. The PowerPC'
 touched, so a PowerPC core can keep using a stale cached copy of the line until it is evicted. The
 read-back shows what IOSU sees, not proof that the program sees the new bytes. The client refuses a
 write of the wrong shape before sending it.
+
+### Display
+
+`DisplayHeads` returns GRPH_ENABLE, GRPH_CONTROL, GRPH_SWAP_CONTROL, GRPH_PRIMARY_SURFACE_ADDRESS, GRPH_PITCH,
+GRPH_X_END and GRPH_Y_END of each display controller, as the hardware holds them. They say which buffer is on
+the screen, whoever drew it: a program, the HOME Menu, a loading splash or the crash screen. The PC reads the
+buffer with `ReadMemory`, undoes the GPU's tiling and orders the channels (`crates/protocol/src/display.rs`).
+The agent closes the connection without a reply when one of its threads was stopped while it used the registers.
+
+Reading takes longer than a frame lasts, so a moving picture can mix parts of several frames.
 
 ### Finding threads
 

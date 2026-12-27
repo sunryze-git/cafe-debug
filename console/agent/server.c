@@ -434,6 +434,19 @@ static int handle_memory_regions (int client)
 	return 0;
 }
 
+static int handle_display_heads (int client)
+{
+	uint32_t heads[2][HEAD_REGISTERS];
+	uint8_t reply[sizeof heads];
+	if (!display_heads (heads))
+		return -1;
+	for (uint32_t i = 0; i < 2 * HEAD_REGISTERS; i++)
+		put_u32 (reply + 4 * i, heads[i / HEAD_REGISTERS][i % HEAD_REGISTERS]);
+	if (send_header (client, REPLY_DISPLAY_HEADS, sizeof reply) < 0)
+		return -1;
+	return net_send_all (client, reply, sizeof reply);
+}
+
 static int handle_cpu_times (int client)
 {
 	uint8_t reply[CPU_CORES * CPU_CORE_REPLY];
@@ -1190,6 +1203,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return handle_read_system_log (client, payload, length);
 	case REQUEST_MEMORY_REGIONS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_memory_regions (client);
+	case REQUEST_DISPLAY_HEADS:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_display_heads (client);
 	case REQUEST_LED_STATUS:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_led_status (client);
 	case REQUEST_READ_BSP:

@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::display::{DisplayHead, HEAD_SIZE};
 use crate::error::Error;
 use crate::frame::Frame;
 
@@ -40,6 +41,7 @@ pub mod kind {
     pub const MAKE_SD_DIRECTORY: u8 = 0x16;
     pub const RESET_DRH: u8 = 0x18;
     pub const SET_FAN_MODE: u8 = 0x19;
+    pub const DISPLAY_HEADS: u8 = 0x1a;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -64,6 +66,7 @@ pub mod kind {
     pub const MAKE_SD_DIRECTORY_REPLY: u8 = 0x96;
     pub const RESET_DRH_REPLY: u8 = 0x98;
     pub const SET_FAN_MODE_REPLY: u8 = 0x99;
+    pub const DISPLAY_HEADS_REPLY: u8 = 0x9a;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -434,6 +437,8 @@ pub enum Request {
         mode: u32,
     },
     CpuTimes,
+    /// What the TV's and the GamePad's display controllers show
+    DisplayHeads,
     /// Whole words into the PowerPC application area, at most `MAX_WRITE` bytes
     WriteMemory {
         address: u32,
@@ -591,6 +596,7 @@ pub enum Message {
     FanMode { status: i32 },
     BspLedStatus(BspLedStatus),
     CpuTimes([CpuCoreTime; CPU_CORES]),
+    DisplayHeads([DisplayHead; 2]),
     WriteMemory(WriteResult),
     FindThreads(ThreadScan),
     Crash { number: u32 },
@@ -847,6 +853,7 @@ impl Request {
                 Frame::new(kind::SET_FAN_MODE, mode.to_be_bytes().to_vec())
             }
             Request::CpuTimes => Frame::new(kind::CPU_TIMES, Vec::new()),
+            Request::DisplayHeads => Frame::new(kind::DISPLAY_HEADS, Vec::new()),
             Request::WriteMemory { address, bytes } => {
                 let mut payload = address.to_be_bytes().to_vec();
                 payload.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -955,6 +962,7 @@ impl Request {
                 mode: word(&frame.payload),
             }),
             (kind::CPU_TIMES, 0) => Ok(Request::CpuTimes),
+            (kind::DISPLAY_HEADS, 0) => Ok(Request::DisplayHeads),
             (kind::WRITE_MEMORY, length)
                 if length >= 8 && word(&frame.payload[4..]) as usize == length - 8 =>
             {
@@ -1008,6 +1016,7 @@ impl Request {
                 | kind::LED_STATUS
                 | kind::POWER_OFF
                 | kind::CPU_TIMES
+                | kind::DISPLAY_HEADS
                 | kind::WRITE_MEMORY
                 | kind::FIND_THREADS,
                 _,
@@ -1174,6 +1183,10 @@ impl Message {
             Message::FanMode { status } => {
                 Frame::new(kind::SET_FAN_MODE_REPLY, status.to_be_bytes().to_vec())
             }
+            Message::DisplayHeads(heads) => Frame::new(
+                kind::DISPLAY_HEADS_REPLY,
+                heads.iter().flat_map(DisplayHead::to_bytes).collect(),
+            ),
             Message::CpuTimes(cores) => {
                 let mut payload = (CPU_CORES as u32).to_be_bytes().to_vec();
 
@@ -1268,6 +1281,12 @@ impl Message {
             kind::MEMORY_REGIONS_REPLY => decode_memory_regions(payload)
                 .map(Message::MemoryRegions)
                 .ok_or_else(|| bad_payload(frame)),
+            kind::DISPLAY_HEADS_REPLY if payload.len() == 2 * HEAD_SIZE => {
+                let (tv, gamepad) = payload.split_at(HEAD_SIZE);
+                Ok(Message::DisplayHeads(
+                    [tv, gamepad].map(DisplayHead::from_bytes),
+                ))
+            }
             kind::CPU_TIMES_REPLY
                 if payload.len() == 4 + CPU_CORES * CPU_CORE_SIZE
                     && word(payload) as usize == CPU_CORES =>
@@ -1524,6 +1543,7 @@ impl Message {
             | kind::BSP_LED_STATUS_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
+            | kind::DISPLAY_HEADS_REPLY
             | kind::WRITE_MEMORY_REPLY
             | kind::FIND_THREADS_REPLY
             | kind::CRASH
@@ -1640,6 +1660,7 @@ mod tests {
             mode: DrhReset::Hold.mode(),
         });
         request_round_trip(Request::SetFanMode { mode: 1 });
+        request_round_trip(Request::DisplayHeads);
     }
 
     fn log_file(name: &str, size: u32) -> LogFile {

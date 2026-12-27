@@ -85,7 +85,8 @@ The screen thread polls MCP's system log ring. When MCP logs "COS encountered un
 thread copies the text before the marker, holds the TV's I2S5 and the GamePad's I2S3 audio outputs in
 reset (otherwise both keep repeating their last few milliseconds of sound), parses the report and draws
 it. The display controllers are reached through Latte's indirect GPU register access with MochaPayload's
-kernel commands. It then increments `crash_number`, which the server and LED threads watch.
+kernel commands. The server thread reads the same registers for `DisplayHeads`, so each access, which is a select and
+a read or write, holds a lock. It then increments `crash_number`, which the server and LED threads watch.
 
 ### Turning the console off
 

@@ -1149,6 +1149,7 @@ mod tests {
                 | Wire::ResetDrh { .. }
                 | Wire::SetFanMode { .. }
                 | Wire::CpuTimes
+                | Wire::DisplayHeads
                 | Wire::WriteMemory { .. }
                 | Wire::FindThreads { .. }
                 | Wire::WriteSd { .. }

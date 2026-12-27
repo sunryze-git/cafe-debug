@@ -1,12 +1,14 @@
 //! The protocol between the PC and the toolkit's agent in IOSU (`docs/protocol.md`)
 mod client;
 mod cpu;
+mod display;
 mod error;
 mod frame;
 mod message;
 
 pub use client::{AgentInfo, Client, CrashReport, DEFAULT_PORT, Event};
 pub use cpu::{CpuMeter, TIMEBASE_HZ};
+pub use display::{DisplayHead, Picture};
 pub use error::Error;
 pub use frame::{Frame, HEADER_LEN, MAGIC, MAX_PAYLOAD, VERSION};
 pub use message::{

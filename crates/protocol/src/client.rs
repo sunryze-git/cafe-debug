@@ -3,6 +3,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+use crate::display::{DisplayHead, Picture};
 use crate::error::Error;
 use crate::frame::Frame;
 use crate::message::{
@@ -274,6 +275,21 @@ impl Client {
             Message::CpuTimes(cores) => Ok(cores),
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// The TV's and the GamePad's. Older agents answer with an unknown-request error.
+    pub fn display_heads(&mut self) -> Result<[DisplayHead; 2], Error> {
+        match self.request(Request::DisplayHeads)? {
+            Message::DisplayHeads(heads) => Ok(heads),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The picture a display controller shows. The program keeps drawing while it is read, so a moving
+    /// picture can mix parts of two frames.
+    pub fn picture(&mut self, head: &DisplayHead) -> Result<Picture, Error> {
+        let buffer = head.buffer()?;
+        Ok(buffer.decode(&self.read_range(buffer.address, buffer.length)?))
     }
 
     /// Writes 4 to 64 bytes in whole words. The agent flushes the IOSU data cache and answers with

@@ -33,6 +33,17 @@ static int fake_allocation_error, fake_sd_mounts;
 Block block;
 volatile uint32_t crash_number, text_revision, shutdown_request;
 
+static int heads_readable = 1;
+
+int display_heads (uint32_t heads[2][HEAD_REGISTERS])
+{
+	if (!heads_readable)
+		return 0;
+	for (uint32_t i = 0; i < 2 * HEAD_REGISTERS; i++)
+		heads[i / HEAD_REGISTERS][i % HEAD_REGISTERS] = 0x61000000 + i;
+	return 1;
+}
+
 void config_load (void)
 {
 }
@@ -959,6 +970,18 @@ int main (void)
 		0,
 		8,
 	};
+	used = 0;
+	assert (handle_request (42, REQUEST_DISPLAY_HEADS, 0, 0) == 0);
+	assert (used == 8 + 56 && output[3] == REPLY_DISPLAY_HEADS && get_u32 (output + 4) == 56);
+	assert (get_u32 (output + 8) == 0x61000000 && get_u32 (output + 60) == 0x6100000d);
+	heads_readable = 0;
+	used = 0;
+	assert (handle_request (42, REQUEST_DISPLAY_HEADS, 0, 0) == -1 && !used);
+	heads_readable = 1;
+	used = 0;
+	assert (handle_request (42, REQUEST_DISPLAY_HEADS, incoming, 4) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + 8) == ERROR_BAD_LENGTH);
+	used = 0;
 	assert (handle_led_status (42) == 0);
 	assert (used == sizeof expected_led);
 	assert (memcmp (output, expected_led, sizeof expected_led) == 0);

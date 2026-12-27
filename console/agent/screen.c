@@ -20,12 +20,15 @@
 #define LT_GPUINDADDR 0x0d800620
 #define LT_GPUINDDATA 0x0d800624
 #define GPU_REGISTER_SPACE 0xc0000000
+#define GPU_LOCK_STEP_US 1000
+#define GPU_LOCK_TRIES 20
 
 /* R6xx display controller registers, D1 at 0x6100 and D2 0x800 above */
 #define D2_OFFSET 0x800
 enum {
 	GRPH_ENABLE = 0x6100,
 	GRPH_CONTROL = 0x6104,
+	GRPH_SWAP_CONTROL = 0x610c,
 	GRPH_PRIMARY_SURFACE_ADDRESS = 0x6110,
 	GRPH_PITCH = 0x6120,
 	GRPH_X_END = 0x6134,
@@ -95,16 +98,76 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
+static volatile uint32_t gpu_locked;
+
+static uint32_t swap_word (volatile uint32_t *word, uint32_t value)
+{
+#ifdef __arm__
+	uint32_t old;
+	__asm__ volatile ("swp %0, %1, [%2]" : "=&r"(old) : "r"(value), "r"(word) : "memory");
+	return old;
+#else
+	return __atomic_exchange_n (word, value, __ATOMIC_SEQ_CST);
+#endif
+}
+
+/* An access selects a register and then reads or writes it, so the screen and the server thread must not select
+ * another one in between. The holder keeps the lock for two kernel commands; one stopped by a fault never gives it
+ * back. */
+static int gpu_lock (void)
+{
+	for (uint32_t tries = 0; swap_word (&gpu_locked, 1); tries++) {
+		if (tries == GPU_LOCK_TRIES)
+			return 0;
+		mcp_usleep (GPU_LOCK_STEP_US);
+	}
+	return 1;
+}
+
+/* For the screen thread, which has to show the fault that stopped the holder. Without a watch for faults, the
+ * wait alone has to tell. */
+static void gpu_select (uint32_t offset)
+{
+	while (!gpu_lock () && fault_watch () && !fault_scan ().count)
+		;
+	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
+}
+
 static uint32_t gpu_read (uint32_t offset)
 {
-	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
-	return kernel_command (KERNEL_READ32, LT_GPUINDDATA, 0, 0);
+	gpu_select (offset);
+	uint32_t value = kernel_command (KERNEL_READ32, LT_GPUINDDATA, 0, 0);
+	swap_word (&gpu_locked, 0);
+	return value;
 }
 
 static void gpu_write (uint32_t offset, uint32_t value)
 {
-	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
+	gpu_select (offset);
 	kernel_command (KERNEL_WRITE32, LT_GPUINDDATA, value, 0);
+	swap_word (&gpu_locked, 0);
+}
+
+int display_heads (uint32_t heads[2][HEAD_REGISTERS])
+{
+	static const uint16_t registers[HEAD_REGISTERS] = {
+		GRPH_ENABLE,
+		GRPH_CONTROL,
+		GRPH_SWAP_CONTROL,
+		GRPH_PRIMARY_SURFACE_ADDRESS,
+		GRPH_PITCH,
+		GRPH_X_END,
+		GRPH_Y_END,
+	};
+	for (uint32_t head = 0; head < 2; head++)
+		for (uint32_t i = 0; i < HEAD_REGISTERS; i++) {
+			if (!gpu_lock ())
+				return 0;
+			kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | (registers[i] + head * D2_OFFSET), 0);
+			heads[head][i] = kernel_command (KERNEL_READ32, LT_GPUINDDATA, 0, 0);
+			swap_word (&gpu_locked, 0);
+		}
+	return 1;
 }
 
 static void hold_in_reset (uint32_t address, uint32_t bit)

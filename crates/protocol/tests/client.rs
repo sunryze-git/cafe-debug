@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use protocol::{
     BSP_LED_BLUE, BspAttribute, BspLedState, BspLedStatus, Client, CpuCoreTime, CpuStatus,
-    DrhReset, Error, ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList, LogRead,
-    MAX_READ, MAX_SD_WRITE, MemoryRead, MemoryRegion, Message, ReadMethod, Request, SD_LIST_LIMIT,
-    SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
+    DisplayHead, DrhReset, Error, ErrorCode, Event, Frame, LedState, LedStatus, LogFile, LogList,
+    LogRead, MAX_READ, MAX_SD_WRITE, MemoryRead, MemoryRegion, Message, ReadMethod, Request,
+    SD_LIST_LIMIT, SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -1449,5 +1449,45 @@ fn find_threads_on_an_older_agent_is_an_unknown_request() {
         mock.client().find_threads(0x5000_0000, 0x5000_1000, 4),
         Err(Error::Agent(ErrorCode::UnknownType))
     ));
+    mock.finish();
+}
+
+#[test]
+fn a_picture_is_read_from_the_buffer_the_display_shows() {
+    let tv = DisplayHead {
+        enabled: true,
+        control: 0x0010_0002,
+        swap: 2,
+        surface: 0x5000_0000,
+        pitch: 2,
+        width: 1,
+        height: 2,
+    };
+    let gamepad = DisplayHead {
+        enabled: false,
+        ..tv
+    };
+    let pixels = vec![0, 1, 2, 3, 9, 9, 9, 9, 0, 4, 5, 6, 9, 9, 9, 9];
+    let mock = script(vec![
+        (
+            Request::DisplayHeads,
+            vec![Message::DisplayHeads([tv, gamepad])],
+        ),
+        (
+            Request::ReadMemory {
+                address: 0x5000_0000,
+                length: 16,
+            },
+            vec![Message::ReadMemory(MemoryRead::Data(pixels))],
+        ),
+    ]);
+    let mut client = mock.client();
+
+    let heads = client.display_heads().unwrap();
+    assert_eq!(heads, [tv, gamepad]);
+    let picture = client.picture(&heads[0]).unwrap();
+    assert_eq!((picture.width, picture.height), (1, 2));
+    assert_eq!(picture.rgb, [1, 2, 3, 4, 5, 6]);
+    assert!(matches!(client.picture(&heads[1]), Err(Error::DisplayOff)));
     mock.finish();
 }

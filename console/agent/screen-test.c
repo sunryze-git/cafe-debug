@@ -91,6 +91,8 @@ static uint32_t log_draws, log_heights[8];
 /* Text appended to the ring at the given sleep, as the screen waits */
 static const char *append_text;
 static uint32_t append_at_sleep;
+/* Sleeps until the other thread gives the GPU lock back, or 0 for never */
+static uint32_t unlock_after;
 static void append (const char *text);
 static uint8_t flag;
 static int bsp_status;
@@ -99,6 +101,8 @@ void screen_test_usleep (uint32_t microseconds)
 {
 	slept += microseconds;
 	sleeps++;
+	if (unlock_after && !--unlock_after)
+		gpu_locked = 0;
 	if (thread_delay && !--thread_delay)
 		thread_entry (thread_argument);
 	if (append_text && sleeps == append_at_sleep)
@@ -235,15 +239,18 @@ void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, 
 	log_draws++;
 }
 
-/* iosu_fault_screen is off here; fault-test.c covers it */
+/* iosu_fault_screen is off here but for the GPU lock; fault-test.c covers it */
+static int watching_faults;
+static uint32_t stopped_threads;
+
 int fault_watch (void)
 {
-	return 0;
+	return watching_faults;
 }
 
 FaultScan fault_scan (void)
 {
-	return (FaultScan) { 0, 0, 0 };
+	return (FaultScan) { .count = stopped_threads };
 }
 
 void fault_read (uint32_t context, FaultReport *report)
@@ -450,8 +457,47 @@ static void clean_shutdowns (void)
 	assert (!requests[0] && shutdowns == 1 && shutdown_at - before == POLL_US);
 }
 
+/* The registers of both heads, read under the lock. Only the screen thread takes it from a stopped holder. */
+static void heads_for_the_pc (void)
+{
+	uint32_t heads[2][HEAD_REGISTERS];
+	uint32_t before = sleeps;
+	assert (display_heads (heads));
+	assert (sleeps == before && !gpu_locked);
+	assert (heads[0][0] == GRPH_ENABLE && heads[0][2] == GRPH_SWAP_CONTROL && heads[0][6] == GRPH_Y_END);
+	assert (heads[1][3] == GRPH_PRIMARY_SURFACE_ADDRESS + D2_OFFSET);
+
+	gpu_locked = 1;
+	unlock_after = 3;
+	assert (display_heads (heads));
+	assert (sleeps == before + 3 && !gpu_locked);
+
+	gpu_locked = 1;
+	assert (!display_heads (heads));
+	assert (sleeps == before + 3 + GPU_LOCK_TRIES && gpu_locked);
+
+	watching_faults = 1;
+	before = sleeps;
+	unlock_after = 2 * GPU_LOCK_TRIES + 1;
+	assert (gpu_read (GRPH_PITCH) == GRPH_PITCH);
+	assert (sleeps == before + 2 * GPU_LOCK_TRIES + 1 && !gpu_locked);
+	gpu_locked = 1;
+	before = sleeps;
+	stopped_threads = 1;
+	assert (gpu_read (GRPH_PITCH) == GRPH_PITCH);
+	assert (sleeps == before + GPU_LOCK_TRIES && !gpu_locked);
+	stopped_threads = 0;
+	watching_faults = 0;
+	gpu_locked = 1;
+	before = sleeps;
+	assert (gpu_read (GRPH_PITCH) == GRPH_PITCH);
+	assert (sleeps == before + GPU_LOCK_TRIES && !gpu_locked);
+}
+
 int main (void)
 {
+	heads_for_the_pc ();
+
 	/* Before a crash nothing is read and nothing counts, even a logged press */
 	reset ();
 	append ("MCP: Power button pressed\n");

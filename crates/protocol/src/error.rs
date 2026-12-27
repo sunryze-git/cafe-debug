@@ -24,6 +24,15 @@ pub enum Error {
         length: u32,
     },
     ReadTooLong(u32),
+    /// The display controller is turned off
+    DisplayOff,
+    /// A pixel format, tiling or size that no known program uses
+    UnknownPicture {
+        control: u32,
+        pitch: u32,
+        width: u32,
+        height: u32,
+    },
     /// A write of more bytes than one `WriteSd` carries
     SdWriteTooLong(usize),
     AddressOverflow {
@@ -81,6 +90,16 @@ impl fmt::Display for Error {
             Error::Refused { address, length } => write!(
                 f,
                 "the agent does not read {length:#x} bytes at {address:#010x} since they are not inside one readable range"
+            ),
+            Error::DisplayOff => write!(f, "the console's output to this screen is off"),
+            Error::UnknownPicture {
+                control,
+                pitch,
+                width,
+                height,
+            } => write!(
+                f,
+                "the screen shows {width}x{height} pixels with pitch {pitch} in an unknown layout (GRPH_CONTROL {control:#010x})"
             ),
             Error::ReadTooLong(length) => {
                 write!(f, "{length:#x} bytes are more than one read returns")

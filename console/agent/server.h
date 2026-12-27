@@ -15,4 +15,9 @@ extern volatile uint32_t shutdown_request;
 
 #define compiler_barrier() __asm__ volatile ("" ::: "memory")
 
+/* Per display controller, the TV's and then the GamePad's: GRPH enable, control, swap control, primary surface
+ * address, pitch, X end and Y end. Returns 0 when a stopped thread keeps the registers to itself. */
+#define HEAD_REGISTERS 7
+int display_heads (uint32_t heads[2][HEAD_REGISTERS]);
+
 int server_run (void *argument);
