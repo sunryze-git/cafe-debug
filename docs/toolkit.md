@@ -33,8 +33,8 @@ Esc goes back to Home, Ctrl+Tab switches between tabs, and Ctrl+, opens Settings
 The Dashboard shows the connection, the agent's version and crash count, and whether logs are arriving.
 
 The console controls are **Reset**, **Power off**, **Start Wii Mode** and **Update agent**. Each one
-asks you to confirm first. Power off cuts power from IOSU and does not ask the running program to
-save. See [install.md](install.md#updating-the-agent) for how agent updates work.
+asks you to confirm first. Reset and Power off let IOSU finish writing to storage, but do not ask the
+running program to save. See [install.md](install.md#updating-the-agent) for how agent updates work.
 
 ## Launch
 

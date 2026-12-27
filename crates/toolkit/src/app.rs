@@ -220,7 +220,7 @@ impl Confirmation {
                 "This resets the entire Wii U and interrupts running software. Save your work first."
             }
             Self::PowerOff => {
-                "This powers off the console without a clean shutdown. Save your work and make sure nothing is writing to storage first. Afterwards, turn the console back on with its power button."
+                "The console finishes writing to storage, then turns off. The running program is interrupted, so save your work first. Afterwards, turn the console back on with its power button."
             }
             Self::InstallerFinished => {
                 "Continue only after you have checked that the installer has stopped and the Wii U is back at its menu. This unlocks the power controls. It does not confirm that the update worked."
