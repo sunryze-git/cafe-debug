@@ -3277,6 +3277,7 @@ dependencies = [
  "logs",
  "protocol",
  "remote",
+ "report",
  "runner",
  "serde_json",
 ]

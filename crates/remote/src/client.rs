@@ -103,6 +103,7 @@ pub enum Error {
     Version(u32),
     Reply(&'static str),
     NoFrame {
+        waited: Duration,
         frames: u32,
     },
     NoMemory,
@@ -137,10 +138,10 @@ impl fmt::Display for Error {
                 "the remote-control plugin speaks version {version}, not {VERSION}: install the one of this release"
             ),
             Error::Reply(what) => write!(f, "the remote-control plugin sent a wrong reply: {what}"),
-            Error::NoFrame { frames } => write!(
+            Error::NoFrame { waited, frames } => write!(
                 f,
-                "the program drew nothing on that screen for {} seconds ({frames} frames since it started). It may be paused behind the HOME Menu, still loading, or draw in a way the plugin does not see",
-                CAPTURE_WAIT.as_secs()
+                "the program drew nothing on that screen for {} s ({frames} frames since it started). It may be paused behind the HOME Menu, still loading, or draw in a way the plugin does not see",
+                waited.as_secs()
             ),
             Error::NoMemory => write!(f, "the console has no memory free for the screenshot"),
             Error::Steps(message) => write!(f, "{message}"),
@@ -222,18 +223,23 @@ pub struct Remote {
 impl Remote {
     /// Connects to `address`, as [`address`] returns it, and checks the plugin's version
     pub fn connect(address: &str) -> Result<Remote, Error> {
+        Remote::connect_within(address, CONNECT_TIMEOUT)
+    }
+
+    /// `patience` is for the connection and again for the first answer
+    pub fn connect_within(address: &str, patience: Duration) -> Result<Remote, Error> {
         let failed = |error| Error::Connect {
             address: address.to_owned(),
             error,
         };
         let mut last_error = std::io::Error::from(std::io::ErrorKind::NotFound);
         for socket_address in address.to_socket_addrs().map_err(failed)? {
-            match TcpStream::connect_timeout(&socket_address, CONNECT_TIMEOUT) {
+            match TcpStream::connect_timeout(&socket_address, patience) {
                 Ok(stream) => {
                     stream.set_nodelay(true)?;
                     stream.set_write_timeout(Some(REPLY_TIMEOUT))?;
                     let mut remote = Remote { stream };
-                    remote.info()?;
+                    remote.hello(patience)?;
                     return Ok(remote);
                 }
                 Err(error) => last_error = error,
@@ -243,7 +249,11 @@ impl Remote {
     }
 
     pub fn info(&mut self) -> Result<ProgramInfo, Error> {
-        let reply = self.request(HELLO, Vec::new(), REPLY_TIMEOUT)?;
+        self.hello(REPLY_TIMEOUT)
+    }
+
+    fn hello(&mut self, timeout: Duration) -> Result<ProgramInfo, Error> {
+        let reply = self.request(HELLO, Vec::new(), timeout)?;
         let version = word(&reply, 0)?;
         if version != VERSION {
             return Err(Error::Version(version));
@@ -259,9 +269,13 @@ impl Remote {
 
     /// The next frame the program draws on `screen`
     pub fn screenshot(&mut self, screen: Screen) -> Result<Image, Error> {
-        let wait = CAPTURE_WAIT.as_millis() as u32;
-        let request = words(&[screen as u32, wait]);
-        let reply = self.request(CAPTURE, request, CAPTURE_WAIT + REPLY_TIMEOUT)?;
+        self.screenshot_within(screen, CAPTURE_WAIT)
+    }
+
+    /// The same, but gives up when the program draws no frame for `wait`, which is at most 10 seconds
+    pub fn screenshot_within(&mut self, screen: Screen, wait: Duration) -> Result<Image, Error> {
+        let request = words(&[screen as u32, wait.as_millis() as u32]);
+        let reply = self.request(CAPTURE, request, wait + REPLY_TIMEOUT)?;
         match word(&reply, 0)? {
             0 => {}
             1 => {
@@ -270,7 +284,10 @@ impl Remote {
                     Screen::Tv => info.tv_frames,
                     Screen::GamePad => info.gamepad_frames,
                 };
-                return Err(Error::NoFrame { frames });
+                return Err(Error::NoFrame {
+                    waited: wait,
+                    frames,
+                });
             }
             2 => return Err(Error::NoMemory),
             _ => return Err(Error::Refused),
@@ -540,7 +557,10 @@ mod tests {
             .unwrap()
             .screenshot(Screen::Tv)
             .unwrap_err();
-        assert!(matches!(error, Error::NoFrame { frames: 20 }), "{error}");
+        assert!(
+            matches!(error, Error::NoFrame { frames: 20, .. }),
+            "{error}"
+        );
     }
 
     #[test]

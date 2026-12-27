@@ -9,9 +9,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - MCP tools that let an agent see and use the running program: `screenshot` returns the TV or GamePad image,
-  and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input. They need the new
-  optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
+  and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input, with a screenshot after it
+  when asked. They need the new optional `remote-control` Aroma plugin, which is off until it is turned on in
+  Aroma's plugin menu.
+- MCP tools that change the running program and wait until the new one draws: `start_title` with
+  `list_titles`, `start_sd_program` and `go_to_menu`. They need the `remote-control` plugin.
+- MCP `restart_console`, which gets the console back after a crash, and `read_logs`, which returns the
+  console's log since the last call.
 - `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
+
+### Changed
+
+- The MCP server answers calls at the same time, so a long `run_program` no longer blocks the others, and a
+  client can cancel a call. It speaks MCP versions up to 2025-11-25.
+- MCP `console_status` replaces `console_info`. It never fails, and says what is running, whether the console
+  crashed or cannot be reached, and what to do next.
+- MCP `crash_report` returns the readable report with source lines when given the program's `elf`, and reads
+  earlier crashes from the console's archive.
+- MCP `launch_program` returns once the program draws, and `run_program` returns the crash report and the end of the log.
+- MCP `read_memory` returns a hex dump with ASCII.
 
 ## [0.5.0] - 2026-12-26
 

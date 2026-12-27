@@ -1,159 +1,262 @@
-//! The tools that need the `remote-control` Aroma plugin
+//! The tools that show and use the running program, through the `remote-control` Aroma plugin
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use remote::{Image, Remote, Screen, Step};
 use serde_json::{Map, Value, json};
 
-use crate::{console_address, validate_arguments};
+use crate::console::{Call, Console};
+use crate::tools::{Effect, Output, Tool, arguments};
 
 /// A wider image is halved for the client, which keeps a 1080p frame below the size clients refuse
 const MAX_WIDTH: u32 = 1280;
+/// Long enough for most menus to react
+const DEFAULT_DELAY_MS: u64 = 500;
 
-pub fn input_annotations() -> Value {
-    json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true})
-}
+/// Turns an input tool's arguments into steps
+type ReadSteps = fn(&Map<String, Value>) -> Result<Vec<Step>, String>;
 
-pub fn duration_schema() -> Value {
-    json!({"type": "integer", "minimum": remote::MIN_STEP_MS, "maximum": remote::MAX_TOTAL_MS, "default": remote::DEFAULT_MS})
-}
-
-pub fn buttons_schema() -> Value {
+pub fn tools() -> Vec<Tool> {
+    let screen = || json!({"type": "string", "enum": ["tv", "gamepad"]});
+    let delay = |default: u64, description: &str| json!({"type": "integer", "minimum": 0, "maximum": 60_000, "default": default, "description": description});
+    let duration = json!({"type": "integer", "minimum": remote::MIN_STEP_MS, "maximum": remote::MAX_TOTAL_MS, "default": remote::DEFAULT_MS});
     let names: Vec<_> = remote::BUTTONS.iter().map(|(name, _)| *name).collect();
-    json!({"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "enum": names},
-        "description": "left, right, up and down are the D-pad; stick_l and stick_r press a stick in; home does not open the HOME Menu"})
-}
+    let buttons = json!({"type": "array", "minItems": 1, "items": {"type": "string", "enum": names},
+        "description": "Held together. left, right, up and down are the D-pad; stick_l and stick_r press a stick in. home does not open the HOME Menu"});
+    let pair = |kind: &str, min: i32, max: i32, description: &str| {
+        json!({"type": "array", "minItems": 2, "maxItems": 2, "description": description,
+            "items": {"type": kind, "minimum": min, "maximum": max}})
+    };
+    let stick = pair("number", -1, 1, "[x, y]; right and up are positive");
 
-pub fn position_schema(kind: &str, min: i32, max: i32, description: &str) -> Value {
-    json!({"type": "array", "minItems": 2, "maxItems": 2, "description": description,
-        "items": {"type": kind, "minimum": min, "maximum": max}})
-}
-
-pub fn screenshot(arguments: &Value) -> Result<Value, String> {
-    validate_arguments("screenshot", arguments)?;
-    let name = arguments["screen"].as_str().unwrap_or_default();
-    let screen = Screen::from_name(name).ok_or("screen must be tv or gamepad")?;
-    let save_to = match arguments.get("save_to") {
-        Some(path) => Some(
-            path.as_str()
-                .filter(|path| !path.is_empty())
-                .ok_or("save_to must be a nonempty local path")?,
-        ),
-        None => None,
+    let input = |name, description: &str, mut properties: Value, required: &[&str]| {
+        properties["screenshot"] = json!({"type": "string", "enum": ["tv", "gamepad"], "description": "Also return this screen as it is after the input"});
+        properties["screenshot_delay_ms"] = delay(
+            DEFAULT_DELAY_MS,
+            "Time between the input and the screenshot",
+        );
+        Tool {
+            name,
+            description: format!(
+                "{description} samples_read is how often the program saw the input."
+            ),
+            effect: Effect::Disrupts,
+            in_order: true,
+            schema: arguments(properties, required),
+            run: match name {
+                "press_buttons" => {
+                    |console, call, arguments| input_tool(console, call, arguments, press_steps)
+                }
+                "move_stick" => {
+                    |console, call, arguments| input_tool(console, call, arguments, stick_steps)
+                }
+                "touch" => {
+                    |console, call, arguments| input_tool(console, call, arguments, touch_steps)
+                }
+                _ => {
+                    |console, call, arguments| input_tool(console, call, arguments, sequence_steps)
+                }
+            },
+        }
     };
 
-    let mut remote = connect(&console_address()?)?;
+    vec![
+        Tool {
+            name: "screenshot",
+            description: "See what the running program shows on the TV or the GamePad: the next frame it draws. An image wider than 1280 pixels is returned at half size; save_to always gets the full size. The HOME Menu and crash screens cannot be captured.".into(),
+            effect: Effect::Reads,
+            in_order: true,
+            schema: arguments(
+                json!({
+                    "screen": screen(),
+                    "delay_ms": delay(0, "Wait this long first"),
+                    "save_to": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "New local PNG file; an existing one is not overwritten"}
+                }),
+                &["screen"],
+            ),
+            run: screenshot,
+        },
+        input(
+            "press_buttons",
+            "Press GamePad buttons together and release them. Games that read only a Wii Remote or Pro Controller do not see it.",
+            json!({"buttons": buttons, "duration_ms": duration}),
+            &["buttons"],
+        ),
+        input(
+            "move_stick",
+            "Hold one GamePad stick in a position, then let go.",
+            json!({
+                "stick": {"type": "string", "enum": ["left", "right"]},
+                "x": {"type": "number", "minimum": -1, "maximum": 1, "description": "Right is positive"},
+                "y": {"type": "number", "minimum": -1, "maximum": 1, "description": "Up is positive"},
+                "duration_ms": duration
+            }),
+            &["stick", "x", "y"],
+        ),
+        input(
+            "touch",
+            "Tap the GamePad's touch screen, or drag in a straight line when to_x and to_y are given. Positions are pixels of the 854x480 GamePad screen from its top left, the same as in a gamepad screenshot of that size.",
+            json!({
+                "x": {"type": "integer", "minimum": 0, "maximum": 853},
+                "y": {"type": "integer", "minimum": 0, "maximum": 479},
+                "to_x": {"type": "integer", "minimum": 0, "maximum": 853},
+                "to_y": {"type": "integer", "minimum": 0, "maximum": 479},
+                "duration_ms": duration
+            }),
+            &["x", "y"],
+        ),
+        input(
+            "input_sequence",
+            "Run timed input steps one after the other on the console, where network delay does not change their timing. A step holds everything it names for duration_ms; a step with only duration_ms waits. At most 60 seconds in total.",
+            json!({"steps": {"type": "array", "minItems": 1, "maxItems": remote::MAX_STEPS, "items": arguments(
+                json!({
+                    "duration_ms": duration,
+                    "buttons": buttons,
+                    "left_stick": stick,
+                    "right_stick": stick,
+                    "touch": pair("integer", 0, 853, "[x, y] on the 854x480 GamePad screen")
+                }),
+                &["duration_ms"],
+            )}}),
+            &["steps"],
+        ),
+    ]
+}
+
+fn screenshot(console: &Console, call: &Call, arguments: &Value) -> Result<Output, String> {
+    let delay = arguments["delay_ms"].as_u64().unwrap_or(0);
+    let save_to = arguments["save_to"].as_str().map(Path::new);
+    if let Some(path) = save_to.filter(|path| path.exists()) {
+        return Err(format!("{} exists already", path.display()));
+    }
+    call.sleep(Duration::from_millis(delay))?;
+    let mut remote = console.remote(call)?;
     let title_id = remote.info().map_err(|error| error.to_string())?.title_id;
-    let image = remote
-        .screenshot(screen)
-        .map_err(|error| error.to_string())?;
+    let image = capture(&mut remote, arguments["screen"].as_str())
+        .map_err(|error| console.explain(call, error))?;
     if let Some(path) = save_to {
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(path)
             .and_then(|mut file| file.write_all(&image.png()?))
-            .map_err(|error| format!("{path}: {error}"))?;
+            .map_err(|error| format!("{}: {error}", path.display()))?;
     }
-
-    image_result(name, title_id, &image, save_to).map_err(|error| format!("PNG: {error}"))
+    let mut output = shown(&image)?;
+    output.details["screen"] = arguments["screen"].clone();
+    output.details["title_id"] = format!("{title_id:016x}").into();
+    if let Some(path) = save_to {
+        output.details["saved_to"] = path.display().to_string().into();
+    }
+    Ok(output)
 }
 
-fn image_result(
-    screen: &str,
-    title_id: u64,
-    image: &Image,
-    saved_to: Option<&str>,
-) -> std::io::Result<Value> {
+fn capture(remote: &mut Remote, screen: Option<&str>) -> Result<Image, remote::Error> {
+    remote.screenshot(Screen::from_name(screen.unwrap_or_default()).unwrap_or(Screen::Tv))
+}
+
+fn shown(image: &Image) -> Result<Output, String> {
     let halved = (image.width > MAX_WIDTH).then(|| image.halved());
-    let shown = halved.as_ref().unwrap_or(image);
-    let details = json!({
-        "screen": screen,
-        "title_id": format!("{title_id:016x}"),
-        "width": shown.width,
-        "height": shown.height,
-        "full_width": image.width,
-        "full_height": image.height,
-        "saved_to": saved_to
-    });
-    Ok(json!({
-        "content": [
-            {"type": "image", "data": STANDARD.encode(shown.png()?), "mimeType": "image/png"},
-            {"type": "text", "text": details.to_string()}
-        ],
-        "structuredContent": details
-    }))
+    let small = halved.as_ref().unwrap_or(image);
+    let mut details = json!({"width": small.width, "height": small.height});
+    if halved.is_some() {
+        details["full_width"] = image.width.into();
+        details["full_height"] = image.height.into();
+    }
+    Ok(Output {
+        details,
+        png: Some(small.png().map_err(|error| format!("PNG: {error}"))?),
+    })
 }
 
-fn connect(console: &str) -> Result<Remote, String> {
-    Remote::connect(&remote::address(console)).map_err(|error| error.to_string())
-}
-
-pub fn input(console: &str, steps: &[Step]) -> Result<Value, String> {
-    let result = connect(console)?
-        .input(steps)
-        .map_err(|error| error.to_string())?;
-    Ok(json!({
+fn input_tool(
+    console: &Console,
+    call: &Call,
+    arguments: &Value,
+    steps: ReadSteps,
+) -> Result<Output, String> {
+    let object = arguments.as_object().ok_or("arguments must be an object")?;
+    let steps = steps(object)?;
+    remote::check(&steps)?;
+    let mut remote = console.remote(call)?;
+    let result = remote
+        .input(&steps)
+        .map_err(|error| console.explain(call, error))?;
+    let mut output = Output::from(json!({
         "duration_ms": steps.iter().map(|step| step.duration_ms).sum::<u32>(),
         "samples_read": result.samples
-    }))
+    }));
+
+    if let Some(screen) = object.get("screenshot").and_then(Value::as_str) {
+        let delay = object
+            .get("screenshot_delay_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_DELAY_MS);
+        call.sleep(Duration::from_millis(delay))?;
+        // The input itself worked, so a failure here is only a note
+        match capture(&mut remote, Some(screen)) {
+            Ok(image) => {
+                let shown = shown(&image)?;
+                output.png = shown.png;
+                output.details["screenshot"] = shown.details;
+            }
+            Err(error) => {
+                output.details["screenshot_error"] = console.explain(call, error).into();
+            }
+        }
+    }
+    Ok(output)
 }
 
-/// The steps an input tool asks for, or None for another tool. The arguments' names are validated.
-pub fn steps(tool: &str, arguments: &Value) -> Result<Option<Vec<Step>>, String> {
-    let object = arguments.as_object().ok_or("arguments must be an object")?;
-    let steps = match tool {
-        "press_buttons" => vec![Step {
-            duration_ms: duration(object)?,
-            buttons: buttons(&object["buttons"])?,
-            ..Step::default()
-        }],
-        "move_stick" => {
-            let position = (number(&object["x"])?, number(&object["y"])?);
-            let mut step = Step {
-                duration_ms: duration(object)?,
-                ..Step::default()
-            };
-            match object["stick"].as_str() {
-                Some("left") => step.left_stick = position,
-                Some("right") => step.right_stick = position,
-                _ => return Err("stick must be left or right".into()),
-            }
-            vec![step]
-        }
-        "touch" => {
-            let from = (pixel(&object["x"])?, pixel(&object["y"])?);
-            let duration_ms = duration(object)?;
-            match (object.get("to_x"), object.get("to_y")) {
-                (Some(x), Some(y)) => remote::drag(from, (pixel(x)?, pixel(y)?), duration_ms),
-                (None, None) => vec![Step {
-                    duration_ms,
-                    touch: Some(from),
-                    ..Step::default()
-                }],
-                _ => return Err("a drag needs both to_x and to_y".into()),
-            }
-        }
-        "input_sequence" => object["steps"]
-            .as_array()
-            .ok_or("steps must be an array")?
-            .iter()
-            .map(sequence_step)
-            .collect::<Result<_, _>>()?,
-        _ => return Ok(None),
+fn press_steps(object: &Map<String, Value>) -> Result<Vec<Step>, String> {
+    Ok(vec![Step {
+        duration_ms: duration(object)?,
+        buttons: buttons(&object["buttons"])?,
+        ..Step::default()
+    }])
+}
+
+fn stick_steps(object: &Map<String, Value>) -> Result<Vec<Step>, String> {
+    let position = (number(&object["x"])?, number(&object["y"])?);
+    let mut step = Step {
+        duration_ms: duration(object)?,
+        ..Step::default()
     };
-    remote::check(&steps)?;
-    Ok(Some(steps))
+    if object["stick"] == "left" {
+        step.left_stick = position;
+    } else {
+        step.right_stick = position;
+    }
+    Ok(vec![step])
+}
+
+fn touch_steps(object: &Map<String, Value>) -> Result<Vec<Step>, String> {
+    let from = (pixel(&object["x"])?, pixel(&object["y"])?);
+    let duration_ms = duration(object)?;
+    match (object.get("to_x"), object.get("to_y")) {
+        (Some(x), Some(y)) => Ok(remote::drag(from, (pixel(x)?, pixel(y)?), duration_ms)),
+        (None, None) => Ok(vec![Step {
+            duration_ms,
+            touch: Some(from),
+            ..Step::default()
+        }]),
+        _ => Err("a drag needs both to_x and to_y".into()),
+    }
+}
+
+fn sequence_steps(object: &Map<String, Value>) -> Result<Vec<Step>, String> {
+    object["steps"]
+        .as_array()
+        .ok_or("steps must be an array")?
+        .iter()
+        .map(sequence_step)
+        .collect()
 }
 
 fn sequence_step(step: &Value) -> Result<Step, String> {
     let object = step.as_object().ok_or("each step must be an object")?;
-    if !object.contains_key("duration_ms") {
-        return Err("each step needs duration_ms".into());
-    }
-
     let mut parsed = Step {
         duration_ms: duration(object)?,
         ..Step::default()
@@ -219,31 +322,29 @@ fn position<T>(
 mod tests {
     use super::*;
 
-    fn one(tool: &str, arguments: Value) -> Step {
-        let steps = steps(tool, &arguments).unwrap().unwrap();
-        assert_eq!(steps.len(), 1);
-        steps[0]
+    fn steps(read: ReadSteps, arguments: Value) -> Vec<Step> {
+        read(arguments.as_object().unwrap()).unwrap()
     }
 
     #[test]
     fn single_inputs_become_one_step() {
-        let press = one("press_buttons", json!({"buttons": ["a", "zl"]}));
-        assert_eq!((press.buttons, press.duration_ms), (0x8080, 100));
-        let stick = one(
-            "move_stick",
-            json!({"stick": "right", "x": -1, "y": 0.5, "duration_ms": 700}),
-        );
-        assert_eq!((stick.right_stick, stick.duration_ms), ((-1.0, 0.5), 700));
+        let press = steps(press_steps, json!({"buttons": ["a", "zl"]}));
+        assert_eq!((press[0].buttons, press[0].duration_ms), (0x8080, 100));
+        let stick = json!({"stick": "right", "x": -1, "y": 0.5, "duration_ms": 700});
+        let stick = steps(stick_steps, stick);
         assert_eq!(
-            one("touch", json!({"x": 853, "y": 479})).touch,
-            Some((853, 479))
+            (stick[0].right_stick, stick[0].duration_ms),
+            ((-1.0, 0.5), 700)
         );
+        let tap = steps(touch_steps, json!({"x": 853, "y": 479}));
+        assert_eq!(tap[0].touch, Some((853, 479)));
+        assert_eq!((press.len(), stick.len(), tap.len()), (1, 1, 1));
     }
 
     #[test]
     fn a_touch_with_a_target_is_a_drag() {
         let drag = json!({"x": 0, "y": 0, "to_x": 100, "to_y": 50, "duration_ms": 200});
-        let steps = steps("touch", &drag).unwrap().unwrap();
+        let steps = steps(touch_steps, drag);
         assert_eq!(steps.len(), 10);
         assert_eq!(steps[9].touch, Some((100, 50)));
     }
@@ -255,7 +356,7 @@ mod tests {
             {"duration_ms": 300},
             {"duration_ms": 60, "touch": [10, 20]}
         ]});
-        let steps = steps("input_sequence", &sequence).unwrap().unwrap();
+        let steps = steps(sequence_steps, sequence);
         assert_eq!(steps[0].buttons, 0x4000);
         assert_eq!(steps[0].left_stick, (0.0, 1.0));
         assert_eq!((steps[1].buttons, steps[1].touch), (0, None));
@@ -264,6 +365,8 @@ mod tests {
 
     #[test]
     fn wrong_input_is_refused_before_connecting() {
+        use crate::tools::Server;
+        let server = Server::new(Some(Console::new("127.0.0.1:1")));
         for (tool, arguments) in [
             ("press_buttons", json!({"buttons": []})),
             ("press_buttons", json!({"buttons": ["start"]})),
@@ -286,10 +389,22 @@ mod tests {
                 "input_sequence",
                 json!({"steps": [{"duration_ms": 50, "touch": [1]}]}),
             ),
+            (
+                "input_sequence",
+                json!({"steps": [{"duration_ms": 50, "touch": [1, 480]}]}),
+            ),
+            (
+                "input_sequence",
+                json!({"steps": [{"duration_ms": 40_000}, {"duration_ms": 30_000}]}),
+            ),
         ] {
-            assert!(steps(tool, &arguments).is_err(), "{tool} {arguments}");
+            let result = server
+                .call(tool, Some(&arguments), &Call::default())
+                .unwrap();
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert_eq!(result["isError"], true, "{tool} {arguments}");
+            assert!(!text.contains("connect"), "{tool} {arguments}: {text}");
         }
-        assert!(steps("console_info", &json!({})).unwrap().is_none());
     }
 
     #[test]
@@ -299,15 +414,10 @@ mod tests {
             height: 1080,
             rgb: vec![7; 1920 * 1080 * 3],
         };
-        let result = image_result("tv", 0x0005_0000_1234_5678, &image, None).unwrap();
-        assert_eq!(result["content"][0]["type"], "image");
-        assert_eq!(result["structuredContent"]["width"], 960);
-        assert_eq!(result["structuredContent"]["full_height"], 1080);
-        assert_eq!(result["structuredContent"]["title_id"], "0005000012345678");
-        let png = STANDARD
-            .decode(result["content"][0]["data"].as_str().unwrap())
-            .unwrap();
+        let output = shown(&image).unwrap();
+        assert_eq!(output.details["width"], 960);
+        assert_eq!(output.details["full_height"], 1080);
         // The width in the PNG header
-        assert_eq!(png[16..20], 960u32.to_be_bytes());
+        assert_eq!(output.png.unwrap()[16..20], 960u32.to_be_bytes());
     }
 }

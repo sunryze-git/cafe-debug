@@ -38,6 +38,7 @@ pub enum Stage {
     Connecting,
     Capturing,
     Uploading,
+    /// The upload is complete
     Waiting,
 }
 
@@ -69,6 +70,14 @@ impl RunControl {
     pub fn new(progress: Arc<dyn Fn(Progress) + Send + Sync>) -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
+            progress,
+        }
+    }
+
+    /// Reports to `progress` instead, and is cancelled together with this one
+    pub fn reporting_to(&self, progress: Arc<dyn Fn(Progress) + Send + Sync>) -> Self {
+        Self {
+            cancelled: self.cancelled.clone(),
             progress,
         }
     }
@@ -433,7 +442,7 @@ fn execute_inner(
     cancelled(control)?;
     if baseline.number != 0 {
         return Err(Stop::Failed(
-            "the console is already crashed; recover it before uploading".into(),
+            "the console is already crashed; restart it before uploading".into(),
         ));
     }
 
@@ -471,7 +480,6 @@ fn execute_inner(
     let mut uploaded_at = None;
     let mut matched_at = None;
 
-    control.report(Stage::Waiting, None);
     let stop = loop {
         cancelled(control)?;
         remaining(deadline)?;
@@ -482,6 +490,7 @@ fn execute_inner(
             if uploaded_at.is_none() {
                 uploaded_at = Some(Instant::now());
                 record.upload_completed = true;
+                control.report(Stage::Waiting, None);
             }
         }
 
@@ -632,7 +641,7 @@ fn launch_to_port(
             .map_err(|error| connection_error(error, deadline))?;
         if report.number != 0 {
             return Err(Stop::Failed(
-                "the console is already crashed; recover it before uploading".into(),
+                "the console is already crashed; restart it before uploading".into(),
             ));
         }
 

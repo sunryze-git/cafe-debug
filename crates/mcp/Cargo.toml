@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 protocol = { path = "../protocol" }
 runner = { path = "../runner" }
+report = { path = "../report" }
 logs = { path = "../logs" }
 remote = { path = "../remote" }
 base64 = "0.22.1"

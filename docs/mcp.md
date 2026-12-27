@@ -26,54 +26,71 @@ Clients that use an `mcpServers` config:
 }
 ```
 
-The server connects to the console only while a tool is running. The agent accepts one client at a
-time, so disconnect the desktop app and stop `cafe-debug watch` first.
+The server answers several calls at once and lets a client cancel one. It connects to the console only while a
+tool is running, except for `read_logs`, which keeps receiving the logs for 10 minutes after its last call.
+The agent and the `remote-control` plugin each accept one client at a time, so disconnect the desktop app and stop
+`cafe-debug watch` first. The desktop app does not use the plugin, so the tools that need only the plugin work
+while it is connected.
 
 ## Tools
 
-| Tool | Does | Changes the console |
-|---|---|---|
-| `console_info` | Agent name, protocol version, crash count | |
-| `crash_report` | Raw text of the last crash | |
-| `memory_regions` | Readable memory ranges | |
-| `read_memory` | Read up to 16 KiB | |
-| `list_sd` | List an SD card folder | |
-| `download_sd_file` | Download a file from the SD card | |
-| `bsp_catalog` | List the hardware values that can be read (works offline) | |
-| `bsp_read` | Read one hardware value | |
-| `bsp_led_status` | Status of the last LED change | |
-| `bsp_pulse_led` | Set the notification LED for a while | LED |
-| `bsp_restore_led` | Put the LED back | LED |
-| `launch_program` | Upload and start a `.wuhb` or `.rpx` | starts a program |
-| `screenshot` | The next frame the program shows on the TV or the GamePad, as an image | |
-| `press_buttons` | Hold GamePad buttons together | GamePad input |
-| `move_stick` | Hold a stick in a position | GamePad input |
-| `touch` | Tap or drag on the GamePad's touch screen | GamePad input |
-| `input_sequence` | Run timed input steps on the console | GamePad input |
-| `run_program` | Like [`cafe-debug run`](cli.md#run): run and wait for a log line | starts a program |
+"Plugin" tools need the `remote-control` plugin ([setup](install.md#remote-control)), version 0.2 for starting
+and listing titles. Aroma's WIILOAD plugin receives the uploads of `launch_program` and `run_program`.
 
-`launch_program` and `run_program` need Aroma's WIILOAD plugin. `run_program` also needs ports 7965
-and 4405 free on the PC.
+| Tool | Does | Needs | Changes the console |
+|---|---|---|---|
+| `console_status` | What is running, whether it draws, and what to do when something is wrong. Never fails | | |
+| `screenshot` | The next frame on the TV or the GamePad, as an image | plugin | |
+| `press_buttons`, `move_stick`, `touch`, `input_sequence` | GamePad input, and a screenshot after it when asked | plugin | GamePad input |
+| `list_titles` | Installed titles with names and IDs | plugin | |
+| `start_title` | Start an installed title | plugin | leaves the program |
+| `start_sd_program` | Start homebrew that is on the SD card | agent, plugin | leaves the program |
+| `go_to_menu` | Return to the Wii U Menu | plugin | leaves the program |
+| `launch_program` | Upload and start a `.wuhb` or `.rpx` | agent, WIILOAD | leaves the program |
+| `run_program` | Like [`cafe-debug run`](cli.md#run): upload, start and wait for a log line | agent, WIILOAD, log ports | leaves the program |
+| `read_logs` | The console's log since the last call | log ports | |
+| `crash_report` | Why the program crashed, or an earlier crash from the console's archive | agent | |
+| `restart_console` | Restart, and wait until the menu is back | agent | restarts it |
+| `memory_regions`, `read_memory` | Read up to 16 KiB of physical memory | agent | |
+| `list_sd`, `download_sd_file` | List and copy files from the SD card | agent | |
+| `bsp_catalog`, `bsp_read` | Raw hardware values. The catalog works offline | agent | |
+| `bsp_pulse_led`, `bsp_restore_led`, `bsp_led_status` | Show a colour on the front LED for a while | agent | LED |
+
+`run_program` and `read_logs` need ports 7965 and 4405 free on the PC, so only one program on the PC can
+receive the logs. `run_program` ends the receiving that `read_logs` started.
 
 ### Seeing and using a program
-
-`screenshot` and the input tools need the `remote-control` plugin
-([setup](install.md#remote-control)). They use their own connection, so the desktop app can stay
-connected.
 
 - Input is merged with the real GamePad, which keeps working. It works only in programs that read the
   GamePad. A program that reads only a Wii Remote or a Pro Controller does not see it.
 - Each input tool returns once the program has read the input, with the number of GamePad samples that had
-  it. Input lasts at most 60 seconds, and ends when the connection closes.
+  it. Input lasts at most 60 seconds, and ends when the call is cancelled.
 - A press lasts 100 ms unless `duration_ms` says otherwise. Every step reaches the program at least once,
   however slowly it runs.
 - Touch positions are pixels of the 854x480 GamePad screen.
-- `home` reaches the program, but does not open the HOME Menu.
-- When input starts or leaves a program, the tool may say that the program ended. Wait a few seconds and take
-  a screenshot.
+- `home` reaches the program, but does not open the HOME Menu. `go_to_menu` leaves a program instead.
+- Calls that show, use or change the program run in the order they are sent.
 - The HOME Menu and the crash screen can't be captured or used. `crash_report` has the crash's text.
 
-The server can't write memory, restart or power off the console. Use the CLI or the app for those.
+### Starting and leaving programs
 
-`crash_report` returns the raw log text. To turn it into a readable report, save it to a file and run
-`cafe-debug crash --file crash.txt`.
+The tools that start something return once it draws its first frame. When that takes longer than `wait_seconds`
+(50 unless given), they return with `drawing` or `started` false, and `console_status` shows how it goes on.
+Whatever the running program has not saved is lost. Wii titles can't be started, since neither the agent nor
+the plugin runs in Wii mode.
+
+While the HOME Menu or a system message, such as a required update, covers the program, `console_status` says
+`covered`. Input does not reach the message and nothing can be started, because that would crash the program. A person
+must close it, or `restart_console` ends it.
+
+A start or an upload first waits until the change before it is over. When the plugin is off, `launch_program` and
+`run_program` can't tell that the program is covered, and Aroma's WIILOAD plugin then crashes it.
+
+Homebrew runs inside Health and Safety Information. When that title itself is started straight from homebrew, Aroma
+still gives the homebrew's path, so `program` names the homebrew although Health and Safety Information runs.
+
+`list_titles` leaves out the account apps, such as User Settings and Notifications. They expect arguments from
+the system: without them, some crash or leave an error that only a restart ends.
+
+After a crash, `restart_console` makes the console usable again. The server can't write memory, change the SD card
+or power off the console. Use the CLI or the app for those.
