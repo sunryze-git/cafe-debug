@@ -33,9 +33,6 @@ static int fake_allocation_error, fake_sd_mounts;
 Block block;
 volatile uint32_t crash_number, text_revision, shutdown_request;
 
-void config_load (void)
-{
-}
 static const uint8_t fake_file_data[] = "abcdef";
 static uint32_t fake_file_offset;
 volatile int led_last_error;

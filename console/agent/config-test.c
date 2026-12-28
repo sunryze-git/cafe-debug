@@ -46,14 +46,16 @@ int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle)
 	assert (!strcmp (path, "/vol/storage_iosu_homebrew/wiiu/cafe-debug/agent.cfg"));
 	assert (!strcmp (mode, "r"));
 	*handle = 7;
-	return file ? 0 : -0x30005;
+	return file ? 0 : -0x30017;
 }
 
 int fsa_read_file (Fsa *fsa, void *data, uint32_t length, int handle)
 {
 	(void) fsa;
-	assert (handle == 7 && length == CONFIG_MAX);
+	assert (handle == 7 && length == CONFIG_MAX + 1);
 	uint32_t size = strlen (file);
+	if (size > length)
+		size = length;
 	memcpy (data, file, size);
 	return size;
 }
@@ -104,6 +106,12 @@ int main (void)
 	assert (config_parse (again, strlen (again), CONFIG_CRASH_LED) == 0);
 	assert (parse ("crash_screen = offx\ncrash_screens = off\n = off\n") == 0);
 
+	assert (parse ("CRASH_HANDLER = False\r\ncrash_screen = on\n") == CONFIG_CRASH_HANDLER);
+	assert (parse ("crash_handler = 0\ncrash_handler = true") == 0);
+	assert (parse ("crash_handler = of\ncrash_handler = off!\ncrash_handler") == 0);
+	static const char corrupt[] = "crash_handler=off\0garbage\ncrash_led=0";
+	assert (config_parse (corrupt, sizeof corrupt - 1, 0) == CONFIG_CRASH_LED);
+
 	/* iosu_fault_screen is off unless it is turned on */
 	assert (!config_enabled (CONFIG_IOSU_FAULT_SCREEN) && config_enabled (CONFIG_CRASH_SCREEN));
 	assert (parse ("iosu_fault_screen = off\niosu_fault_screen = yes\n") == 0);
@@ -117,6 +125,19 @@ int main (void)
 	load (0, 0);
 	assert (!config_enabled (CONFIG_IOSU_FAULT_SCREEN));
 	assert (config_changed == 0 && opens == 1 && mounts == 1 && closes == 1 && frees == 0);
+
+	assert (config_enabled (CONFIG_CRASH_HANDLER) && config_enabled (CONFIG_CRASH_LED)
+		&& config_enabled (CONFIG_CRASH_SCREEN) && config_enabled (CONFIG_TITLE_SWITCH_LOG));
+	load ("crash_handler = off\n", 0);
+	assert (!config_enabled (CONFIG_CRASH_HANDLER) && config_enabled (CONFIG_CRASH_SCREEN));
+	char large[CONFIG_MAX + 2];
+	memset (large, ' ', sizeof large);
+	strcpy (large + CONFIG_MAX - strlen ("crash_handler=off"), "crash_handler=offx");
+	load (large, 0);
+	assert (!config_changed);
+	large[CONFIG_MAX] = 0;
+	load (large, 0);
+	assert (config_changed == CONFIG_CRASH_HANDLER);
 
 	load ("crash_led = off\n", 3);
 	assert (config_changed == CONFIG_CRASH_LED);

@@ -25,17 +25,6 @@ namespace {
 
     static_assert(sizeof(agent_blob) <= TOOLKIT_TEXT_LENGTH, "the agent does not fit the toolkit's region");
 
-    struct Patch {
-        uint32_t address, original, patched;
-    };
-
-    // MCP's calls to the panic function, as experiments/keep-iosu patches them
-    const Patch patches[] = {
-            {0x05034554, 0xf024fe94, 0x46c046c0},
-            {0x05020414, 0x1c31f038, 0x1c3146c0},
-            {0x05020418, 0xff33e7d2, 0x46c0e7d2},
-    };
-
     bool SetPanicBehavior() {
         uint32_t mode = RESET_ON_PANIC;
         int32_t result = -1;
@@ -85,53 +74,26 @@ namespace {
         return false;
     }
 
-    bool StartAgent() {
+    void StartAgent() {
         uint32_t create[] = {AGENT_ENTRY, 0, AGENT_STACK_TOP, AGENT_STACK_SIZE, AGENT_PRIORITY, AGENT_FLAGS};
         int32_t thread    = -1;
         OSReport("toolkit: IOS_CreateThread\n");
         if (Mocha_IOSUCallSVC(SVC_CREATE_THREAD, create, 6, &thread) != MOCHA_RESULT_SUCCESS || thread < 0) {
             OSReport("toolkit: IOS_CreateThread failed with %d\n", thread);
-            return false;
+            return;
         }
         uint32_t start[] = {(uint32_t) thread};
         int32_t result   = -1;
         OSReport("toolkit: IOS_StartThread %d\n", thread);
         if (Mocha_IOSUCallSVC(SVC_START_THREAD, start, 1, &result) != MOCHA_RESULT_SUCCESS || result < 0) {
             OSReport("toolkit: IOS_StartThread failed with %d\n", result);
-            return false;
+            return;
         }
         if (!WaitUntilReady()) {
             OSReport("toolkit: agent thread %d did not report ready\n", thread);
-            return false;
+            return;
         }
-        OSReport("toolkit: agent thread %d is watching the syslog\n", thread);
-        return true;
-    }
-
-    uint32_t ReadKernel(uint32_t address) {
-        uint32_t value = 0;
-        Mocha_IOSUKernelRead32(address, &value);
-        return value;
-    }
-
-    bool PatchMcpPanicCalls() {
-        for (const Patch &patch : patches) {
-            if (ReadKernel(patch.address) != patch.original) {
-                OSReport("toolkit: %08x is not the expected code, MCP's panic calls stay\n", patch.address);
-                return false;
-            }
-        }
-        for (const Patch &patch : patches) {
-            Mocha_IOSUKernelWrite32(patch.address, patch.patched);
-        }
-        for (const Patch &patch : patches) {
-            if (ReadKernel(patch.address) != patch.patched) {
-                OSReport("toolkit: the patch at %08x did not take\n", patch.address);
-                return false;
-            }
-        }
-        OSReport("toolkit: MCP's panic calls patched\n");
-        return true;
+        OSReport("toolkit: agent thread %d started\n", thread);
     }
 } // namespace
 
@@ -140,8 +102,8 @@ void InstallToolkit() {
         OSReport("toolkit: Mocha_InitLibrary failed\n");
         return;
     }
-    if (SetPanicBehavior() && WriteAgent() && StartAgent()) {
-        PatchMcpPanicCalls();
+    if (SetPanicBehavior() && WriteAgent()) {
+        StartAgent();
     }
     Mocha_DeInitLibrary();
 }

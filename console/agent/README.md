@@ -6,7 +6,8 @@ and the GamePad, and the whole time it serves the [agent protocol](../../docs/pr
 
 The MochaPayload fork installs it at every boot (`console/mochapayload/source/toolkit.cpp`, see
 [TOOLKIT.md](../mochapayload/TOOLKIT.md)): it writes the agent into the toolkit's code region, starts it as
-an IOSU thread at `run`, and patches MCP's panic calls once the agent reports ready.
+an IOSU thread at `run` and waits for the thread to start. The agent checks and patches MCP's panic
+calls only after reading its settings, so the boot module never waits for the SD card.
 `scripts/build-mochapayload.sh` builds the agent and embeds it in the fork
 ([building.md](../../docs/building.md)).
 
@@ -26,9 +27,10 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
   `rust/armebv5te-mcp.json`, with `+strict-align` and no atomics.
 - **Memory that other processes reach.** Buffers passed to `/dev/fsa`, `/dev/socket` or `/dev/bsp` must
   come from the heap the IOSU processes share (`shared.c`), not from the agent's own data.
-- **Nothing persistent.** The agent never writes files or boot state. File access opens files read-only;
-  the only other FSA command mounts the SD card at `/vol/storage_iosu_homebrew` when MochaPayload has not. Memory writes are limited to the PowerPC application area. BSP access is a fixed
-  allowlist of reads plus the notification LED, the DRH reset line and the fan control.
+- **File changes stay on the SD card.** The desktop app saves `agent.cfg` with the same SD requests as
+  Files. The agent mounts the card at `/vol/storage_iosu_homebrew` when MochaPayload has not.
+- **Other writes.** `WriteMemory` is limited to the PowerPC application area and root's splash buffers.
+  BSP access is a fixed allowlist of reads plus the notification LED, the DRH reset line and the fan control.
 - **Never fault IOSU.** A read of unmapped memory panics IOSU, so every memory access is checked against
   the range tables in `server.c` before it happens.
 
@@ -49,10 +51,10 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 | `server.c`, `server.h` | The TCP server thread: frames, every request, the readable and writable range tables, thread scans, CPU idle times, and storage and log archive requests |
 | `protocol.h` | Frame layout, message types and status codes shared with `crates/protocol` |
 | `net.c`, `net.h` | Sockets through the ioctls of `/dev/socket` |
-| `fsa.c`, `fsa.h` | Read-only files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
+| `fsa.c`, `fsa.h` | Files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
 | `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp`, and the DRH reset and fan writes |
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
-| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash screen, crash LED and title switch log are off, and whether the IOSU fault screen is on |
+| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash handler, crash screen, crash LED and title switch log are off, and whether the IOSU fault screen is on |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |
 | `bin2h.cmake` | Turns a binary file into a C array, for the font and for embedding the agent |
 | `preview.c`, `png.py` | Host tool that renders the crash screen for saved log text (`scripts/preview-crash-screen.sh`) |
@@ -60,13 +62,16 @@ an IOSU thread at `run`, and patches MCP's panic calls once the agent reports re
 
 ## Settings
 
-The server thread reads `/wiiu/cafe-debug/agent.cfg` from the SD card once when it starts, before it
-listens ([install.md](../../docs/install.md#agent-settings)). It retries `/dev/fsa` for up to 10 s in
+The screen thread reads `/wiiu/cafe-debug/agent.cfg` from the SD card once, before it starts the server
+and LED threads ([install.md](../../docs/install.md#agent-settings)). It retries `/dev/fsa` for up to 10 s in
 case it is not up yet, and mounts the card as for file requests. A missing file, key or value leaves
 the feature at its default: on, except for `iosu_fault_screen`. The result is `config_changed`, the set of
 features that differ from their default. It is in `.bss`, so it starts as every default, as the link has no
 initialized data.
 
+- `crash_handler = off`: leave MCP's panic calls in place and ignore PowerPC crashes. No report,
+  audio reset, button handling, crash screen or LED pattern starts for those crashes. The independent
+  IOSU fault screen and title switch log still follow their own settings.
 - `crash_screen = off`: the screen thread still copies and parses the crash text for the PC, silences the
   audio outputs and handles POWER and EJECT, but draws nothing.
 - `crash_led = off`: the LED thread reports state 4 (disabled) after a crash and leaves the LED alone.
@@ -110,7 +115,7 @@ hold. If a service fails to suspend, MCP may stop there:
 
 The first service in turn is MCP's own `/dev/ppc_app`, which holds the suspend request (`0x050a2760`) until the
 PowerPC answers. MCP skips that after a crash, but not in the console mode `0x1e` (system call `0x7a`), where
-MochaPayload also patches out its panic after a crash. The thread then answers for the PowerPC, once MCP has taken
+the crash handler also patches out its panic after a crash. The thread then answers for the PowerPC, once MCP has taken
 its request and only if MCP has seen the crash (`0x050a275c`).
 
 If MCP takes no request, or the console still runs 15 seconds later, the thread calls `IOS_Shutdown`, which

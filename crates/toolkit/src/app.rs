@@ -14,6 +14,7 @@ use history::{Recorder, Stamp, Store};
 use logs::{Event, Level, Status};
 use protocol::{LedState, LedStatus, MemoryRegion};
 
+use crate::agent_settings::{AgentSettings, Feature};
 use crate::connection::{Connection, Request, State, Update};
 use crate::crash_view::CrashView;
 use crate::files_view::FilesView;
@@ -256,6 +257,13 @@ struct PendingRun {
     elf: Option<PathBuf>,
 }
 
+enum AgentPanel {
+    Loading,
+    Ready(AgentSettings),
+    Saving(AgentSettings),
+    Failed(String),
+}
+
 pub struct Toolkit {
     backdrop: Entity<system_ui::Backdrop>,
     focus: FocusHandle,
@@ -284,6 +292,7 @@ pub struct Toolkit {
     /// not open it again
     console_menu_dismissed: Option<gpui::Point<gpui::Pixels>>,
     activity: Option<Activity>,
+    agent_settings: AgentPanel,
     agent_update: Result<crate::agent_update::Package, String>,
     wii_mode: Result<PathBuf, String>,
     pending_agent_build: Option<(String, String)>,
@@ -387,6 +396,10 @@ impl Toolkit {
             });
         }
 
+        if tab == Tab::Settings && !matches!(self.agent_settings, AgentPanel::Saving(_)) {
+            self.load_agent_settings();
+        }
+
         if tab == Tab::Runs {
             self.runs.update(cx, |view, cx| view.reload(cx));
         }
@@ -433,6 +446,7 @@ impl Toolkit {
         self.settings.auto_connect = true;
 
         self.agent = None;
+        self.agent_settings = AgentPanel::Loading;
         self.regions = None;
         self.led = None;
         self.lifetime_crashes = None;
@@ -1078,6 +1092,7 @@ impl Toolkit {
             console_menu_open: false,
             console_menu_dismissed: None,
             activity: None,
+            agent_settings: AgentPanel::Loading,
             agent_update: crate::agent_update::Package::load(),
             wii_mode: crate::wii_mode::launcher(),
             pending_agent_build: None,
@@ -1210,6 +1225,14 @@ impl Toolkit {
                     matches!(state, State::Connecting | State::Disconnected) && !self.closing,
                 );
                 self.state = state;
+                if !connected {
+                    if matches!(self.agent_settings, AgentPanel::Saving(_)) {
+                        self.notice = Some("The connection closed before the agent confirmed the save. Check Settings after reconnecting.".into());
+                    }
+                    self.agent_settings = AgentPanel::Loading;
+                } else if !was_connected && self.tab == Tab::Settings && !self.menu_open {
+                    self.load_agent_settings();
+                }
 
                 match self.activity {
                     Some(Activity::AwaitingReset) if connected && self.can_restart() => {
@@ -1318,6 +1341,12 @@ impl Toolkit {
                 self.regions = Some(regions.clone());
                 self.memory
                     .update(cx, |memory, cx| memory.set_regions(regions, cx));
+            }
+            Update::AgentSettings(result) => {
+                self.agent_settings = match result {
+                    Ok(settings) => AgentPanel::Ready(settings),
+                    Err(error) => AgentPanel::Failed(error),
+                };
             }
             Update::SdList { id, result } => self
                 .files
@@ -2384,6 +2413,134 @@ impl Toolkit {
             .child(action)
     }
 
+    fn load_agent_settings(&mut self) {
+        if matches!(self.state, State::Connected | State::Crashed) {
+            self.agent_settings = AgentPanel::Loading;
+            self.connection.send(Request::AgentSettings(None));
+        }
+    }
+
+    fn agent_panel(&self, cx: &mut Context<Self>) -> Div {
+        let panel = crate::widgets::panel("Agent").gap_4();
+        let hint = div()
+            .text_size(px(theme::small_size()))
+            .text_color(theme::muted());
+        if !matches!(self.state, State::Connected | State::Crashed) {
+            return panel.child(hint.child("Connect to a console to change its agent settings."));
+        }
+        let settings =
+            match &self.agent_settings {
+                AgentPanel::Loading => {
+                    return panel.child(hint.child("Reading settings from the SD card..."));
+                }
+                AgentPanel::Failed(error) => {
+                    return panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                hint.flex_1()
+                                    .min_w_0()
+                                    .text_color(theme::nose())
+                                    .child(error.clone()),
+                            )
+                            .child(button("reload-agent-settings", "Reload").on_click(
+                                cx.listener(|view, _, _, cx| {
+                                    view.load_agent_settings();
+                                    cx.notify();
+                                }),
+                            )),
+                    );
+                }
+                AgentPanel::Ready(settings) | AgentPanel::Saving(settings) => *settings,
+            };
+        let saving = matches!(self.agent_settings, AgentPanel::Saving(_));
+        let rows = [
+            (
+                Feature::Handler,
+                "agent-handler",
+                "Crash handler",
+                "Capture program crashes and send a report to the PC.",
+                settings.handler,
+            ),
+            (
+                Feature::Screen,
+                "agent-screen",
+                "Crash screen",
+                if settings.handler {
+                    "Show the report on the TV and GamePad."
+                } else {
+                    "Turn on the crash handler to use the crash screen."
+                },
+                settings.screen,
+            ),
+            (
+                Feature::Led,
+                "agent-led",
+                "Crash LED",
+                if settings.handler {
+                    "Flash the LED blue and red after a crash."
+                } else {
+                    "Only the IOSU fault screen can trigger the LED while the handler is off."
+                },
+                settings.led,
+            ),
+            (
+                Feature::Loading,
+                "agent-loading",
+                "Verbose loading screens",
+                "Show the system log while switching programs.",
+                settings.loading,
+            ),
+        ];
+        panel
+            .child(hint.child(if saving {
+                "Saving to the SD card..."
+            } else {
+                "Settings are saved on the SD card. Changes take effect the next time the agent starts."
+            }))
+            .children(
+                rows.into_iter()
+                    .map(|(feature, id, label, description, on)| {
+                        let available = feature != Feature::Screen || settings.handler;
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(label)
+                                    .child(
+                                        div()
+                                            .text_size(px(theme::small_size()))
+                                            .text_color(theme::muted())
+                                            .child(description),
+                                    ),
+                            )
+                            .child(crate::widgets::switch(
+                                id,
+                                on,
+                                available && !saving,
+                                cx.listener(move |view, _, _, cx| {
+                                    if let AgentPanel::Ready(settings) = view.agent_settings {
+                                        view.agent_settings = AgentPanel::Saving(settings);
+                                        view.connection
+                                            .send(Request::AgentSettings(Some((feature, !on))));
+                                        sound::play(sound::Cue::Confirm);
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                    }),
+            )
+    }
+
     fn preferences(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let appearance_row =
             div()
@@ -2547,6 +2704,7 @@ impl Toolkit {
             .child(crate::widgets::switch(
                 "system-sound",
                 sound::enabled(),
+                true,
                 cx.listener(|view, _, _, cx| {
                     view.settings.ui_sounds = !view.settings.ui_sounds;
                     sound::set_enabled(view.settings.ui_sounds);
@@ -2578,6 +2736,7 @@ impl Toolkit {
             .child(crate::widgets::switch(
                 "system-motion",
                 !self.settings.reduced_motion,
+                true,
                 cx.listener(|view, _, _, cx| {
                     view.settings.reduced_motion = !view.settings.reduced_motion;
                     theme::set_reduced_motion(view.settings.reduced_motion);
@@ -2609,6 +2768,7 @@ impl Toolkit {
                     .child(sound_row)
                     .child(motion_row),
             )
+            .child(self.agent_panel(cx))
             .child(
                 crate::widgets::panel("Wii U assets")
                     .gap_4()

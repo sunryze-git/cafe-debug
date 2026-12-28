@@ -88,6 +88,8 @@ The agent reads `wiiu/cafe-debug/agent.cfg` on the SD card when the console boot
 every feature is on except `iosu_fault_screen`. To change one, create the file with any of these lines:
 
 ```ini
+# Leave PowerPC crashes to the console
+crash_handler = off
 # Draw the crash report on the TV and the GamePad after a crash
 crash_screen = off
 # Flash the power LED blue and red after a crash
@@ -99,8 +101,17 @@ iosu_fault_screen = on
 ```
 
 Each value is `on` or `off`. Lines starting with `#` are comments, and the agent skips keys and values
-it doesn't know. Changes take effect at the next boot. With `crash_screen = off` the crash report still
-reaches the PC, and POWER and EJECT still turn the console off and restart it.
+it doesn't know. Keep the file at or below 1024 bytes. Earlier agents read the first 1024 bytes
+of larger files. This agent ignores the whole file to avoid reading a truncated value.
+Changes take effect at the next boot.
+
+With `crash_handler = off`, the agent leaves MCP's normal PowerPC crash handling in place. It skips
+the program's crash report, screen and LED pattern and keeps the saved choices. The loading log is
+independent. With just `crash_screen = off`, the report still reaches the PC, and POWER and EJECT
+still turn the console off and restart it.
+
+The separate `iosu_fault_screen` option still applies to IOSU panics. Whether it can catch a panic
+in MCP after a PowerPC crash with the handler off has not been tested on hardware.
 
 ### IOSU fault screen
 

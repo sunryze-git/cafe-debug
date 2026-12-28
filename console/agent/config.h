@@ -15,6 +15,8 @@ enum {
 	CONFIG_TITLE_SWITCH_LOG = 4,
 	/* Keep IOSU running after a fault or panic in one of its processes and draw it on the TV and the GamePad */
 	CONFIG_IOSU_FAULT_SCREEN = 8,
+	/* Keep IOSU running and capture the report after a PowerPC crash */
+	CONFIG_CRASH_HANDLER = 16,
 };
 
 /* Every other feature is on by default */
