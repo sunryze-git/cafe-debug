@@ -13,6 +13,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
 - `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
 
+### Fixed
+
+- The crash screen now shows the source of an `OSPanic` even when the previous log entry ran
+  straight into the panic's timestamp, as happened on a Wii U Menu assertion.
+- Crash reports no longer use nearby system messages such as `ProcUI:` as the panic message.
+  Both the crash screen and the PC check the full timestamp against the one-second cutoff.
+- When the system log contains several crashes, PC reports keep the latest crash separate
+  from earlier contexts and messages. Log lines quoting MCP no longer change its time or count.
+- PC crash reports match a fault to the core that printed the context and skip stale causes,
+  system messages and stack rows when the cause is missing.
+- The PC keeps the kernel's wording for a fault cut off before the address, instead of
+  reporting address zero. Quoted fault text no longer triggers a memory or instruction fault.
+- When another print interrupts the crash address, PC reports no longer name the interrupting
+  message or the next timestamped entry as the crashed program.
+- A print beginning with a hex digit, such as `FS:`, can no longer extend the PC report's
+  32-bit crash address.
+- Both parsers ignore file system and input manager messages before a panic. PC reports also
+  skip register dumps and quoted faults and retain a cause interrupted by an `INFO:` line.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added
