@@ -39,6 +39,8 @@ commands:
                                  lifetime count of fatal errors from meta.bin
   sd list [path]                 list an SD card directory (default /vol/external01)
   sd get <path> <file>           read an SD card file into a new local file
+  sd pull <dir> <local dir>      copy a console directory tree into a local folder. Files already
+                                 there with the same size are kept, so it can be run again
   sd put <file> <path>           upload a local file below /vol/external01 and verify it by reading
                                  it back. It replaces an existing file
   sd rm <path>                   remove an SD card file or empty folder
@@ -125,6 +127,7 @@ pub enum ArchiveCommand {
 pub enum SdCommand {
     List { path: String },
     Get { remote: String, local: PathBuf },
+    Pull { remote: String, local: PathBuf },
     Put { local: PathBuf, remote: String },
     Remove { path: String },
     Rename { from: String, to: String },
@@ -542,6 +545,10 @@ fn parse_sd(arguments: &[String]) -> Result<Command, String> {
             remote: remote.clone(),
             local: PathBuf::from(local),
         })),
+        [action, remote, local] if action == "pull" => Ok(Command::Sd(SdCommand::Pull {
+            remote: remote.trim_end_matches('/').into(),
+            local: PathBuf::from(local),
+        })),
         [action, local, remote] if action == "put" => Ok(Command::Sd(SdCommand::Put {
             local: PathBuf::from(local),
             remote: remote.clone(),
@@ -556,11 +563,13 @@ fn parse_sd(arguments: &[String]) -> Result<Command, String> {
         [action, path] if action == "mkdir" => {
             Ok(Command::Sd(SdCommand::MakeDirectory { path: path.clone() }))
         }
-        [action, ..] if ["list", "get", "put", "rm", "mv", "mkdir"].contains(&action.as_str()) => {
+        [action, ..]
+            if ["list", "get", "pull", "put", "rm", "mv", "mkdir"].contains(&action.as_str()) =>
+        {
             Err(format!("`sd {action}` has invalid arguments"))
         }
         [action, ..] => Err(format!("unknown sd command `{action}`")),
-        [] => Err("`sd` needs `list`, `get`, `put`, `rm`, `mv` or `mkdir`".into()),
+        [] => Err("`sd` needs `list`, `get`, `pull`, `put`, `rm`, `mv` or `mkdir`".into()),
     }
 }
 
@@ -1111,6 +1120,15 @@ mod tests {
             Command::Sd(SdCommand::Get {
                 remote: "/vol/external01/apps/a.rpx".into(),
                 local: "a.rpx".into()
+            })
+        );
+        assert_eq!(
+            parse_words("sd pull /vol/system_slc/ out", Some("console"))
+                .unwrap()
+                .command,
+            Command::Sd(SdCommand::Pull {
+                remote: "/vol/system_slc".into(),
+                local: PathBuf::from("out"),
             })
         );
         assert_eq!(

@@ -144,6 +144,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         }
         Command::Sd(SdCommand::List { path }) => sd::list(&mut client, &path),
         Command::Sd(SdCommand::Get { remote, local }) => sd::get(&mut client, &remote, &local),
+        Command::Sd(SdCommand::Pull { remote, local }) => sd::pull(&mut client, &remote, &local),
         Command::Sd(SdCommand::Put { local, remote }) => sd::put(&mut client, &local, &remote),
         Command::Sd(SdCommand::Remove { path }) => sd::remove(&mut client, &path),
         Command::Sd(SdCommand::Rename { from, to }) => sd::rename(&mut client, &from, &to),
