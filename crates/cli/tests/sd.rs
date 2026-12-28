@@ -1,4 +1,4 @@
-//! `sd put`, `rm`, `mv` and `mkdir` against a mock agent on a loopback port
+//! `sd pull`, `put`, `rm`, `mv` and `mkdir` against a mock agent on a loopback port
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use protocol::{ErrorCode, Frame, Message, Request, SdRead, SdStatus, SdWrite};
+use protocol::{ErrorCode, Frame, Message, Request, SdEntry, SdList, SdRead, SdStatus, SdWrite};
 
 struct Mock {
     address: String,
@@ -287,5 +287,205 @@ fn paths_outside_the_card_never_reach_the_agent() {
             text(&output.stderr)
         );
         assert!(mock.thread.join().unwrap().is_empty());
+    }
+}
+
+fn entry(name: &str, size: u32, directory: bool) -> SdEntry {
+    SdEntry {
+        name: name.into(),
+        size,
+        directory,
+    }
+}
+
+fn listing(entries: Vec<SdEntry>) -> Message {
+    Message::SdList(SdList::Entries {
+        next_offset: None,
+        entries,
+    })
+}
+
+fn whole(bytes: &[u8]) -> Message {
+    Message::SdRead(SdRead::Data {
+        size: bytes.len() as u32,
+        bytes: bytes.to_vec(),
+    })
+}
+
+/// FSA's NOT_FOUND
+const MISSING: u32 = 0xfffcffe9;
+
+/// A small tree below `/vol/system_slc`: two files, a folder with one file and an empty folder
+fn tree(request: &Request) -> Message {
+    match request {
+        Request::ListSd { path, .. } => match path.as_str() {
+            "/vol/system_slc" => listing(vec![
+                entry("rights", 0, true),
+                entry("empty", 0, true),
+                entry("a.bin", 5, false),
+                entry("a.bin.part", 4, false),
+            ]),
+            "/vol/system_slc/rights" => listing(vec![entry("t.tik", 3, false)]),
+            "/vol/system_slc/empty" => listing(Vec::new()),
+            _ => Message::SdList(SdList::Failed(MISSING)),
+        },
+        Request::ReadSd { path, .. } => match path.as_str() {
+            "/vol/system_slc/a.bin" => whole(b"hello"),
+            "/vol/system_slc/a.bin.part" => whole(b"real"),
+            "/vol/system_slc/rights/t.tik" => whole(b"tik"),
+            _ => Message::SdRead(SdRead::Failed(MISSING)),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// A local folder that does not exist yet
+struct TempFolder(PathBuf);
+
+impl TempFolder {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("cafe-debug-pull-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        Self(path)
+    }
+
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn reads(requests: &[Request]) -> usize {
+    requests
+        .iter()
+        .filter(|request| matches!(request, Request::ReadSd { .. }))
+        .count()
+}
+
+#[test]
+fn pull_copies_a_tree_and_keeps_files_that_are_already_there() {
+    let local = TempFolder::new("tree");
+
+    let mock = serve(tree);
+    let output = wiiu_debug(
+        &mock.address,
+        &["sd", "pull", "/vol/system_slc/", local.path()],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("pulled 3 files (12 bytes), kept 0 already present"));
+    assert_eq!(fs::read(local.0.join("a.bin")).unwrap(), b"hello");
+    assert_eq!(fs::read(local.0.join("a.bin.part")).unwrap(), b"real");
+    assert_eq!(fs::read(local.0.join("rights/t.tik")).unwrap(), b"tik");
+    assert!(local.0.join("empty").is_dir());
+    assert!(!local.0.join("a.bin.part.part").exists());
+    mock.thread.join().unwrap();
+
+    let mock = serve(tree);
+    let output = wiiu_debug(
+        &mock.address,
+        &["sd", "pull", "/vol/system_slc", local.path()],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("pulled 0 files (0 bytes), kept 3 already present"));
+    assert_eq!(reads(&mock.thread.join().unwrap()), 0);
+
+    // A short file is downloaded again, whatever an earlier run left in its partial file
+    fs::write(local.0.join("a.bin"), b"he").unwrap();
+    fs::write(local.0.join("a.bin.part.part"), b"stale").unwrap();
+    let mock = serve(tree);
+    let output = wiiu_debug(
+        &mock.address,
+        &["sd", "pull", "/vol/system_slc", local.path()],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(fs::read(local.0.join("a.bin")).unwrap(), b"hello");
+    assert_eq!(fs::read(local.0.join("a.bin.part")).unwrap(), b"real");
+    assert!(!local.0.join("a.bin.part.part").exists());
+    assert_eq!(reads(&mock.thread.join().unwrap()), 1);
+}
+
+#[test]
+fn pull_reports_entries_it_cannot_read_and_copies_the_rest() {
+    let local = TempFolder::new("unreadable");
+    let mock = serve(|request| match request {
+        Request::ListSd { path, .. } if path == "/vol/system" => listing(vec![
+            entry("locked", 0, true),
+            entry("broken.bin", 0x20000, false),
+            entry("ok.bin", 2, false),
+        ]),
+        Request::ListSd { .. } => Message::SdList(SdList::Failed(MISSING)),
+        Request::ReadSd { path, offset, .. } if path == "/vol/system/broken.bin" => {
+            if *offset == 0 {
+                Message::SdRead(SdRead::Data {
+                    size: 0x20000,
+                    bytes: vec![0; 0x10000],
+                })
+            } else {
+                Message::SdRead(SdRead::Failed(MISSING))
+            }
+        }
+        _ => whole(b"ok"),
+    });
+    let output = wiiu_debug(&mock.address, &["sd", "pull", "/vol/system", local.path()]);
+    mock.thread.join().unwrap();
+    assert!(!output.status.success());
+    let errors = text(&output.stderr);
+    assert!(errors.contains("list /vol/system/locked"), "{errors}");
+    assert!(errors.contains("read /vol/system/broken.bin"), "{errors}");
+    assert!(errors.contains("2 entries could not be copied"), "{errors}");
+    assert_eq!(fs::read(local.0.join("ok.bin")).unwrap(), b"ok");
+    assert!(!local.0.join("broken.bin").exists());
+    assert!(!local.0.join("broken.bin.part").exists());
+}
+
+#[test]
+fn pull_stops_when_the_connection_fails() {
+    let local = TempFolder::new("connection");
+    let mock = serve(|request| match request {
+        Request::ListSd { .. } => listing(vec![entry("a", 4, false), entry("b", 4, false)]),
+        // Fewer bytes than the size promises, which the client cannot trust
+        _ => Message::SdRead(SdRead::Data {
+            size: 4,
+            bytes: vec![0],
+        }),
+    });
+    let output = wiiu_debug(&mock.address, &["sd", "pull", "/vol/system", local.path()]);
+    assert!(!output.status.success());
+    assert_eq!(reads(&mock.thread.join().unwrap()), 1);
+    assert_eq!(fs::read_dir(&local.0).unwrap().count(), 0);
+}
+
+#[test]
+fn pull_of_a_path_that_is_not_a_folder_makes_nothing() {
+    let local = TempFolder::new("file");
+    let mock = serve(tree);
+    let output = wiiu_debug(
+        &mock.address,
+        &["sd", "pull", "/vol/system_slc/a.bin", local.path()],
+    );
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("0xfffcffe9"));
+    assert!(!local.0.exists());
+    mock.thread.join().unwrap();
+}
+
+#[test]
+fn pull_refuses_names_that_would_leave_the_local_folder() {
+    for name in ["..", "../escape", "/tmp/escape", "a\\b"] {
+        let local = TempFolder::new("escape");
+        let mock = serve(move |request| match request {
+            Request::ListSd { .. } => listing(vec![entry(name, 1, false)]),
+            other => panic!("unexpected {other:?}"),
+        });
+        let output = wiiu_debug(&mock.address, &["sd", "pull", "/vol/system", local.path()]);
+        assert!(!output.status.success(), "{name}");
+        assert!(!local.0.exists(), "{name}");
+        mock.thread.join().unwrap();
     }
 }

@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input. They need the new
   optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
 - `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
+- `cafe-debug sd pull <dir> <local dir>` copies a console directory tree, such as
+  `/vol/system_slc/rights`, into a local folder. Run it again after an interruption to get the rest.
 
 ### Fixed
 

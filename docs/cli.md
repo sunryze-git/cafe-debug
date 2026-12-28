@@ -188,14 +188,27 @@ addresses.
 cafe-debug sd list
 cafe-debug sd list /vol/external01/wiiu/apps
 cafe-debug sd get /vol/external01/wiiu/apps/example.wuhb ./example.wuhb
+cafe-debug sd pull /vol/system_slc/rights ./dumps/system/rights
 cafe-debug sd put ./example.wuhb /vol/external01/wiiu/apps/example.wuhb
 cafe-debug sd mkdir /vol/external01/backup
 cafe-debug sd mv /vol/external01/wiiu/apps/example.wuhb /vol/external01/backup/example.wuhb
 cafe-debug sd rm /vol/external01/backup/example.wuhb
 ```
 
-`list` defaults to the SD card (`/vol/external01`). `get` never overwrites a local file. `list` and
-`get` work on other storage roots too ([protocol.md](protocol.md#storage)).
+`list` defaults to the SD card (`/vol/external01`). `get` never overwrites a local file. `list`, `get`
+and `pull` work on other storage roots too ([protocol.md](protocol.md#storage)).
+
+`pull` copies a directory tree, including empty folders, into a local folder:
+
+- A local file with the same size as the console's is kept. Contents are not compared, so pull into a
+  new folder to get files that changed without changing size.
+- A local file with a different size is replaced.
+- Each download goes to `<name>.part` and gets its name once it is complete, so an interrupted pull can
+  be run again.
+- A file or folder that cannot be read or written is reported, the rest are still copied, and the
+  command fails. A lost connection stops it.
+- Entries that the agent leaves out of listings ([protocol.md](protocol.md#storage)) are not copied and
+  not reported.
 
 `put`, `rm`, `mv` and `mkdir` work only below `/vol/external01`; the other roots are read-only. `put`
 replaces an existing file and reads it back to check it. `rm` removes a file or an empty folder, `mv`
