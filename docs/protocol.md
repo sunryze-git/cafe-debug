@@ -4,6 +4,10 @@ The IOSU agent listens on TCP port 7970 of the console and serves one client at 
 of the protocol is `crates/protocol` (`frame.rs`, `message.rs`, `client.rs`); the agent side is
 `console/agent/protocol.h` and `console/agent/server.c`. This page describes protocol version 1.
 
+An idle connection may wait indefinitely for events. A new connection takes its place only
+after sending a valid frame header while the old client is between requests. An incomplete
+request times out after five seconds without progress.
+
 The console's log output does not use this connection. The PC sends a beacon to UDP 4445 of the
 console, the console connects back to TCP 7965 with its system log, and programs send their own log to
 UDP 4405 on the PC (see [install.md](install.md#ports)).

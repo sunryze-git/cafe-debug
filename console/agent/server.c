@@ -15,6 +15,8 @@
 #define AGENT_NAME "cafe-debug iosu agent build:" AGENT_BUILD_ID
 #define LISTEN_BACKLOG 1
 #define POLL_US 10000
+#define RECEIVE_STALL_US 5000000
+#define CANDIDATE_STALL_US 2000000
 #define RETRY_US 1000000
 #define RESTART_DELAY_US 200000
 /* More than the screen thread waits for MCP to store a crash's logs and then for a clean end */
@@ -100,6 +102,12 @@ static const Range writable_ranges[] = {
 };
 
 static int listener;
+static int replacement_client = -1;
+static uint8_t replacement_header[HEADER_SIZE];
+static uint32_t replacement_header_used;
+static uint32_t replacement_stalled;
+static int replacement_ready;
+static int prepare_client (int client);
 static uint32_t announced_crash;
 static uint8_t chunk[CHUNK_SIZE];
 /* Shared to fit the toolkit's region: the server answers one request at a time */
@@ -378,15 +386,66 @@ static int announce_crash (int client)
 	return send_with_word (client, EVENT_CRASH, number, 0);
 }
 
-/* 0 when length bytes arrived, -1 when the client is gone */
-static int receive (int client, void *buffer, uint32_t length)
+/* A queued client must send a valid frame header before it can replace an idle client. */
+static int check_replacement (void)
+{
+	if (replacement_client < 0) {
+		int candidate = net_accept (listener);
+		if (candidate < 0)
+			return 0;
+		if (prepare_client (candidate) < 0) {
+			net_close (candidate);
+			return 0;
+		}
+		replacement_client = candidate;
+		replacement_header_used = 0;
+		replacement_stalled = 0;
+	}
+
+	int count = net_recv (replacement_client, replacement_header + replacement_header_used,
+			      sizeof replacement_header - replacement_header_used);
+	if (count == NET_WOULD_BLOCK) {
+		replacement_stalled += POLL_US;
+		if (replacement_stalled < CANDIDATE_STALL_US)
+			return 0;
+	} else if (count > 0) {
+		replacement_header_used += count;
+		replacement_stalled = 0;
+		if (replacement_header_used == sizeof replacement_header
+		    && get_u16 (replacement_header) == FRAME_MAGIC
+		    && replacement_header[2] == PROTOCOL_VERSION
+		    && get_u32 (replacement_header + 4) <= MAX_PAYLOAD) {
+			replacement_ready = 1;
+			return 1;
+		}
+		if (replacement_header_used < sizeof replacement_header)
+			return 0;
+	}
+
+	net_close (replacement_client);
+	replacement_client = -1;
+	replacement_header_used = 0;
+	replacement_stalled = 0;
+	return 0;
+}
+
+/* 0 when length bytes arrived, -1 when the client is gone or a valid replacement arrived */
+static int receive (int client, void *buffer, uint32_t length, int allow_idle)
 {
 	uint8_t *bytes = buffer;
+	uint32_t stalled = 0;
+	int partial = !allow_idle;
 	while (length) {
 		int count = net_recv (client, bytes, length);
 		if (count == NET_WOULD_BLOCK) {
 			if (announce_crash (client) < 0)
 				return -1;
+			if (allow_idle && !partial && client != replacement_client && check_replacement ())
+				return -1;
+			if (partial && stalled >= RECEIVE_STALL_US)
+				return -1;
+			if (partial)
+				stalled += POLL_US;
 			mcp_usleep (POLL_US);
 			continue;
 		}
@@ -394,6 +453,8 @@ static int receive (int client, void *buffer, uint32_t length)
 			return -1;
 		bytes += count;
 		length -= count;
+		partial = 1;
+		stalled = 0;
 	}
 	return 0;
 }
@@ -402,7 +463,7 @@ static int discard (int client, uint32_t length)
 {
 	while (length) {
 		uint32_t part = length < sizeof chunk ? length : sizeof chunk;
-		if (receive (client, chunk, part) < 0)
+		if (receive (client, chunk, part, 0) < 0)
 			return -1;
 		length -= part;
 	}
@@ -938,7 +999,7 @@ static int handle_write_sd (int client, const uint8_t *payload, uint32_t path_le
 	int received = 0;
 	for (uint32_t left = data_length; left;) {
 		uint32_t part = left < LOG_CHUNK ? left : LOG_CHUNK;
-		if ((received = receive (client, data ? data : chunk, part)) < 0)
+		if ((received = receive (client, data ? data : chunk, part, 0)) < 0)
 			break;
 		left -= part;
 		if (status)
@@ -971,11 +1032,11 @@ static int handle_write_sd (int client, const uint8_t *payload, uint32_t path_le
 static int receive_write_sd (int client, uint8_t *payload, uint32_t length)
 {
 	if (length < SD_WRITE_HEADER) {
-		if (receive (client, payload, length) < 0)
+		if (receive (client, payload, length, 0) < 0)
 			return -1;
 		return send_error (client, ERROR_BAD_LENGTH);
 	}
-	if (receive (client, payload, SD_WRITE_HEADER) < 0)
+	if (receive (client, payload, SD_WRITE_HEADER, 0) < 0)
 		return -1;
 	uint32_t data_length = get_u32 (payload + 4);
 	uint32_t path_length = payload[8];
@@ -984,7 +1045,7 @@ static int receive_write_sd (int client, uint8_t *payload, uint32_t length)
 			return -1;
 		return send_error (client, ERROR_BAD_LENGTH);
 	}
-	if (receive (client, payload + SD_WRITE_HEADER, path_length) < 0)
+	if (receive (client, payload + SD_WRITE_HEADER, path_length, 0) < 0)
 		return -1;
 	return handle_write_sd (client, payload, path_length, data_length);
 }
@@ -1220,36 +1281,45 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 	}
 }
 
-static void serve (int client)
+static int serve (int client)
 {
 	uint8_t header[HEADER_SIZE];
 	uint8_t payload[REQUEST_BUFFER];
 	announced_crash = crash_number;
+	int header_ready = replacement_ready && client == replacement_client;
+	if (header_ready) {
+		for (uint32_t i = 0; i < sizeof header; i++)
+			header[i] = replacement_header[i];
+		replacement_ready = 0;
+		replacement_client = -1;
+		replacement_header_used = 0;
+	}
 	for (;;) {
-		if (receive (client, header, sizeof header) < 0)
-			return;
+		if (!header_ready && receive (client, header, sizeof header, 1) < 0)
+			return replacement_ready ? 1 : 0;
+		header_ready = 0;
 		if (get_u16 (header) != FRAME_MAGIC || header[2] != PROTOCOL_VERSION) {
 			send_error (client, ERROR_BAD_HEADER);
-			return;
+			return 0;
 		}
 		uint32_t length = get_u32 (header + 4);
 		if (length > MAX_PAYLOAD) {
 			send_error (client, ERROR_BAD_LENGTH);
-			return;
+			return 0;
 		}
 		if (header[3] == REQUEST_WRITE_SD) {
 			if (receive_write_sd (client, payload, length) < 0)
-				return;
+				return replacement_ready ? 1 : 0;
 			continue;
 		}
 		if (length <= sizeof payload) {
-			if (receive (client, payload, length) < 0)
-				return;
+			if (receive (client, payload, length, 0) < 0)
+				return replacement_ready ? 1 : 0;
 		} else if (discard (client, length) < 0) {
-			return;
+			return replacement_ready ? 1 : 0;
 		}
 		if (handle_request (client, header[3], payload, length) < 0)
-			return;
+			return 0;
 	}
 }
 
@@ -1258,7 +1328,8 @@ static int open_listener (void)
 	int socket = net_socket ();
 	if (socket < 0)
 		return socket;
-	if (net_set_option (socket, SOCKET_LEVEL, SOCKET_REUSE_ADDRESS, 1) < 0
+	if (net_set_option (socket, SOCKET_LEVEL, SOCKET_NON_BLOCKING, 1) < 0
+	    || net_set_option (socket, SOCKET_LEVEL, SOCKET_REUSE_ADDRESS, 1) < 0
 	    || net_bind (socket, SERVER_PORT) < 0 || net_listen (socket, LISTEN_BACKLOG) < 0) {
 		net_close (socket);
 		return NET_FAILED;
@@ -1285,11 +1356,31 @@ int server_run (void *argument)
 		}
 		for (;;) {
 			int client = net_accept (listener);
+			if (client == NET_WOULD_BLOCK) {
+				mcp_usleep (POLL_US);
+				continue;
+			}
 			if (client < 0)
 				break;
-			if (prepare_client (client) == 0)
-				serve (client);
-			net_close (client);
+			if (prepare_client (client) < 0) {
+				net_close (client);
+				continue;
+			}
+			for (;;) {
+				int replaced = serve (client);
+				net_close (client);
+				if (!replaced) {
+					if (replacement_client >= 0)
+						net_close (replacement_client);
+					replacement_client = -1;
+					replacement_header_used = 0;
+					replacement_ready = 0;
+					break;
+				}
+				client = replacement_client;
+				if (client < 0)
+					break;
+			}
 		}
 		net_close (listener);
 		mcp_usleep (RETRY_US);

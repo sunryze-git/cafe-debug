@@ -27,6 +27,11 @@ static uint32_t used;
 static int fail_send;
 static uint8_t incoming[SD_WRITE_HEADER + MAX_SD_PATH + MAX_SD_WRITE];
 static uint32_t incoming_length, incoming_used;
+static uint8_t candidate_input[HEADER_SIZE];
+static uint32_t candidate_length, candidate_used;
+static int fake_accept_result = NET_WOULD_BLOCK;
+static int fake_recv_would_block, fake_option_error, fake_close_calls;
+static uint32_t fake_recv_calls, fake_recv_release_after;
 static uint32_t fake_entries, fake_index;
 static int fake_read_error, fake_open_error, fake_close_directory;
 static int fake_allocation_error, fake_sd_mounts;
@@ -78,7 +83,7 @@ static void fake_flush (const volatile void *address, uint32_t length) { record_
 
 int net_send_all (int socket, const void *bytes, uint32_t length)
 {
-	assert (socket == 42);
+	assert (socket == 42 || socket == 43);
 	if (fail_send)
 		return -1;
 	assert (used + length <= sizeof output);
@@ -89,9 +94,22 @@ int net_send_all (int socket, const void *bytes, uint32_t length)
 
 int net_recv (int socket, void *buffer, uint32_t length)
 {
+	if (socket == 43) {
+		if (candidate_used == candidate_length)
+			return fake_recv_would_block ? NET_WOULD_BLOCK : 0;
+		uint32_t remaining = candidate_length - candidate_used;
+		if (length > remaining)
+			length = remaining;
+		memcpy (buffer, candidate_input + candidate_used, length);
+		candidate_used += length;
+		return length;
+	}
 	assert (socket == 42);
+	fake_recv_calls++;
+	if (fake_recv_calls <= fake_recv_release_after)
+		return NET_WOULD_BLOCK;
 	if (incoming_used == incoming_length)
-		return 0;
+		return fake_recv_would_block ? NET_WOULD_BLOCK : 0;
 	uint32_t remaining = incoming_length - incoming_used;
 	if (length > remaining)
 		length = remaining;
@@ -103,7 +121,25 @@ int net_recv (int socket, void *buffer, uint32_t length)
 int net_close (int socket)
 {
 	(void) socket;
+	fake_close_calls++;
 	return 0;
+}
+
+int net_accept (int socket)
+{
+	(void) socket;
+	int result = fake_accept_result;
+	fake_accept_result = NET_WOULD_BLOCK;
+	return result;
+}
+
+int net_set_option (int socket, int level, int option, int value)
+{
+	(void) socket;
+	(void) level;
+	(void) option;
+	(void) value;
+	return fake_option_error;
 }
 
 int fsa_open (Fsa *fsa)
@@ -705,6 +741,66 @@ static void check_sd_changes (void)
 
 int main (void)
 {
+	uint8_t first_byte;
+	/* A client that has not started a frame may keep waiting for an event past the stall limit. */
+	incoming[0] = 0x57;
+	incoming_length = 1;
+	incoming_used = 0;
+	fake_recv_release_after = 550;
+	fake_recv_calls = 0;
+	fake_recv_would_block = 1;
+	fake_slept = 0;
+	assert (receive (42, &first_byte, 1, 1) == 0 && first_byte == 0x57);
+	assert (fake_slept >= RECEIVE_STALL_US);
+
+	/* Once a frame has started, a stalled remainder is dropped after five seconds. */
+	incoming_length = 1;
+	incoming_used = 0;
+	fake_recv_release_after = 0;
+	fake_recv_calls = 0;
+	fake_slept = 0;
+	fake_recv_would_block = 1;
+	uint8_t partial_frame[2];
+	assert (receive (42, partial_frame, sizeof partial_frame, 0) == -1);
+	assert (fake_slept >= RECEIVE_STALL_US && fake_slept <= RECEIVE_STALL_US + POLL_US);
+
+	/* A valid reconnect header replaces the idle client and is consumed exactly once. */
+	incoming_length = incoming_used = 0;
+	fake_recv_calls = 0;
+	fake_recv_would_block = 1;
+	fake_accept_result = 43;
+	candidate_used = 0;
+	candidate_length = HEADER_SIZE;
+	put_u16 (candidate_input, FRAME_MAGIC);
+	candidate_input[2] = PROTOCOL_VERSION;
+	candidate_input[3] = REQUEST_HELLO;
+	put_u32 (candidate_input + 4, 0);
+	replacement_client = -1;
+	replacement_ready = 0;
+	uint8_t old_header[HEADER_SIZE];
+	assert (receive (42, old_header, sizeof old_header, 1) == -1);
+	assert (replacement_ready && replacement_client == 43);
+	used = 0;
+	fake_recv_would_block = 0;
+	assert (serve (43) == 0);
+	assert (output[3] == REPLY_HELLO);
+	/* A failed nonblocking option closes the candidate instead of serving it. */
+	replacement_client = -1;
+	replacement_ready = 0;
+	fake_accept_result = 43;
+	fake_option_error = -1;
+	fake_recv_would_block = 0;
+	fake_recv_release_after = 1;
+	fake_recv_calls = 0;
+	candidate_used = candidate_length = 0;
+	int closes_before = fake_close_calls;
+	assert (receive (42, old_header, sizeof old_header, 1) == -1);
+	assert (replacement_client == -1 && fake_close_calls == closes_before + 1);
+	fake_option_error = 0;
+	fake_recv_would_block = 0;
+	fake_recv_release_after = 0;
+	fake_recv_calls = 0;
+
 	check_cpu_times ();
 	check_write_memory ();
 	check_find_threads ();

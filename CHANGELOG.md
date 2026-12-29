@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A PC that vanished without closing its socket no longer blocks reconnects. The agent
+  still lets an idle client wait for crash events and drops a stalled partial request after five seconds.
+
 - The agent can close sockets even when the shared heap is full. Opening the socket
   service with handle zero now works.
 
