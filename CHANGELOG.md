@@ -26,6 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- If Wii Mode cannot start, the launcher now asks to return to the Wii U Menu.
+
 - The LED worker retries a late BSP service and skips LED requests when the IOSU
   fault monitor has seen BSP stop, so it can keep checking the screen thread.
 

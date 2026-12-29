@@ -1,3 +1,4 @@
+#include <sysapp/launch.h>
 #include <coreinit/memdefaultheap.h>
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
@@ -36,6 +37,8 @@ int main (int argc, char **argv)
 		WHBLogPrint ("vwii-launch: not launching");
 	}
 
+	if (!buffer || result)
+		SYSLaunchMenu ();
 	while (WHBProcIsRunning ())
 		OSSleepTicks (OSMillisecondsToTicks (100));
 	if (buffer)
