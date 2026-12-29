@@ -44,13 +44,20 @@ typedef struct {
 } OptionRequest;
 
 static int socket_handle;
+/* Keep the close argument outside transient allocation pressure so failed sockets can be released. */
+static uint32_t *close_request;
 
 void net_open (void)
 {
 	int handle;
-	while ((handle = open_device (SOCKET_DEVICE, 0)) <= 0)
+	while ((handle = open_device (SOCKET_DEVICE, 0)) < 0)
 		mcp_usleep (OPEN_RETRY_US);
 	socket_handle = handle;
+	while (!close_request) {
+		close_request = shared_alloc (4);
+		if (!close_request)
+			mcp_usleep (OPEN_RETRY_US);
+	}
 }
 
 static int call (uint32_t command, const void *input, uint32_t input_length, void *output,
@@ -74,13 +81,10 @@ int net_socket (void)
 
 int net_close (int socket)
 {
-	uint32_t *request = shared_alloc (4);
-	if (!request)
+	if (!close_request)
 		return NET_NO_MEMORY;
-	request[0] = socket;
-	int result = call (COMMAND_CLOSE, request, 4, 0, 0);
-	shared_free (request);
-	return result;
+	*close_request = socket;
+	return call (COMMAND_CLOSE, close_request, 4, 0, 0);
 }
 
 int net_set_option (int socket, int level, int option, int value)

@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The agent can close sockets even when the shared heap is full. Opening the socket
+  service with handle zero now works.
+
 - A screenshot that the graphics thread has started can no longer keep the remote control
   server waiting indefinitely as a program exits.
 
