@@ -143,13 +143,32 @@ static void clear_buffer (Led *led)
 	led->buffer[BSP_ATTRIBUTE_SIZE_OFFSET + 3] = 1;
 }
 
+/* The LED thread is also the screen watchdog. A stopped BSP worker might
+ * never answer even a close or a preview's final restore. */
+static int bsp_unavailable (void)
+{
+	return (fault_scan ().processes & (1 << PID_BSP)) != 0;
+}
+
 int led_open (Led *led)
 {
+	if (bsp_unavailable ())
+		return LED_PULSE_UNAVAILABLE;
 	led->device = -1;
 	led->buffer = shared_alloc (BSP_BUFFER_CAPACITY);
 	if (!led->buffer)
 		return -1;
-	led->device = open_device (BSP_DEVICE, 0);
+	for (unsigned attempt = 0; attempt < 10; attempt++) {
+		if (attempt)
+			rest (100000);
+		if (bsp_unavailable ()) {
+			led->device = LED_PULSE_UNAVAILABLE;
+			break;
+		}
+		led->device = open_device (BSP_DEVICE, 0);
+		if (led->device >= 0)
+			break;
+	}
 	if (led->device < 0) {
 		shared_free (led->buffer);
 		led->buffer = 0;
@@ -160,6 +179,8 @@ int led_open (Led *led)
 
 int led_read (Led *led, uint8_t *value)
 {
+	if (bsp_unavailable ())
+		return LED_PULSE_UNAVAILABLE;
 	clear_buffer (led);
 	led->buffer[0] = 'S';
 	led->buffer[1] = 'M';
@@ -177,6 +198,8 @@ int led_read (Led *led, uint8_t *value)
 
 int led_write (Led *led, uint8_t value)
 {
+	if (bsp_unavailable ())
+		return LED_PULSE_UNAVAILABLE;
 	clear_buffer (led);
 	led->buffer[0] = 'S';
 	led->buffer[1] = 'M';
@@ -191,7 +214,8 @@ int led_write (Led *led, uint8_t value)
 void led_close (Led *led)
 {
 	if (led->device >= 0) {
-		close_device (led->device);
+		if (!bsp_unavailable ())
+			close_device (led->device);
 		led->device = -1;
 	}
 	if (led->buffer) {

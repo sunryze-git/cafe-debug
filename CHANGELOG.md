@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The LED worker retries a late BSP service and skips LED requests when the IOSU
+  fault monitor has seen BSP stop, so it can keep checking the screen thread.
+
 - The agent receives a complete write request before opening a file. Settings saves now
   stage the replacement and recover the previous settings after an interrupted rename.
   The CLI and desktop app verify uploads on the card before replacing existing files.
