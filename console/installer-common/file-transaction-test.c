@@ -10,7 +10,7 @@ typedef struct {
 	uint8_t *data[8];
 	size_t length[8];
 	int fail_probe, fail_read, fail_read_call, fail_write, fail_rename_call, fail_remove;
-	int read_calls, rename_calls, remove_calls;
+	int read_calls, rename_calls, remove_calls, change_during_stage;
 } Mock;
 
 static int find (Mock *mock, const char *path)
@@ -72,6 +72,8 @@ static int write_data (void *context, const char *path, const uint8_t *data, siz
 	Mock *mock = context;
 	if (mock->fail_write)
 		return 0;
+	if (mock->change_during_stage && !strcmp (path, "target.new"))
+		put (mock, "target", "changed");
 	int i = slot (mock, path);
 	if (i < 0)
 		return 0;
@@ -163,7 +165,17 @@ int main (void)
 	assert (find (&mock, "target.bak") < 0);
 	clean (&mock);
 
-	for (int fail = 1; fail <= 3; ++fail) {
+	for (int restore_fails = 0; restore_fails <= 1; ++restore_fails) {
+		mock = (Mock) { .change_during_stage = 1, .fail_rename_call = restore_fails ? 2 : 0 };
+		put (&mock, "target", "old");
+		assert (!replace (&mock));
+		assert_file (&mock, restore_fails ? "target.rollback" : "target", "changed");
+		assert_file (&mock, "target.bak", "old");
+		assert (find (&mock, "target.new") < 0);
+		clean (&mock);
+	}
+
+	for (int fail = 1; fail <= 4; ++fail) {
 		mock = (Mock) { .fail_read_call = fail };
 		put (&mock, "target", "old");
 		assert (!replace (&mock));
@@ -195,17 +207,19 @@ int main (void)
 
 	mock = (Mock) { 0 };
 	put (&mock, "target", "old");
-	mock.fail_read_call = 4;
+	mock.fail_read_call = 5;
 	assert (!replace (&mock));
+	assert_file (&mock, "target.new", "replacement");
 	assert_file (&mock, "target", "old");
 	assert_file (&mock, "target.bak", "old");
 	clean (&mock);
 
 	mock = (Mock) { 0 };
 	put (&mock, "target", "old");
-	mock.fail_read_call = 4;
-	mock.fail_remove = 1;
+	mock.fail_read_call = 5;
+	mock.fail_rename_call = 3;
 	assert (!replace (&mock));
+	assert_file (&mock, "target", "replacement");
 	assert_file (&mock, "target.rollback", "old");
 	assert_file (&mock, "target.bak", "old");
 	clean (&mock);

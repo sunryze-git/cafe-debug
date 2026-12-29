@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- If another writer changes a plugin during installation, the installer now preserves the
+  displaced file and stops. A failed final read leaves the unverified copy for recovery.
 - After a crash, POWER and EJECT pressed within one poll now follow the order in the
   system log. The agent refuses a conflicting PC request once a button has been selected.
 - If Wii Mode cannot start, the launcher now asks to return to the Wii U Menu.

@@ -76,9 +76,17 @@ static inline int installer_replace (const InstallerFileOps *ops, const char *ta
 			(void) ops->remove (ops->context, staged);
 			return 0;
 		}
+		/* The file might have changed while we verified the backup and stage.
+		 * Only the displaced file tells us which bytes we actually took away. */
+		if (!installer_read_equals (ops, rollback, old_data, old_length)) {
+			if (ops->probe (ops->context, target) == 0)
+				ops->rename (ops->context, rollback, target);
+			ops->remove (ops->context, staged);
+			return 0;
+		}
 	}
 
-	if (ops->rename (ops->context, staged, target) != 0) {
+	if (ops->probe (ops->context, target) != 0 || ops->rename (ops->context, staged, target) != 0) {
 		/* A failed rename never gives us ownership of the destination. */
 		if (target_state && ops->probe (ops->context, target) == 0)
 			ops->rename (ops->context, rollback, target);
@@ -86,12 +94,15 @@ static inline int installer_replace (const InstallerFileOps *ops, const char *ta
 		return 0;
 	}
 	if (!installer_read_equals (ops, target, new_data, new_length)) {
-		if (ops->remove (ops->context, target) == 0 && target_state)
+		/* Keep unverified data for recovery. A read failure cannot tell us
+		 * whether this is still our file. */
+		if (ops->probe (ops->context, staged) == 0 && ops->rename (ops->context, target, staged) == 0
+		    && target_state && ops->probe (ops->context, target) == 0)
 			ops->rename (ops->context, rollback, target);
 		return 0;
 	}
 
-	if (target_state == 1 && ops->remove (ops->context, rollback) != 0)
+	if (target_state == 1 && (!installer_read_equals (ops, rollback, old_data, old_length) || ops->remove (ops->context, rollback) != 0))
 		return 2;
 	return 1;
 }
