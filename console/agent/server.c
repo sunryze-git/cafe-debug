@@ -2,6 +2,7 @@
  * that it keeps answering after the PowerPC crashed. */
 #include "server.h"
 #include "bsp.h"
+#include "config.h"
 #include "fsa.h"
 #include "mcp.h"
 #include "net.h"
@@ -43,6 +44,9 @@
 #define SD_LIST_HEADER 7
 #define SD_READ_HEADER 9
 #define SD_WRITE_HEADER 9
+#define AGENT_CONFIG_PATH FSA_SD_VOLUME CONFIG_PATH
+#define AGENT_CONFIG_TEMP AGENT_CONFIG_PATH ".new"
+#define AGENT_CONFIG_BACKUP AGENT_CONFIG_PATH ".bak"
 /* The longest request the buffer holds is a RenameSd with two paths */
 #define REQUEST_BUFFER (2 + 2 * MAX_SD_PATH)
 #define SD_ENTRY_MAX (4 + 4 + 1 + MAX_SD_PATH)
@@ -980,49 +984,107 @@ static int open_for_write (Fsa *fsa, uint32_t offset, int *handle)
 	return status;
 }
 
-/* Receives the data that follows the path in chunks and writes each, and receives all of it even when
- * the write fails, so that the next request starts where it should */
+static int sd_path_equals (const char *left, const char *right)
+{
+	while (*left && *left == *right) {
+		left++;
+		right++;
+	}
+	return *left == *right;
+}
+
+static int path_exists (Fsa *fsa, const char *path)
+{
+	int handle;
+	int status = fsa_open_file (fsa, path, "r", &handle);
+	if (!status) {
+		status = fsa_close_file (fsa, handle);
+		return status ? status : 1;
+	}
+	return status == FSA_NOT_FOUND ? 0 : status;
+}
+
+/* The old settings stay at .bak during the two non-replacing renames. Never use
+ * an existing staging or backup file as scratch. */
+static int save_config (Fsa *fsa, const uint8_t *data, uint32_t length)
+{
+	int target = path_exists (fsa, AGENT_CONFIG_PATH);
+	if (target < 0)
+		return target;
+	int status = path_exists (fsa, AGENT_CONFIG_TEMP);
+	if (!status)
+		status = path_exists (fsa, AGENT_CONFIG_BACKUP);
+	if (status)
+		return status < 0 ? status : LOG_REFUSED;
+	int handle;
+	status = fsa_open_file (fsa, AGENT_CONFIG_TEMP, "w", &handle);
+	if (status)
+		return status;
+	int count = fsa_write_file (fsa, data, length, handle);
+	status = fsa_close_file (fsa, handle);
+	if (count != (int) length)
+		status = count < 0 ? count : -1;
+	if (!status && target)
+		status = fsa_rename (fsa, AGENT_CONFIG_PATH, AGENT_CONFIG_BACKUP);
+	if (status) {
+		fsa_remove (fsa, AGENT_CONFIG_TEMP);
+		return status;
+	}
+	status = fsa_rename (fsa, AGENT_CONFIG_TEMP, AGENT_CONFIG_PATH);
+	if (status) {
+		if (target && fsa_rename (fsa, AGENT_CONFIG_BACKUP, AGENT_CONFIG_PATH))
+			return status;
+		fsa_remove (fsa, AGENT_CONFIG_TEMP);
+	} else if (target)
+		status = fsa_remove (fsa, AGENT_CONFIG_BACKUP);
+	return status;
+}
+
+/* Receive the whole bounded frame before any truncating open. A failed allocation
+ * still drains the frame so the connection stays synchronized. */
 static int handle_write_sd (int client, const uint8_t *payload, uint32_t path_length, uint32_t data_length)
 {
 	uint32_t offset = get_u32 (payload);
 	int status = copy_sd_change_path (payload + SD_WRITE_HEADER, path_length) ? 0 : LOG_REFUSED;
-	Fsa fsa = { 0 };
-	int handle = -1;
-	if (!status)
-		status = open_fsa_for_path (&fsa);
-	if (!status && (status = open_for_write (&fsa, offset, &handle)) != 0)
-		handle = -1;
-	uint8_t *data = shared_alloc (LOG_CHUNK);
+	int config = !status && sd_path_equals (sd_path, AGENT_CONFIG_PATH);
+	if (config && (offset || data_length > CONFIG_MAX))
+		status = LOG_REFUSED;
+	uint8_t *data = status ? 0 : shared_alloc (data_length ? data_length : 1);
 	if (!status && !data)
 		status = -1;
-	uint32_t written = 0;
-	int received = 0;
-	for (uint32_t left = data_length; left;) {
-		uint32_t part = left < LOG_CHUNK ? left : LOG_CHUNK;
-		if ((received = receive (client, data ? data : chunk, part, 0)) < 0)
-			break;
-		left -= part;
-		if (status)
-			continue;
-		int count = fsa_write_file (&fsa, data, part, handle);
-		if (count != (int) part)
-			status = count < 0 ? count : -1;
-		else
-			written += part;
+	for (uint32_t pos = 0; pos < data_length;) {
+		uint32_t part = data_length - pos < LOG_CHUNK ? data_length - pos : LOG_CHUNK;
+		if (receive (client, data ? data + pos : chunk, part, 0) < 0) {
+			shared_free (data);
+			return -1;
+		}
+		pos += part;
 	}
-	if (data)
-		shared_free (data);
-	if (handle >= 0) {
+	Fsa fsa = { 0 };
+	if (!status)
+		status = open_fsa_for_path (&fsa);
+	int handle;
+	if (!status && config)
+		status = save_config (&fsa, data, data_length);
+	else if (!status && !(status = open_for_write (&fsa, offset, &handle))) {
+		for (uint32_t pos = 0; pos < data_length;) {
+			uint32_t part = data_length - pos < LOG_CHUNK ? data_length - pos : LOG_CHUNK;
+			int count = fsa_write_file (&fsa, data + pos, part, handle);
+			if (count != (int) part) {
+				status = count < 0 ? count : -1;
+				break;
+			}
+			pos += part;
+		}
 		int closed = fsa_close_file (&fsa, handle);
 		if (!status)
 			status = closed;
 	}
+	shared_free (data);
 	if (fsa.buffer)
 		fsa_close (&fsa);
-	if (received < 0)
-		return -1;
 	uint8_t size[4];
-	put_u32 (size, status ? 0 : offset + written);
+	put_u32 (size, status ? 0 : offset + data_length);
 	if (send_with_word (client, REPLY_WRITE_SD, (uint32_t) status, sizeof size) < 0)
 		return -1;
 	return net_send_all (client, size, sizeof size);

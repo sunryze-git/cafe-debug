@@ -632,7 +632,7 @@ fn validate_sd_path(path: &str) -> Result<(), Error> {
 }
 
 /// Writes are only allowed below the SD card, never on the card's root itself
-fn validate_sd_write_path(path: &str) -> Result<(), Error> {
+pub(crate) fn validate_sd_write_path(path: &str) -> Result<(), Error> {
     validate_sd_path(path)?;
     if !path.starts_with("/vol/external01/") {
         return Err(Error::SdPathRefused(path.to_owned()));

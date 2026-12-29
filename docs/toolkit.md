@@ -92,9 +92,9 @@ Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readabl
 
 Browse the SD card, internal storage, USB and system storage, and download files. On the SD card you
 can also upload files, create folders, and rename or delete entries; the other locations are
-read-only. Delete asks first and removes a file or an empty folder. Cancelling an upload leaves the
-part already written on the card. Older agents answer that they are too old; update them from
-Dashboard.
+read-only. Delete asks first and removes a file or an empty folder. Uploads are checked on the card before they replace an existing file.
+Cancellation or disconnect can leave a sibling file named `.cafe-debug-upload-*.tmp`. If the
+connection drops during replacement, the previous file may have the matching `.bak` name.
 
 ## History
 

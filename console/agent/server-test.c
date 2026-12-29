@@ -35,6 +35,9 @@ static uint32_t fake_recv_calls, fake_recv_release_after;
 static uint32_t fake_entries, fake_index;
 static int fake_read_error, fake_open_error, fake_close_directory;
 static int fake_allocation_error, fake_sd_mounts;
+static int fake_config_mode, fake_config_target_exists, fake_config_backup_exists, fake_config_temp_exists;
+static int fake_config_close_error, fake_config_write_error, fake_config_short_write, fake_config_renames;
+static int fake_config_rename_error;
 Block block;
 volatile uint32_t crash_number, text_revision, shutdown_request;
 
@@ -188,6 +191,24 @@ static const char *fake_open_mode;
 int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle)
 {
 	(void) fsa;
+	if (fake_config_mode) {
+		if (!strcmp (path, AGENT_CONFIG_PATH)) {
+			if (!fake_config_target_exists)
+				return -0x30017;
+		} else if (!strcmp (path, AGENT_CONFIG_BACKUP)) {
+			if (!fake_config_backup_exists)
+				return -0x30017;
+		} else {
+			assert (strcmp (path, AGENT_CONFIG_TEMP) == 0);
+			if (!strcmp (mode, "r") && !fake_config_temp_exists)
+				return -0x30017;
+			assert (!strcmp (mode, "r") || !strcmp (mode, "w"));
+		}
+		fake_open_mode = mode;
+		*handle = 10;
+		fake_file_offset = 0;
+		return 0;
+	}
 	assert (strcmp (path, expected_file) == 0);
 	fake_open_mode = mode;
 	*handle = 10;
@@ -221,7 +242,7 @@ int fsa_close_file (Fsa *fsa, int handle)
 {
 	(void) fsa;
 	(void) handle;
-	return 0;
+	return fake_config_close_error;
 }
 
 static uint8_t fake_written[2 * MAX_SD_WRITE];
@@ -234,6 +255,12 @@ int fsa_write_file (Fsa *fsa, const void *data, uint32_t length, int handle)
 	fake_writes++;
 	if (fake_write_error)
 		return fake_write_error;
+	if (fake_config_mode && fake_config_write_error)
+		return fake_config_write_error;
+	if (fake_config_mode && fake_config_short_write)
+		return (int) length - 1;
+	if (fake_config_mode)
+		fake_config_temp_exists = 1;
 	memcpy (fake_written + fake_written_length, data, length);
 	fake_written_length += length;
 	return length;
@@ -244,6 +271,14 @@ static char fake_command, fake_path[sizeof sd_path], fake_second[sizeof sd_path]
 int fsa_remove (Fsa *fsa, const char *path)
 {
 	(void) fsa;
+	if (fake_config_mode && !strcmp (path, AGENT_CONFIG_TEMP)) {
+		fake_config_temp_exists = 0;
+		return 0;
+	}
+	if (fake_config_mode && !strcmp (path, AGENT_CONFIG_BACKUP)) {
+		fake_config_backup_exists = 0;
+		return 0;
+	}
 	fake_command = 'r';
 	strcpy (fake_path, path);
 	return 0;
@@ -258,6 +293,30 @@ int fsa_make_directory (Fsa *fsa, const char *path)
 int fsa_rename (Fsa *fsa, const char *from, const char *to)
 {
 	(void) fsa;
+	if (fake_config_mode) {
+		fake_config_renames++;
+		if (fake_config_renames == fake_config_rename_error)
+			return -0x3001d;
+		if (!strcmp (from, AGENT_CONFIG_PATH) && !strcmp (to, AGENT_CONFIG_BACKUP)
+		    && fake_config_target_exists && !fake_config_backup_exists) {
+			fake_config_target_exists = 0;
+			fake_config_backup_exists = 1;
+			return 0;
+		}
+		if (!strcmp (from, AGENT_CONFIG_BACKUP) && !strcmp (to, AGENT_CONFIG_PATH)
+		    && fake_config_backup_exists && !fake_config_target_exists) {
+			fake_config_backup_exists = 0;
+			fake_config_target_exists = 1;
+			return 0;
+		}
+		if (!strcmp (from, AGENT_CONFIG_TEMP) && !strcmp (to, AGENT_CONFIG_PATH)
+		    && !fake_config_target_exists) {
+			fake_config_temp_exists = 0;
+			fake_config_target_exists = 1;
+			return 0;
+		}
+		return -0x30016;
+	}
 	fake_command = 'm';
 	strcpy (fake_path, from);
 	strcpy (fake_second, to);
@@ -642,6 +701,11 @@ static void check_splash_write (void)
 
 static void check_sd_changes (void)
 {
+	/* A disconnect in chunk two must not open the live file. */
+	uint32_t interrupted = queue_write ("/vol/external01/new.bin", 0, 5000);
+	incoming_length--;
+	assert (receive_write_sd (42, incoming, interrupted) == -1 && !fake_open_mode && !fake_writes);
+
 	/* A new file, written in chunks */
 	expected_file = FSA_SD_VOLUME "/new.bin";
 	uint32_t length = queue_write ("/vol/external01/new.bin", 0, 5000);
@@ -739,6 +803,80 @@ static void check_sd_changes (void)
 	used = 0;
 }
 
+static void check_agent_config_failure_safety (void)
+{
+	static const char path[] = "/vol/external01/wiiu/cafe-debug/agent.cfg";
+	uint32_t length = queue_write (path, 0, 32);
+	fake_config_mode = 1;
+	fake_config_target_exists = 1;
+	fake_config_backup_exists = 0;
+	fake_config_temp_exists = 0;
+	fake_config_renames = 0;
+
+	/* Allocation failure drains the frame but does not open a file or rename the live config. */
+	fake_allocation_error = 1;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -1);
+	fake_allocation_error = 0;
+
+	/* A disconnect inside the frame never opens the staging file or moves the live config. */
+	length = queue_write (path, 0, 32);
+	incoming_length--;
+	assert (receive_write_sd (42, incoming, length) == -1);
+	assert (fake_config_renames == 0 && !fake_open_mode);
+
+	/* Never truncate an existing reserved staging path whose ownership cannot be established. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 1;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+
+	/* A negative or short stage write is closed and never reaches either commit rename. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_write_error = -0x3001c;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001c);
+	fake_config_write_error = 0;
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_short_write = 1;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -1);
+	fake_config_short_write = 0;
+
+	/* A failed close also blocks publication of the staged bytes. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_close_error = -0x3001d;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001d);
+	fake_config_close_error = 0;
+
+	/* A failed publish restores the original and removes only this request's stage. */
+	length = queue_write (path, 0, 32);
+	fake_config_rename_error = 2;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001d);
+	assert (fake_config_renames == 3 && fake_config_target_exists && !fake_config_backup_exists && !fake_config_temp_exists);
+	fake_config_rename_error = 0;
+
+	/* A successful commit leaves no recovery files. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_renames = 0;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_OK);
+	assert (fake_config_renames == 2 && fake_config_target_exists && !fake_config_backup_exists && !fake_config_temp_exists);
+	fake_config_mode = 0;
+	fake_sd_mounts = 0;
+}
+
 int main (void)
 {
 	uint8_t first_byte;
@@ -806,6 +944,7 @@ int main (void)
 	check_find_threads ();
 	check_splash_write ();
 	check_sd_changes ();
+	check_agent_config_failure_safety ();
 	uint8_t bsp_payload[8];
 	put_u32 (bsp_payload, BSP_BOARD_REVISION);
 	used = 0;

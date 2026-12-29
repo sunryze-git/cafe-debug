@@ -17,3 +17,6 @@ pub use message::{
     Request, SD_LIST_LIMIT, SdEntry, SdList, SdRead, SdStatus, SdWrite, ThreadScan, WriteResult,
     kind,
 };
+
+mod upload;
+pub use upload::SdUpload;

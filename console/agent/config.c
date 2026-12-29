@@ -4,7 +4,7 @@
 #include "shared.h"
 
 /* /dev/fsa may not answer yet early in boot */
-#define OPEN_ATTEMPTS 10
+#define OPEN_ATTEMPTS 30
 #define OPEN_RETRY_US 1000000
 
 volatile uint32_t config_changed;
@@ -86,33 +86,48 @@ uint32_t config_parse (const char *text, uint32_t length, uint32_t changed)
 	return changed;
 }
 
-static void read_config (Fsa *fsa)
+/* A power loss between the two renames can leave the previous version at .bak. */
+static int read_config (Fsa *fsa)
 {
 	int handle;
-	if (fsa_open_file (fsa, FSA_SD_VOLUME CONFIG_PATH, "r", &handle))
-		return;
+	int status = fsa_open_file (fsa, FSA_SD_VOLUME CONFIG_PATH, "r", &handle);
+	if (status == FSA_NOT_FOUND)
+		status = fsa_open_file (fsa, FSA_SD_VOLUME CONFIG_PATH ".bak", "r", &handle);
+	if (status == FSA_NOT_FOUND)
+		return 0;
+	if (status)
+		return status;
 	/* Never take a truncated value at the size limit for a valid setting. */
 	char *text = shared_alloc (CONFIG_MAX + 1);
-	int length = text ? fsa_read_file (fsa, text, CONFIG_MAX + 1, handle) : 0;
-	if (length > 0 && length <= CONFIG_MAX)
+	int length = text ? fsa_read_file (fsa, text, CONFIG_MAX + 1, handle) : -1;
+	status = fsa_close_file (fsa, handle);
+	if (!status && length > 0 && length <= CONFIG_MAX)
 		config_changed = config_parse (text, (uint32_t) length, config_changed);
 	if (text)
 		shared_free (text);
-	fsa_close_file (fsa, handle);
+	return length < 0 ? length : status;
 }
 
 void config_load (void)
 {
-	Fsa fsa;
-	int status = fsa_open (&fsa);
-	for (uint32_t attempt = 1; status && attempt < OPEN_ATTEMPTS; attempt++) {
-		mcp_usleep (OPEN_RETRY_US);
-		status = fsa_open (&fsa);
+	for (uint32_t attempt = 0; attempt < OPEN_ATTEMPTS; attempt++) {
+		if (attempt)
+			mcp_usleep (OPEN_RETRY_US);
+		Fsa fsa;
+		if (fsa_open (&fsa))
+			continue;
+		/* An already mounted SD card and an absent card can both fail Mount.
+		 * Check the volume itself before treating a missing file as defaults. */
+		fsa_mount_sd (&fsa);
+		int directory;
+		int status = fsa_open_directory (&fsa, FSA_SD_VOLUME, &directory);
+		if (!status) {
+			status = fsa_close_directory (&fsa, directory);
+			if (!status)
+				status = read_config (&fsa);
+		}
+		fsa_close (&fsa);
+		if (!status)
+			return;
 	}
-	if (status)
-		return;
-	/* Fails when MochaPayload has already mounted the card, which is the usual case */
-	fsa_mount_sd (&fsa);
-	read_config (&fsa);
-	fsa_close (&fsa);
 }

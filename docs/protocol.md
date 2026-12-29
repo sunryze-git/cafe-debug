@@ -194,7 +194,14 @@ replaced or created. Every other root is answered with status 1.
   data; a length of 0 creates an empty file. At an offset above 0 the file must exist and its size must
   equal the offset (append only), otherwise the answer is status 1 and nothing is written. An upload
   sends consecutive chunks at offsets 0, then each chunk's end. The agent closes the file after each
-  request, and the reply's size is the file's size after the write.
+  request, and the reply's size is the file's size after the write. The agent receives the entire
+  frame before opening the destination. The CLI and app upload to an unused sibling, verify
+  its bytes, then rename the previous destination to a backup before publishing the new file.
+  FSA cannot replace an existing name in one rename. A lost connection between renames can
+  leave the original under the backup name.
+- The settings editor writes `/wiiu/cafe-debug/agent.cfg` in one frame at offset zero, up to
+  1024 bytes. The agent stages it at `agent.cfg.new`. It moves the old version to `agent.cfg.bak`
+  until the new one is in place and reads the backup at boot if the live file is missing.
 - `RemoveSd` removes a file or an empty folder.
 - `RenameSd` renames or moves a file or folder within the card; it fails if the target exists.
 - `MakeSdDirectory` creates one folder whose parent must exist.

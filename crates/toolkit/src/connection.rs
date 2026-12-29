@@ -1010,6 +1010,7 @@ impl Worker {
             .len();
         let size = u32::try_from(size)
             .map_err(|_| format!("{} is larger than 4 GiB", source.display()))?;
+        let upload = protocol::SdUpload::begin(client, path)?;
         let mut buffer = vec![0; MAX_SD_WRITE as usize];
         let mut offset = 0u32;
         let mut progress = Instant::now();
@@ -1022,12 +1023,14 @@ impl Worker {
             file.read_exact(chunk)
                 .map_err(|error| format!("Cannot read {}. {error}", source.display()))?;
             client.set_deadline(Some(Instant::now() + Duration::from_secs(10)));
-            match client.write_sd(path, offset, chunk).map_err(|error| {
-                format!(
-                    "Upload incomplete at {offset} bytes. {}",
-                    sd_write_error(&error)
-                )
-            })? {
+            match client
+                .write_sd(upload.temporary(), offset, chunk)
+                .map_err(|error| {
+                    format!(
+                        "Upload incomplete at {offset} bytes. {}",
+                        sd_write_error(&error)
+                    )
+                })? {
                 protocol::SdWrite::Written { .. } => {}
                 protocol::SdWrite::Refused => {
                     return Err("The agent refused this SD path".into());
@@ -1040,13 +1043,17 @@ impl Worker {
             }
             offset += length;
             if offset == size {
-                return Ok(u64::from(size));
+                break;
             }
             if progress.elapsed() >= Duration::from_millis(100) {
                 self.send(Update::SdUpload(Ok((u64::from(offset), false))));
                 progress = Instant::now();
             }
         }
+        client.set_deadline(None);
+        upload.verify(client, &mut file, size, || cancel.load(Ordering::Acquire))?;
+        upload.commit(client)?;
+        Ok(u64::from(size))
     }
 
     fn archive(&self, update: ArchiveUpdate) {
@@ -1851,22 +1858,70 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut writes = Vec::new();
-            for status in statuses {
-                let frame = Frame::read_from(&mut stream).unwrap();
-                let Wire::WriteSd { offset, data, .. } = Wire::from_frame(&frame).unwrap() else {
-                    panic!("expected WriteSd");
-                };
-                writes.push((offset, data.len()));
-                let reply = match status {
-                    protocol::SdWrite::Written { .. } => protocol::SdWrite::Written {
-                        size: offset + data.len() as u32,
-                    },
-                    other => other,
-                };
-                Message::SdWrite(reply)
-                    .to_frame()
-                    .write_to(&mut stream)
-                    .unwrap();
+            let mut files = std::collections::HashMap::<String, Vec<u8>>::new();
+            let mut write_index = 0;
+            while let Ok(frame) = Frame::read_from(&mut stream) {
+                match protocol::Request::from_frame(&frame).unwrap() {
+                    protocol::Request::ReadSd {
+                        path,
+                        offset,
+                        length,
+                    } => {
+                        let reply = match files.get(&path) {
+                            Some(bytes) => Message::SdRead(protocol::SdRead::Data {
+                                size: bytes.len() as u32,
+                                bytes: bytes[offset as usize..]
+                                    .iter()
+                                    .copied()
+                                    .take(length as usize)
+                                    .collect(),
+                            }),
+                            None => Message::SdRead(protocol::SdRead::Failed(0xfffc_ffe9)),
+                        };
+                        reply.to_frame().write_to(&mut stream).unwrap();
+                    }
+                    protocol::Request::WriteSd { path, offset, data } => {
+                        writes.push((offset, data.len()));
+                        let status = statuses[write_index].clone();
+                        write_index += 1;
+                        let reply = match status {
+                            protocol::SdWrite::Written { .. } => {
+                                let file = files.entry(path).or_default();
+                                if offset == 0 {
+                                    file.clear();
+                                }
+                                file.extend_from_slice(&data);
+                                protocol::SdWrite::Written {
+                                    size: offset + data.len() as u32,
+                                }
+                            }
+                            other => other,
+                        };
+                        Message::SdWrite(reply)
+                            .to_frame()
+                            .write_to(&mut stream)
+                            .unwrap();
+                    }
+                    protocol::Request::RenameSd { from, to } => {
+                        if let Some(file) = files.remove(&from) {
+                            files.insert(to, file);
+                            Message::SdRename(protocol::SdStatus::Done)
+                        } else {
+                            Message::SdRename(protocol::SdStatus::Failed(0xfffc_ffe9))
+                        }
+                        .to_frame()
+                        .write_to(&mut stream)
+                        .unwrap();
+                    }
+                    protocol::Request::RemoveSd { path } => {
+                        files.remove(&path);
+                        Message::SdRemove(protocol::SdStatus::Done)
+                            .to_frame()
+                            .write_to(&mut stream)
+                            .unwrap();
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
             }
             writes
         });

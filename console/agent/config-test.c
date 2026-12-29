@@ -12,7 +12,8 @@ void config_test_usleep (uint32_t microseconds);
 #include "config.c"
 
 static int open_failures, opens, mounts, closes, frees, sleeps;
-static const char *file;
+static const char *file, *backup;
+static int late_sd;
 
 void config_test_usleep (uint32_t microseconds)
 {
@@ -40,10 +41,29 @@ int fsa_mount_sd (Fsa *fsa)
 	return -1;
 }
 
+int fsa_open_directory (Fsa *fsa, const char *path, int *directory)
+{
+	(void) fsa;
+	assert (!strcmp (path, FSA_SD_VOLUME));
+	*directory = 9;
+	return mounts <= late_sd ? FSA_NOT_FOUND : 0;
+}
+
+int fsa_close_directory (Fsa *fsa, int directory)
+{
+	(void) fsa;
+	assert (directory == 9);
+	return 0;
+}
+
 int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle)
 {
 	(void) fsa;
-	assert (!strcmp (path, "/vol/storage_iosu_homebrew/wiiu/cafe-debug/agent.cfg"));
+	if (!strcmp (path, FSA_SD_VOLUME CONFIG_PATH ".bak")) {
+		assert (!file);
+		file = backup;
+	} else
+		assert (!strcmp (path, "/vol/storage_iosu_homebrew/wiiu/cafe-debug/agent.cfg"));
 	assert (!strcmp (mode, "r"));
 	*handle = 7;
 	return file ? 0 : -0x30017;
@@ -145,6 +165,19 @@ int main (void)
 
 	load ("crash_screen = off\n", OPEN_ATTEMPTS);
 	assert (config_changed == 0 && opens == OPEN_ATTEMPTS && mounts == 0 && closes == 0);
+
+	late_sd = 4;
+	load ("crash_led=off", 0);
+	assert (opens == 5 && closes == 5 && sleeps == 4 && config_changed == CONFIG_CRASH_LED);
+	late_sd = OPEN_ATTEMPTS;
+	load ("crash_led=off", 0);
+	assert (opens == OPEN_ATTEMPTS && closes == opens && !config_changed);
+	late_sd = 0;
+	backup = "crash_handler=off";
+	load (0, 0);
+	assert (config_changed == CONFIG_CRASH_HANDLER);
+	load ("crash_screen=off", 0);
+	assert (config_changed == CONFIG_CRASH_SCREEN);
 
 	puts ("config: ok");
 	return 0;

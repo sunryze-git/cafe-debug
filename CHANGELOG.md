@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The agent receives a complete write request before opening a file. Settings saves now
+  stage the replacement and recover the previous settings after an interrupted rename.
+  The CLI and desktop app verify uploads on the card before replacing existing files.
+
 - A PC that vanished without closing its socket no longer blocks reconnects. The agent
   still lets an idle client wait for crash events and drops a stalled partial request after five seconds.
 
