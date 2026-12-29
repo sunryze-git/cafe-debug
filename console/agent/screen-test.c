@@ -249,7 +249,6 @@ uint32_t write_fault_text (const FaultReport *report, char *out)
 void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
 {
 	(void) outlines;
-	(void) outlines;
 	(void) canvas;
 	(void) font;
 	(void) report;
@@ -507,6 +506,21 @@ int main (void)
 	flag = SMC_EVENT_EJECT_BUTTON;
 	poll (&ring);
 	assert (shutdowns == 1 && shutdown_type == 1);
+
+	/* Both orders of two presses in a single poll, including a wrapped first line. */
+	for (int restart = 0; restart <= 1; restart++) {
+		ring.write_offset = CAPACITY - 8;
+		crash ();
+		append (restart ? eject_pressed : power_pressed);
+		append ("\n");
+		append (restart ? power_pressed : eject_pressed);
+		append ("\n");
+		poll (&ring);
+		assert (!shutdowns && shutdown_request == (uint32_t) (1 + restart));
+		append (logs_stored);
+		poll (&ring);
+		assert (shutdowns == 1 && shutdown_type == (uint32_t) restart);
+	}
 
 	/* The first press decides */
 	crash ();

@@ -73,6 +73,10 @@ A `Crash` event reaches only the client that is connected when the crash screen 
 a client connects, the agent treats the current crash number as already announced, so a client that
 connects later reads `CrashReport` instead.
 
+During recovery, the first logged POWER or EJECT press decides. A PC request that conflicts
+with an already selected action gets error 4. If the button flags arrive together without
+a log to order them, POWER wins.
+
 ## Status codes
 
 | Reply | Status |

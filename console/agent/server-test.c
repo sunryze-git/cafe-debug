@@ -1032,6 +1032,12 @@ int main (void)
 		assert (!shutdown_request && !fake_shutdowns);
 	}
 	crash_number = 1;
+	/* An already selected button must not get a contradictory acknowledgement. */
+	shutdown_request = 2;
+	used = 0;
+	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_POWER_REFUSED);
+	assert (shutdown_request == 2 && !fake_shutdowns);
 	/* The screen thread gets the time for a clean end before IOS_Shutdown */
 	for (uint32_t reboot = 0; reboot < 2; reboot++) {
 		used = fake_shutdowns = fake_slept = shutdown_request = 0;

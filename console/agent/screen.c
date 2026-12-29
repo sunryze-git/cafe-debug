@@ -165,7 +165,7 @@ static char ring_at (const volatile SyslogRing *ring, uint32_t position)
 	return ring->data[position >= ring->capacity ? position - ring->capacity : position];
 }
 
-/* Whether text starts between from and to, ring positions with to possibly wrapped below from */
+/* Distance from the first match to the end of the interval, or zero if absent. */
 static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_t to, const char *text,
 			 uint32_t length)
 {
@@ -176,12 +176,12 @@ static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_
 		while (i < length && ring_at (ring, p + i) == text[i])
 			i++;
 		if (i == length)
-			return 1;
+			return to - p;
 	}
 	return 0;
 }
 
-/* Whether text that ends after seen appears in what was written up to now, which may cut it in two */
+/* Include matches split across polls, but only if they end after seen. */
 static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_t now, const char *text,
 			 uint32_t length)
 {
@@ -191,10 +191,8 @@ static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_
 	return text_between (ring, from, from + back + written, text, length);
 }
 
-/* What happened since the last crash: the ring position read up to, the time waited, the first press
- * (0 for POWER, 1 for EJECT), and MCP having stored its logs */
-#define NO_PRESS 0xffffffff
-static uint32_t buttons_seen, since_crash_us, press;
+/* Ring cursor and wait for MCP to finish storing the crash logs. */
+static uint32_t buttons_seen, since_crash_us;
 static int stored;
 
 /* SMC SystemEventFlag, unless IOS-BSP is stopped and would never answer */
@@ -208,7 +206,6 @@ static void watch_buttons (uint32_t shown)
 {
 	buttons_seen = shown;
 	since_crash_us = 0;
-	press = NO_PRESS;
 	stored = 0;
 	uint8_t events;
 	read_events (&events);
@@ -216,8 +213,8 @@ static void watch_buttons (uint32_t shown)
 
 static void pressed (uint32_t reboot)
 {
-	if (press == NO_PRESS)
-		press = reboot;
+	if (!shutdown_request)
+		shutdown_request = 1 + reboot;
 }
 
 /* MCP's event poller reads SMC SystemEventFlag on every other event and logs the press, which clears
@@ -226,10 +223,10 @@ static void read_buttons (const volatile SyslogRing *ring)
 {
 	uint32_t now = ring->write_offset;
 	if (now != buttons_seen) {
-		if (text_written (ring, buttons_seen, now, power_pressed, sizeof power_pressed - 1))
-			pressed (0);
-		if (text_written (ring, buttons_seen, now, eject_pressed, sizeof eject_pressed - 1))
-			pressed (1);
+		int power = text_written (ring, buttons_seen, now, power_pressed, sizeof power_pressed - 1);
+		int eject = text_written (ring, buttons_seen, now, eject_pressed, sizeof eject_pressed - 1);
+		if (power || eject)
+			pressed (eject > power);
 		stored |= text_written (ring, buttons_seen, now, logs_stored, sizeof logs_stored - 1);
 		buttons_seen = now;
 	}
@@ -323,16 +320,11 @@ static void shut_down (uint32_t reboot)
 static void poll (const volatile SyslogRing *ring)
 {
 	wait_poll ();
-	uint32_t asked = shutdown_request;
 	if (!crash_number)
 		return;
-	if (asked)
-		pressed (asked - 1);
 	read_buttons (ring);
-	if (press != NO_PRESS && (stored || since_crash_us >= STORE_WAIT_US)) {
-		shutdown_request = 1 + press;
-		shut_down (press);
-	}
+	if (shutdown_request && (stored || since_crash_us >= STORE_WAIT_US))
+		shut_down (shutdown_request - 1);
 }
 
 /* Copies the last text written before end. MCP zeroes the ring whenever it starts logging, so the ring's last

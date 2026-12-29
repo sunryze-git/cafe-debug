@@ -1269,6 +1269,8 @@ static int handle_read_system_log (int client, const uint8_t *payload, uint32_t 
 static int handle_power (int client, uint32_t reboot)
 {
 	int recovery = crash_number != 0;
+	if (recovery && shutdown_request && shutdown_request != 1 + reboot)
+		return send_error (client, ERROR_POWER_REFUSED);
 	if (!recovery && request_shutdown (reboot) != 0)
 		return send_error (client, ERROR_POWER_REFUSED);
 	uint8_t reply = reboot ? REPLY_RESTART : REPLY_POWERING_OFF;
