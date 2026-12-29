@@ -53,6 +53,14 @@ static void record_cache (int flush, const volatile void *address, uint32_t leng
 }
 
 static uint32_t fake_slept, fake_shutdowns, fake_shutdown_type;
+static int power_status;
+static uint32_t requested_power;
+
+int request_shutdown (uint32_t reboot)
+{
+	requested_power = 1 + reboot;
+	return power_status;
+}
 
 static void fake_usleep (uint32_t microseconds)
 {
@@ -768,10 +776,27 @@ int main (void)
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 1) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	used = 0;
+	crash_number = 1;
 	fail_send = 1;
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
 	fail_send = 0;
 	assert (used == 0 && !shutdown_request && fake_shutdowns == 0);
+	/* Healthy requests must report MCP refusal and never arm either hard fallback. */
+	crash_number = 0;
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		uint8_t type = reboot ? REQUEST_RESTART : REQUEST_POWER_OFF;
+		power_status = -22;
+		used = requested_power = 0;
+		assert (handle_request (42, type, 0, 0) == 0);
+		assert (requested_power == 1 + reboot && output[3] == EVENT_ERROR);
+		assert (get_u32 (output + HEADER_SIZE) == ERROR_POWER_REFUSED && !shutdown_request && !fake_shutdowns);
+		power_status = 0;
+		used = requested_power = 0;
+		assert (handle_request (42, type, 0, 0) == -1);
+		assert (requested_power == 1 + reboot && output[3] == (reboot ? REPLY_RESTART : REPLY_POWERING_OFF));
+		assert (!shutdown_request && !fake_shutdowns);
+	}
+	crash_number = 1;
 	/* The screen thread gets the time for a clean end before IOS_Shutdown */
 	for (uint32_t reboot = 0; reboot < 2; reboot++) {
 		used = fake_shutdowns = fake_slept = shutdown_request = 0;
@@ -1008,7 +1033,7 @@ int main (void)
 	assert (handle_list_sd (42, list_request, SD_LIST_HEADER - 1) == 0);
 	assert (get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	puts ("SD path confinement and refusal replies passed");
-	puts ("power operation validates payloads and requires a delivered acknowledgment");
+	puts ("power requests: clean refusal, acceptance and crash watchdog passed");
 	puts ("memory writes are confined to the application area and read back");
 	puts ("thread scans stay inside one plain-load range, stop at the count and yield");
 	puts ("CPU idle times are read only from tagged contexts inside the application area");

@@ -34,7 +34,7 @@ length followed by that many bytes, with no terminator.
 | `0x01` Hello | none | `0x81` | `u16` protocol version, `u16` 0, then the agent's name in ASCII |
 | `0x02` ReadMemory | `u32` address, `u32` length (at most `0x10000`) | `0x82` | `u32` status (0 read, 1 refused), then on status 0 exactly `length` bytes |
 | `0x03` CrashReport | none | `0x83` | `u32` crash number since the agent started (0: none yet), then the system log text the agent saved for it (at most 12 KiB) |
-| `0x04` Restart | none | `0x84` | none. The agent then closes the connection and restarts the console: MCP suspends IOSU's services first, and `IOS_Shutdown(1)` ends it if that has not worked after 15 seconds |
+| `0x04` Restart | none | `0x84` | none. MCP accepted a clean restart. Only crash recovery can force a restart if MCP fails |
 | `0x05` ListSystemLogs | none | `0x85` | `u32` status, `u32` count, then per file: `u32` size, the 8-byte created and 8-byte modified words of the directory entry, and the name. At most 256 files |
 | `0x06` ReadSystemLog | `u32` offset, `u32` length (at most `0x10000`), name | `0x86` | `u32` status, then on status 0 the bytes read, fewer than asked at the end of the file |
 | `0x07` MemoryRegions | none | `0x87` | `u32` count, then per range: `u32` start, `u32` end (exclusive), `u32` read method (0 kernel read32, 1 MCP loads) |
@@ -82,7 +82,7 @@ connects later reads `CrashReport` instead.
 | ResetDrh, SetFanMode | 0 success, `-1004` refused value, other nonzero values are the BSP service's errors |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
 | CpuTimes, per core | 0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable. Ticks are 0 unless the status is 0 |
-| Error code | 1 unknown type, 2 bad length, 3 bad magic or version |
+| Error code | 1 unknown type, 2 bad length, 3 bad magic or version, 4 power request refused |
 
 BspLedStatus states: 0 idle, 1 queued, 2 active, 3 restored, 4 failed, 5 cancelled. The original byte
 is valid once the LED worker has read it, so a preview cancelled or restored before it started can

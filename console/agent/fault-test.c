@@ -373,7 +373,7 @@ static void reset (int setting)
 	memset (kernel_stack, 0, sizeof kernel_stack);
 	config_changed = setting ? CONFIG_IOSU_FAULT_SCREEN : 0;
 	watching = tried = 0;
-	screen_thread = crash_number = kernel_calls = mask_writes = 0;
+	screen_thread = crash_number = shutdown_request = kernel_calls = mask_writes = 0;
 	server_thread = led_thread = -1;
 	mask = PANIC_MASK_DEFAULT;
 	hw_reset = lt_reset = RESET_BITS;

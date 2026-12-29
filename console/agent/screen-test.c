@@ -313,10 +313,15 @@ static void asked_by_the_pc (void)
 		crash_number = 0;
 		polls (4);
 		assert (!requests[0] && !shutdowns);
-		shutdown_request = 1 + reboot;
-		poll (&ring);
-		assert (!strcmp (requests, reboot ? "R" : "O"));
-		assert (shutdowns == 1 && shutdown_type == reboot && shutdown_at - requested_at == 15000000);
+		powerpc_crashed = 0;
+		transitions_enabled = 0;
+		transition_holds = 3;
+		assert (request_shutdown (reboot) < 0);
+		assert (!enable_calls && !requests[0] && !shutdowns);
+		transitions_enabled = 1;
+		request_result = -22;
+		assert (request_shutdown (reboot) == -22);
+		assert (!strcmp (requests, reboot ? "R" : "O") && !shutdowns);
 
 		/* MCP stores a crash's logs first, as for the buttons */
 		crash ();

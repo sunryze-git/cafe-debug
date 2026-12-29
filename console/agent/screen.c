@@ -277,8 +277,13 @@ static void wait_poll (void)
 }
 
 /* Asks MCP to suspend IOSU's services and then turn the console off or restart it. Returns 0 when it will try. */
-static int request_shutdown (uint32_t reboot)
+int request_shutdown (uint32_t reboot)
 {
+	if (!crash_number || !mcp_powerpc_crashed) {
+		if (!mcp_transitions_enabled)
+			return -1;
+		return reboot ? mcp_request_restart () : mcp_request_power_off (0, MCP_FULL_POWER_OFF);
+	}
 	if (reboot)
 		return mcp_request_restart ();
 	/* Cafe OS disables transitions while a program must not be interrupted, and now cannot enable them */
@@ -335,15 +340,15 @@ static void poll (const volatile SyslogRing *ring)
 {
 	wait_poll ();
 	uint32_t asked = shutdown_request;
-	if (asked && !crash_number)
-		shut_down (asked - 1);
 	if (!crash_number)
 		return;
 	if (asked)
 		pressed (asked - 1);
 	read_buttons (ring);
-	if (press != NO_PRESS && (stored || since_crash_us >= STORE_WAIT_US))
+	if (press != NO_PRESS && (stored || since_crash_us >= STORE_WAIT_US)) {
+		shutdown_request = 1 + press;
 		shut_down (press);
+	}
 }
 
 /* Copies the last text written before end. MCP zeroes the ring whenever it starts logging, so the ring's last
@@ -559,7 +564,7 @@ static void watch (const volatile SyslogRing *ring, uint32_t seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
 		seen = now;
-		if (!crashed || !config_enabled (CONFIG_CRASH_HANDLER))
+		if (!crashed || !config_enabled (CONFIG_CRASH_HANDLER) || (!mcp_powerpc_crashed && !powerpc_stopped ()))
 			continue;
 		silence_audio ();
 		mcp_usleep (SETTLE_US);

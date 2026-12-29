@@ -539,6 +539,7 @@ pub enum ErrorCode {
     UnknownType,
     BadLength,
     BadHeader,
+    PowerRefused,
     Other(u32),
 }
 
@@ -603,6 +604,7 @@ impl ErrorCode {
             1 => ErrorCode::UnknownType,
             2 => ErrorCode::BadLength,
             3 => ErrorCode::BadHeader,
+            4 => ErrorCode::PowerRefused,
             other => ErrorCode::Other(other),
         }
     }
@@ -612,6 +614,7 @@ impl ErrorCode {
             ErrorCode::UnknownType => 1,
             ErrorCode::BadLength => 2,
             ErrorCode::BadHeader => 3,
+            ErrorCode::PowerRefused => 4,
             ErrorCode::Other(code) => code,
         }
     }
@@ -623,6 +626,9 @@ impl fmt::Display for ErrorCode {
             ErrorCode::UnknownType => write!(f, "unknown request type"),
             ErrorCode::BadLength => write!(f, "bad length"),
             ErrorCode::BadHeader => write!(f, "bad magic or version"),
+            ErrorCode::PowerRefused => {
+                write!(f, "the console refused the power request, try again later")
+            }
             ErrorCode::Other(code) => write!(f, "code {code}"),
         }
     }
@@ -2017,6 +2023,7 @@ mod tests {
             ErrorCode::UnknownType,
             ErrorCode::BadLength,
             ErrorCode::BadHeader,
+            ErrorCode::PowerRefused,
             ErrorCode::Other(9),
         ] {
             message_round_trip(Message::Error(code));

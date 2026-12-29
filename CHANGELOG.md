@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Restart and Power off now report a refusal from a running console. They leave active
+  programs’ power holds in place and only force shutdown during crash recovery.
+
 - The crash screen now shows the source of an `OSPanic` even when the previous log entry ran
   straight into the panic's timestamp, as happened on a Wii U Menu assertion.
 - Crash reports no longer use nearby system messages such as `ProcUI:` as the panic message.

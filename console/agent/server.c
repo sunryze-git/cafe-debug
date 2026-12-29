@@ -1142,18 +1142,22 @@ static int handle_read_system_log (int client, const uint8_t *payload, uint32_t 
 	return result;
 }
 
-/* The screen thread ends IOSU cleanly, as for POWER and EJECT. This thread does it only if that one is stuck. */
+/* Only crash recovery needs the screen thread and the hard shutdown watchdog. */
 static int handle_power (int client, uint32_t reboot)
 {
+	int recovery = crash_number != 0;
+	if (!recovery && request_shutdown (reboot) != 0)
+		return send_error (client, ERROR_POWER_REFUSED);
 	uint8_t reply = reboot ? REPLY_RESTART : REPLY_POWERING_OFF;
 	if (send_header (client, reply, 0) < 0)
 		return -1;
 	mcp_usleep (RESTART_DELAY_US);
-	net_close (client);
-	net_close (listener);
-	shutdown_request = 1 + reboot;
-	mcp_usleep (SHUTDOWN_LIMIT_US);
-	shutdown_ios (reboot);
+	if (recovery) {
+		if (!shutdown_request)
+			shutdown_request = 1 + reboot;
+		mcp_usleep (SHUTDOWN_LIMIT_US);
+		shutdown_ios (shutdown_request - 1);
+	}
 	return -1;
 }
 

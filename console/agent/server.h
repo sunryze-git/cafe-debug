@@ -10,7 +10,10 @@ extern volatile uint32_t crash_number;
 /* Odd while the screen thread rewrites block.text */
 extern volatile uint32_t text_revision;
 
-/* Set by the server for the screen thread to end IOSU: 1 turns the console off, 2 restarts it */
+/* Ordinary requests only queue a clean transition. Only crash recovery may force one. */
+int request_shutdown (uint32_t reboot);
+
+/* Post-crash request for the screen thread: 1 turns the console off, 2 restarts it */
 extern volatile uint32_t shutdown_request;
 
 #define compiler_barrier() __asm__ volatile ("" ::: "memory")
