@@ -56,8 +56,6 @@ typedef struct {
 #define ACTIVE_SYSLOG ((SyslogRing *volatile *) 0x05095ecc)
 
 static const char crash_marker[] = "COS encountered unrecoverable";
-/* The PowerPC kernel's line at the start of every title switch */
-static const char switch_marker[] = "KiPrepareTitleAsync";
 static const char crash_count[] = "MCP: life time number of fatal errors - ";
 static const char power_pressed[] = "MCP: Power button pressed";
 static const char eject_pressed[] = "MCP: Eject button pressed";
@@ -78,20 +76,10 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 /* More than Cafe OS ever disables power transitions */
 #define MOST_TRANSITION_HOLDS 16
 
-/* The priority and flag of the toolkit's other thread (toolkit.cpp) */
-/* Root's splash buffers, the TV's at 0x17500000 and the GamePad's at 0x178c0000, measured during a title
- * switch; the server's write table holds the same range */
-#define SPLASH_START 0x17500000
-#define SPLASH_END 0x17a64000
-/* The memory between the two, where a crash screen puts what it reads from the console's font: the PowerPC has
+/* Memory between the two splash buffers, where a crash screen puts what it reads from the console's font: the PowerPC has
  * stopped by then */
 #define SPARE_START 0x17884000
 #define SPARE_END 0x178c0000
-/* The transition screen checks the heads every 20 ms for up to 15 s and redraws at most every 100 ms */
-#define TRANSITION_STEP_US 20000
-#define TRANSITION_STEPS 750
-#define REDRAW_STEPS 5
-#define LOG_TEXT 0x1800
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
@@ -123,11 +111,7 @@ Block block;
 volatile uint32_t crash_number;
 volatile uint32_t text_revision;
 volatile uint32_t shutdown_request;
-/* Only the screen thread uses these: the transition screen's text is done with before a crash is parsed */
-static union {
-	CrashReport report;
-	char log_text[LOG_TEXT];
-} scratch;
+static CrashReport report;
 uint32_t agent_ready;
 
 /* Reads the buffer a head shows into canvas and returns its address, or 0 when the head is off or has no
@@ -144,11 +128,20 @@ static uint32_t head_canvas (uint32_t offset, Canvas *canvas)
 	return surface;
 }
 
-/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0, on both displays, and stores the addresses
+/* A syslog marker alone does not establish ownership of the display or its memory. */
+static int powerpc_stopped (void)
+{
+	return !(kernel_command (KERNEL_READ32, HW_RSTCTRL, 0, 0) & RSTB_CPU);
+}
+
+/* Shows an IOSU fault, or the PowerPC crash report when fault is 0, on both displays, and stores the addresses
  * of the buffers it drew into, 0 for a display that shows none. The buffers are the program's, which are tiled
  * unless it has no graphics of its own, so the displays are black while linear pixels go into them. */
 static void show (const FaultReport *fault, uint32_t surfaces[2])
 {
+	surfaces[0] = surfaces[1] = 0;
+	if (!powerpc_stopped ())
+		return;
 	TrueType *font = (TrueType *) SPARE_START, *outlines = 0;
 	if (truetype_open_shared (font, mcp_shared_data, SHARED_DATA_SIZE))
 		outlines = font;
@@ -168,7 +161,7 @@ static void show (const FaultReport *fault, uint32_t surfaces[2])
 		if (fault)
 			draw_fault_screen (canvas, (const Font *) font_blob, outlines, fault);
 		else
-			draw_crash_screen (canvas, (const Font *) font_blob, outlines, &scratch.report);
+			draw_crash_screen (canvas, (const Font *) font_blob, outlines, &report);
 		flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
 	}
 	for (uint32_t head = 0; head < 2; head++) {
@@ -381,7 +374,7 @@ static uint32_t publish_text (const volatile SyslogRing *ring)
 static uint32_t show_report (const volatile SyslogRing *ring)
 {
 	uint32_t end = publish_text (ring);
-	parse_report (block.text, block.text_length, &scratch.report);
+	parse_report (block.text, block.text_length, &report);
 	if (config_enabled (CONFIG_CRASH_SCREEN)) {
 		uint32_t surfaces[2];
 		show (0, surfaces);
@@ -404,56 +397,6 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 		}
 		seen = now;
 	}
-}
-
-/* Whether a title switch began in what was written since seen */
-static int switch_started (const volatile SyslogRing *ring, uint32_t seen, uint32_t now)
-{
-	return text_written (ring, seen, now, switch_marker, sizeof switch_marker - 1);
-}
-
-/* The canvas of a head that shows a linear buffer lying wholly inside root's splash buffers */
-static int splash_canvas (uint32_t offset, Canvas *canvas)
-{
-	if (gpu_read (GRPH_CONTROL + offset) != GRPH_CONTROL_LINEAR)
-		return 0;
-	uint32_t surface = head_canvas (offset, canvas);
-	return surface >= SPLASH_START && surface < SPLASH_END
-	       && canvas->pitch * canvas->height * 4 <= SPLASH_END - surface;
-}
-
-/* Draws the syslog's newest lines over root's splash on each head that shows it, at most every
- * REDRAW_STEPS steps and only when something changed, until no head shows it after one did, a crash
- * or an IOSU fault starts, the PC asks to end IOSU, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
-static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
-{
-	uint32_t drawn_heads = 0, drawn_at = 0, since_draw = REDRAW_STEPS;
-	for (uint32_t step = 0; step < TRANSITION_STEPS; step++, since_draw++) {
-		Canvas canvases[2];
-		uint32_t heads = splash_canvas (0, &canvases[0]) | splash_canvas (D2_OFFSET, &canvases[1]) << 1;
-		if ((drawn_heads && !heads) || shutdown_request || fault_seen ())
-			break;
-		uint32_t now = ring->write_offset;
-		if (now != seen) {
-			if (text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1))
-				break;
-			seen = now;
-		}
-		if (heads && since_draw >= REDRAW_STEPS && (heads != drawn_heads || now != drawn_at)) {
-			uint32_t length = copy_text (ring, now, scratch.log_text, LOG_TEXT);
-			for (uint32_t head = 0; head < 2; head++)
-				if (heads & (1 << head)) {
-					const Canvas *canvas = &canvases[head];
-					draw_log_screen (canvas, (const Font *) font_blob, scratch.log_text, length);
-					flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
-				}
-			drawn_heads = heads;
-			drawn_at = now;
-			since_draw = 0;
-		}
-		mcp_usleep (TRANSITION_STEP_US);
-	}
-	return seen;
 }
 
 extern uint32_t __bss_start[], __bss_end[];
@@ -485,6 +428,8 @@ static void start_led (void)
 /* Whether a head shows another buffer since show: the GPU may still finish flips the program queued */
 static int screen_replaced (const uint32_t surfaces[2])
 {
+	if (!powerpc_stopped ())
+		return 0;
 	for (uint32_t head = 0; head < 2; head++) {
 		Canvas canvas;
 		uint32_t surface = head_canvas (head * D2_OFFSET, &canvas);
@@ -613,10 +558,6 @@ static void watch (const volatile SyslogRing *ring, uint32_t seen)
 		if (now == seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
-		if (!crashed && config_enabled (CONFIG_TITLE_SWITCH_LOG) && switch_started (ring, seen, now)) {
-			seen = show_transition (ring, now);
-			continue;
-		}
 		seen = now;
 		if (!crashed || !config_enabled (CONFIG_CRASH_HANDLER))
 			continue;

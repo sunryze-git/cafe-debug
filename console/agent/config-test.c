@@ -95,7 +95,7 @@ static uint32_t parse (const char *text)
 int main (void)
 {
 	assert (parse ("crash_screen = off\ncrash_led=0\ntitle_switch_log = false\n")
-		== (CONFIG_CRASH_SCREEN | CONFIG_CRASH_LED | CONFIG_TITLE_SWITCH_LOG));
+		== (CONFIG_CRASH_SCREEN | CONFIG_CRASH_LED));
 
 	assert (parse ("# comment\n; crash_screen = off\n\n  CRASH_LED\t=\tOFF \r\nunknown = off\n"
 		       "title_switch_log = maybe\ncrash_screen off\n")
@@ -127,7 +127,7 @@ int main (void)
 	assert (config_changed == 0 && opens == 1 && mounts == 1 && closes == 1 && frees == 0);
 
 	assert (config_enabled (CONFIG_CRASH_HANDLER) && config_enabled (CONFIG_CRASH_LED)
-		&& config_enabled (CONFIG_CRASH_SCREEN) && config_enabled (CONFIG_TITLE_SWITCH_LOG));
+		&& config_enabled (CONFIG_CRASH_SCREEN));
 	load ("crash_handler = off\n", 0);
 	assert (!config_enabled (CONFIG_CRASH_HANDLER) && config_enabled (CONFIG_CRASH_SCREEN));
 	char large[CONFIG_MAX + 2];

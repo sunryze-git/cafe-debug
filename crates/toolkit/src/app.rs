@@ -2486,13 +2486,6 @@ impl Toolkit {
                 },
                 settings.led,
             ),
-            (
-                Feature::Loading,
-                "agent-loading",
-                "Verbose loading screens",
-                "Show the system log while switching programs.",
-                settings.loading,
-            ),
         ];
         panel
             .child(hint.child(if saving {

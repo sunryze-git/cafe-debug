@@ -170,6 +170,7 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 	(void) c;
 	kernel_calls++;
 	if (a == LT_GPUINDADDR) {
+		assert (!(hw_reset & RSTB_CPU));
 		gpu_selected = b;
 		return 0;
 	}
@@ -322,11 +323,6 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) text, (void) length, (void) report;
 }
 
-void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
-{
-	(void) canvas, (void) font, (void) text, (void) length;
-}
-
 /* The program's buffer is tiled, so linear pixels in it look scrambled until the display reads it as linear: it
  * has to be off, for longer than the frame in which that takes effect */
 static void check_hidden (const Canvas *canvas)
@@ -453,8 +449,14 @@ static void press_power (void)
 	smc_events = SMC_EVENT_POWER_BUTTON;
 }
 
+static void report_marker (void)
+{
+	append ("COS encountered unrecoverable error\n");
+}
+
 static void crash_powerpc (void)
 {
+	hw_reset &= ~RSTB_CPU;
 	append ("COS encountered unrecoverable error\n");
 }
 
@@ -828,7 +830,15 @@ static void crash_handler (void)
 
 static void during_other_work (void)
 {
-	/* A title switch's log screen ends at once, long before its own time is up */
+	/* Neither a title switch nor a crash marker while the CPU is live may touch the GPU. */
+	reset (0);
+	run_for (POLL_US * 2, POLL_US, switch_title);
+	assert (!kernel_calls && !events[0]);
+	reset (0);
+	run_for (4 * SETTLE_US, 0, report_marker);
+	assert (!strchr (events, 'C') && !tv_draws);
+
+	/* Fault detection continues across a switch. */
 	reset (1);
 	run_for (3 * SETTLE_US, POLL_US, switch_title);
 	assert (!strcmp (events, "BHADD"));

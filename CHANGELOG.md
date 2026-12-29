@@ -8,16 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- The desktop app's **Settings** page saves the crash handler, crash screen, crash LED and verbose
-  loading screen choices on the console's SD card. They take effect on the next boot.
+- The desktop app's **Settings** page saves the crash handler, crash screen and crash LED
+  choices on the console's SD card. They take effect on the next boot.
 - `crash_handler = off` in `wiiu/cafe-debug/agent.cfg` leaves PowerPC crashes to the console.
-  The agent still serves the PC and can show the log during title switches.
+  The agent still serves the PC.
 - MCP tools that let an agent see and use the running program: `screenshot` returns the TV or GamePad image,
   and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input. They need the new
   optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
 - `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
 - `cafe-debug sd pull <dir> <local dir>` copies a console directory tree, such as
   `/vol/system_slc/rights`, into a local folder. Run it again after an interruption to get the rest.
+
+### Changed
+
+- Removed the title switch log and its setting. Reading display registers during a GPU reset
+  may have frozen the console. Crash screens now check that the PowerPC is stopped before drawing.
 
 ### Fixed
 

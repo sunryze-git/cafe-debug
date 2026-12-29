@@ -15,7 +15,6 @@ pub enum Feature {
     Handler,
     Screen,
     Led,
-    Loading,
 }
 
 impl Feature {
@@ -24,7 +23,6 @@ impl Feature {
             Self::Handler => "crash_handler",
             Self::Screen => "crash_screen",
             Self::Led => "crash_led",
-            Self::Loading => "title_switch_log",
         }
     }
 
@@ -77,7 +75,6 @@ pub struct AgentSettings {
     pub handler: bool,
     pub screen: bool,
     pub led: bool,
-    pub loading: bool,
 }
 
 fn parse(bytes: &[u8]) -> AgentSettings {
@@ -86,7 +83,6 @@ fn parse(bytes: &[u8]) -> AgentSettings {
         handler: enabled(Feature::Handler),
         screen: enabled(Feature::Screen),
         led: enabled(Feature::Led),
-        loading: enabled(Feature::Loading),
     }
 }
 
@@ -153,7 +149,6 @@ mod tests {
         handler: true,
         screen: true,
         led: true,
-        loading: true,
     };
 
     #[test]
@@ -173,7 +168,6 @@ mod tests {
                 handler: false,
                 screen: true,
                 led: false,
-                loading: false,
             }
         );
     }
@@ -228,10 +222,10 @@ mod tests {
     fn a_missing_file_is_created_only_on_edit() {
         let missing = || (read(), Message::SdRead(SdRead::Failed(NOT_FOUND)));
         assert_eq!(exchange(None, vec![missing()]), Ok(DEFAULTS));
-        let saved = b"title_switch_log = off\n";
+        let saved = b"crash_led = off\n";
         for status in [SdStatus::Done, SdStatus::Failed(ALREADY_EXISTS)] {
             let result = exchange(
-                Some((Feature::Loading, false)),
+                Some((Feature::Led, false)),
                 vec![
                     missing(),
                     (
@@ -251,7 +245,7 @@ mod tests {
             assert_eq!(
                 result,
                 Ok(AgentSettings {
-                    loading: false,
+                    led: false,
                     ..DEFAULTS
                 })
             );

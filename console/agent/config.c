@@ -65,7 +65,6 @@ static uint32_t parse_line (const char *line, uint32_t length, uint32_t changed)
 	uint32_t feature = equals (key, key_length, "crash_handler")       ? CONFIG_CRASH_HANDLER
 			   : equals (key, key_length, "crash_screen")      ? CONFIG_CRASH_SCREEN
 			   : equals (key, key_length, "crash_led")         ? CONFIG_CRASH_LED
-			   : equals (key, key_length, "title_switch_log")  ? CONFIG_TITLE_SWITCH_LOG
 			   : equals (key, key_length, "iosu_fault_screen") ? CONFIG_IOSU_FAULT_SCREEN
 									   : 0;
 	if (!feature || on < 0)
