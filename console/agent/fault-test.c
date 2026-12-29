@@ -95,7 +95,7 @@ static uint32_t code[HANDLERS][HOOK_WORDS], exit_code[PANIC_EXIT_WORDS];
 /* The end of a kernel stack, big-endian words */
 #define STACK_TOP 0x08161000
 static uint32_t kernel_stack[MESSAGE_BELOW_TOP / 4];
-static uint32_t kernel_calls, mask_writes, gpu_selected, gpu[2 * D2_OFFSET / 4], tv_draws;
+static uint32_t kernel_calls, mask_writes, gpu[2 * D2_OFFSET / 4], tv_draws;
 
 /* What the screen thread did, one letter each: A silences audio, S sleeps for SETTLE_US,
  * D draws a fault, C draws a crash, H halts the PowerPC, B stops MCP's heartbeat thread, P panics, O asks MCP for
@@ -169,15 +169,20 @@ uint32_t test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t
 {
 	(void) c;
 	kernel_calls++;
-	if (a == LT_GPUINDADDR) {
+	if (command == KERNEL_GPU_READ || command == KERNEL_GPU_WRITE) {
 		assert (!(hw_reset & RSTB_CPU));
-		gpu_selected = b;
-		return 0;
+		assert (display_register (a, command == KERNEL_GPU_WRITE, b));
+		if (command == KERNEL_GPU_WRITE && (a & ~D2_OFFSET) == GRPH_ENABLE && !b)
+			hidden_at = slept;
+		return command == KERNEL_GPU_READ ? *gpu_register (a) : (*gpu_register (a) = b);
 	}
-	if (a == LT_GPUINDDATA && command == KERNEL_WRITE32 && (gpu_selected & ~D2_OFFSET) == GRPH_ENABLE && !b)
-		hidden_at = slept;
-	if (a == LT_GPUINDDATA)
-		return command == KERNEL_READ32 ? *gpu_register (gpu_selected) : (*gpu_register (gpu_selected) = b);
+	if (command == KERNEL_HOLD_RESET) {
+		assert (a == HW_RSTCTRL || a == LT_RSTCTRL);
+		b = *kernel_word (a) & ~b;
+		command = KERNEL_WRITE32;
+	} else {
+		assert ((a == HW_RSTCTRL && command == KERNEL_READ32) || panic_word_allowed (a, command == KERNEL_WRITE32, b) || (a >= STACK_TOP - MESSAGE_BELOW_TOP && a < STACK_TOP && c >= THREAD_TABLE) || fault_word_allowed (a, command == KERNEL_WRITE32, b, 0));
+	}
 	uint32_t *word = kernel_word (a);
 	if (command == KERNEL_READ32)
 		return *word;

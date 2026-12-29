@@ -8,9 +8,12 @@ The app opens on a paged list of 6 CPU tests and 29 fatal screen presets. It run
 
 ## Build
 
-From the repository root, after `scripts/build-mochapayload.sh` has fetched libmocha into `build/deps`:
+This optional PPC diagnostic needs libmocha's development headers and library. Fetch and pin the
+development dependency from the repository root:
 
 ```sh
+git clone https://github.com/wiiu-env/libmocha.git build/deps/libmocha
+git -C build/deps/libmocha checkout 50fefdf8307a875c63bdbdcf6c973779d4ddac92
 powerpc-eabi-cmake -S console/test-apps/cafe-crash -B build/cafe-crash -G Ninja \
     -DLIBMOCHA_DIR="$PWD/build/deps/libmocha"
 cmake --build build/cafe-crash

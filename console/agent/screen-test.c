@@ -82,8 +82,7 @@ static void *hold_suspend;
 static uint32_t replies;
 static int (*thread_entry) (void *);
 static void *thread_argument;
-/* A fake GPU: the register selected through LT_GPUINDADDR reads as its offset */
-static uint32_t gpu_selected, sleeps;
+static uint32_t sleeps;
 static uint32_t splash_heads, splash_until_sleeps;
 static uint8_t flag;
 static int bsp_status;
@@ -123,10 +122,10 @@ void screen_test_flush (const volatile void *address, uint32_t length)
 uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c)
 {
 	(void) c;
-	if (command == KERNEL_WRITE32 && a == LT_GPUINDADDR)
-		gpu_selected = b & ~GPU_REGISTER_SPACE;
-	if (command != KERNEL_READ32 || a != LT_GPUINDDATA)
+	(void) b;
+	if (command != KERNEL_GPU_READ)
 		return 0;
+	uint32_t gpu_selected = a;
 	uint32_t head = gpu_selected >= 0x6100 + D2_OFFSET ? 1 : 0;
 	uint32_t base = gpu_selected - head * D2_OFFSET;
 	if ((splash_heads & (1 << head)) && sleeps < splash_until_sleeps) {

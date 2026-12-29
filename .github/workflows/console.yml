@@ -29,42 +29,19 @@ jobs:
       - name: Install the agent installer's libraries
         run: dkp-pacman -S --noconfirm --needed wiiu-curl
 
-      # scripts/build-mochapayload.sh builds MochaPayload in /project, like the upstream image
       - name: Build console artifacts
-        run: |
-          mkdir -p /project
-          bash scripts/build-console.sh
+        run: bash scripts/build-console.sh
 
-      - name: Agent host tests
-        run: |
-          agent=console/agent
-          out=build/host-tests
-          flags=(-std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast
-            -ffunction-sections -fdata-sections "-Wl,--gc-sections")
-          mkdir -p "$out"
-          gcc "${flags[@]}" "$agent/server-test.c" -o "$out/server-test"
-          gcc "${flags[@]}" "$agent/bsp-test.c" -o "$out/bsp-test"
-          gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
-          gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
-          gcc "${flags[@]}" -Ibuild/agent "$agent/fault-test.c" -o "$out/fault-test"
-          gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/truetype.c" "$agent/demangle.c" -o "$out/render-test"
-          gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
-          gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
-          gcc "${flags[@]}" "$agent/truetype-test.c" "$agent/truetype.c" -o "$out/truetype-test"
-          plugin=console/remote-control
-          headers=(-Ibuild/deps/prefix/wups/include -idirafter "$DEVKITPRO/wut/include")
-          gcc "${flags[@]}" "${headers[@]}" "$plugin/input-test.c" -o "$out/input-test"
-          gcc "${flags[@]}" -std=gnu99 "${headers[@]}" "$plugin/server-test.c" "$plugin/src/input.c" -pthread -o "$out/remote-server-test"
-          for test in server bsp led screen fault render demangle config truetype input remote-server; do
-            "$out/$test-test"
-          done
+      - name: Console host tests
+        run: bash scripts/test-console.sh
 
       - uses: actions/upload-artifact@v7
         with:
           name: console
           if-no-files-found: error
           path: |
-            build/mochapayload/00_mocha.rpx
+            build/agent/9cafe.ipx
+            build/agent/9smoke.ipx
             build/agent-update/toolkit-install.wuhb
             build/agent-update/manifest.json
             build/agent-installer/agent-installer.wuhb

@@ -34,8 +34,6 @@ IOSU stays running, so you can see what happened.
 ## Features
 
 - **Crash screen** on the TV and GamePad, with demangled stack traces and registers.
-- **Title switch log**: the newest system log lines on the TV and GamePad in place of the loading
-  splash.
 - **Live logs** from the system and your program in one searchable view, recorded per boot.
 - **Crash history**, plus the console's own archive of its last 100 fatal errors.
 - **Memory viewer** with search, typed values and snapshots.
@@ -54,16 +52,17 @@ Cafe Debug provides three interfaces:
 
 ## Quick start
 
-You need a Wii U running [Aroma](https://aroma.foryour.cafe/) and a Linux or Windows x86_64 PC on the
-same network.
+The agent requires [Stroopwafel](https://github.com/StroopwafelCFW/stroopwafel) and Aroma
+on a Wii U with 5.5.x firmware. Without Stroopwafel, stay on [v0.5.0](https://github.com/sunryze-git/cafe-debug/releases/tag/v0.5.0). You also
+need a Linux or Windows x86_64 PC on the same network.
 
 1. Download `cafe-debug-<version>-linux-x86_64.tar.gz` (or `-windows-x86_64.zip`) and
    `cafe-debug-<version>-sd-card.zip` from
    [Releases](https://github.com/sunryze-git/cafe-debug/releases).
-2. On the SD card, back up `wiiu/environments/aroma/modules/setup/00_mocha.rpx`. Then copy the
-   zip's `wiiu` folder onto the card.
-3. Boot the console into Aroma.
-4. Unpack the tarball and start `./cafe-debug-toolkit`, or use the CLI:
+2. Follow [the install guide](docs/install.md) to verify stock Aroma MochaPayload and install the
+   agent IPX. If you used an earlier release, restore stock `00_mocha.rpx` first.
+3. Boot the console into Aroma through Stroopwafel.
+4. Unpack the PC archive and start `./cafe-debug-toolkit`, or use the CLI:
 
    ```sh
    ./cafe-debug --console 192.168.1.20 info
@@ -95,16 +94,17 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-GPL-2.0-or-later. The desktop app, `00_mocha.rpx` and the console plugins link GPL-3.0 components, so
-those binaries are GPL-3.0. Third-party notices are in
+GPL-2.0-or-later. The desktop app and some console binaries link GPL-3.0 components, so those
+binaries are GPL-3.0. The SD agent is independent Cafe Debug IPX code and does not contain
+MochaPayload source. Third-party notices are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Credits
 
-- [MochaPayload](https://github.com/wiiu-env/MochaPayload) and [wiiu-env](https://github.com/wiiu-env)
-  by Maschell and contributors. `console/mochapayload` is a fork. Changes are listed in
-  [TOOLKIT.md](console/mochapayload/TOOLKIT.md).
-- [Aroma](https://aroma.foryour.cafe/), the homebrew environment Cafe Debug runs in.
+- [Stroopwafel](https://github.com/StroopwafelCFW/stroopwafel) and [Aroma](https://aroma.foryour.cafe/),
+  the boot environment and homebrew environment used by Cafe Debug.
+- [MochaPayload](https://github.com/wiiu-env/MochaPayload) by Maschell and contributors is Aroma's
+  stock setup module. Cafe Debug requires the verified v0.2.5 file and leaves it unchanged.
 - [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus, the crash screen font.
 - [Geist](https://github.com/vercel/geist-font), the desktop app's font.
 

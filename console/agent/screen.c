@@ -2,13 +2,8 @@
  * MCP's syslog ring for MCP's "COS encountered unrecoverable error", copies the text before it, and
  * for the TV (D1) and GamePad (D2) display controllers draws the screen as linear pixels into the
  * scan buffer the crashed program left them on, then switches them to linear. GPU registers go
- * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
- * After a crash, a press of POWER turns the console off and a press of EJECT restarts it, since Cafe OS is
- * no longer there to do it.
- * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c), halts the PowerPC and
- * shows them the same way.
- * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
- * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
+ * through the plugin's kernel command, only with the PowerPC held in reset. */
+#include "kernel.h"
 #include "bsp.h"
 #include "config.h"
 #include "fault.h"
@@ -16,10 +11,6 @@
 #include "mcp.h"
 #include "server.h"
 #include "led.h"
-
-#define LT_GPUINDADDR 0x0d800620
-#define LT_GPUINDDATA 0x0d800624
-#define GPU_REGISTER_SPACE 0xc0000000
 
 /* R6xx display controller registers, D1 at 0x6100 and D2 0x800 above */
 #define D2_OFFSET 0x800
@@ -37,23 +28,6 @@ enum {
 #define MAX_HEAD_SIDE 0x1000
 /* 32 bits per pixel, linear aligned */
 #define GRPH_CONTROL_LINEAR 0x00100002
-
-/* Active low; held in reset, the TV's (I2S5) and the GamePad's (I2S3) outputs stop replaying their last
- * 6 ms of sound. HW_RSTCTRL also holds the PowerPC's and other blocks' resets, so only bit 14 changes. */
-#define LT_RSTCTRL 0x0d8005e0
-#define RSTB_AI_I2S5 0x8
-#define HW_RSTCTRL 0x0d800194
-#define RSTB_AI_I2S3 0x4000
-/* The PowerPC's hard and soft resets. IOS-BSP clears the same two bits when MCP halts the PowerPC with
- * bspWrite("PPC", 0, "Exe", 1, 2), but may be the process that stopped. */
-#define RSTB_CPU 0x210
-
-/* MochaPayload's syslogserver.h */
-typedef struct {
-	uint32_t write_offset, read_offset, capacity;
-	char *data;
-} SyslogRing;
-#define ACTIVE_SYSLOG ((SyslogRing *volatile *) 0x05095ecc)
 
 static const char crash_marker[] = "COS encountered unrecoverable";
 static const char crash_count[] = "MCP: life time number of fatal errors - ";
@@ -83,22 +57,33 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
+int display_register (uint32_t offset, int writing, uint32_t value)
+{
+	switch (offset & ~D2_OFFSET) {
+	case GRPH_CONTROL: return !writing || value == GRPH_CONTROL_LINEAR;
+	case GRPH_ENABLE: return !writing || value <= 1;
+	case GRPH_UPDATE: return writing && (!value || value == GRPH_UPDATE_LOCK);
+	case GRPH_PRIMARY_SURFACE_ADDRESS:
+	case GRPH_PITCH:
+	case GRPH_X_END:
+	case GRPH_Y_END: return !writing;
+	default: return 0;
+	}
+}
+
 static uint32_t gpu_read (uint32_t offset)
 {
-	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
-	return kernel_command (KERNEL_READ32, LT_GPUINDDATA, 0, 0);
+	return kernel_command (KERNEL_GPU_READ, offset, 0, 0);
 }
 
 static void gpu_write (uint32_t offset, uint32_t value)
 {
-	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
-	kernel_command (KERNEL_WRITE32, LT_GPUINDDATA, value, 0);
+	kernel_command (KERNEL_GPU_WRITE, offset, value, 0);
 }
 
 static void hold_in_reset (uint32_t address, uint32_t bit)
 {
-	uint32_t reset = kernel_command (KERNEL_READ32, address, 0, 0);
-	kernel_command (KERNEL_WRITE32, address, reset & ~bit, 0);
+	kernel_command (KERNEL_HOLD_RESET, address, bit, 0);
 }
 
 static void silence_audio (void)
@@ -112,7 +97,6 @@ volatile uint32_t crash_number;
 volatile uint32_t text_revision;
 volatile uint32_t shutdown_request;
 static CrashReport report;
-uint32_t agent_ready;
 
 /* Reads the buffer a head shows into canvas and returns its address, or 0 when the head is off or has no
  * usable buffer */
@@ -404,30 +388,21 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 	}
 }
 
-extern uint32_t __bss_start[], __bss_end[];
-extern char __server_stack_start[], __server_stack_end[];
-extern char __led_stack_start[], __led_stack_end[];
-
-/* The agent's own threads, to name them after a fault */
 static int server_thread, led_thread;
 
-static void start_server (void)
+static int start_worker (int (*work) (void *), uint8_t *stack, uint32_t size)
 {
-	int thread = server_thread = create_thread (server_run, 0, __server_stack_end, __server_stack_end - __server_stack_start,
-						    SERVER_PRIORITY, SERVER_FLAGS);
-	if (thread >= 0)
-		start_thread (thread);
-}
-
-static void start_led (void)
-{
-	int thread = led_thread = create_thread (led_run, 0, __led_stack_end, __led_stack_end - __led_stack_start,
-						 SERVER_PRIORITY, SERVER_FLAGS);
-	int result = thread < 0 ? thread : start_thread (thread);
-	if (result < 0) {
-		led_last_error = result;
-		led_state = LED_FAILED;
+	int result = -1;
+	for (unsigned attempt = 0; attempt < 10; attempt++) {
+		int thread = create_thread (work, 0, stack + size, size, SERVER_PRIORITY, SERVER_FLAGS);
+		result = thread < 0 ? thread : start_thread (thread);
+		if (result >= 0)
+			return thread;
+		if (thread >= 0 && cancel_thread (thread, 0) < 0)
+			break;
+		mcp_usleep (100000);
 	}
+	return result;
 }
 
 /* Whether a head shows another buffer since show: the GPU may still finish flips the program queued */
@@ -510,6 +485,14 @@ static const struct {
 };
 #define PANIC_CALLS (sizeof panic_calls / sizeof panic_calls[0])
 
+int panic_word_allowed (uint32_t address, int writing, uint32_t value)
+{
+	for (uint32_t i = 0; i < PANIC_CALLS; i++)
+		if (address == panic_calls[i].address)
+			return !writing || value == panic_calls[i].patched;
+	return 0;
+}
+
 static void install_crash_handler (void)
 {
 	if (!config_enabled (CONFIG_CRASH_HANDLER))
@@ -535,18 +518,24 @@ static void install_crash_handler (void)
 
 static void watch (const volatile SyslogRing *ring, uint32_t seen);
 
-__attribute__ ((section (".text.entry"))) int run (void)
+int run (void *unused)
 {
-	for (uint32_t *word = __bss_start; word < __bss_end; word++)
-		*word = 0;
-	const volatile SyslogRing *ring = *ACTIVE_SYSLOG;
-	uint32_t seen = ring->write_offset;
-	/* Let MochaPayload continue booting while /dev/fsa comes up. */
-	agent_ready = 1;
-	flush_dcache (&agent_ready, sizeof agent_ready);
+	(void) unused;
+	static uint8_t server_stack[8192] __attribute__ ((aligned (8)));
+	static uint8_t led_stack[4096] __attribute__ ((aligned (8)));
+	server_thread = start_worker (server_run, server_stack, sizeof server_stack);
+	led_thread = start_worker (led_run, led_stack, sizeof led_stack);
+	if (led_thread < 0) {
+		led_last_error = led_thread;
+		led_state = LED_FAILED;
+	}
 	config_load ();
-	start_server ();
-	start_led ();
+	const volatile SyslogRing *ring;
+	while (!(ring = active_syslog ()))
+		mcp_usleep (POLL_US);
+	uint32_t seen = ring->write_offset;
+	mcp_printf ("cafe-debug: MCP worker threads: server %d, LED %d\n", server_thread, led_thread);
+	set_panic_behavior (1);
 	install_crash_handler ();
 	watch (ring, seen);
 	return 0;

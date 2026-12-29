@@ -1,34 +1,16 @@
+#include <cstring>
 #include <stdint.h>
 #include <stddef.h>
-#include <errno.h>
 #include <stdio.h>
-#include <string.h>
-
-#include <algorithm>
-#include <string>
-#include <vector>
-
-#include <sys/stat.h>
 
 #include <mocha/mocha.h>
 #include <whb/log.h>
 #include <whb/log_udp.h>
 #include <whb/proc.h>
-#include <whb/sdcard.h>
 
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <sysapp/launch.h>
-
-#include "module_blob.h"
-
-#ifndef TOOLKIT_INSTALL_BUILD_ID
-#define TOOLKIT_INSTALL_BUILD_ID ""
-#endif
-
-#ifndef TOOLKIT_DEFAULT_INSTALL
-#define TOOLKIT_DEFAULT_INSTALL 0
-#endif
 
 namespace {
 
@@ -43,8 +25,6 @@ constexpr uint32_t kBufferSize = 0x100;
 constexpr uint32_t kDeviceOffset = 0;
 constexpr uint32_t kInputOffset = 0x40;
 constexpr uint32_t kOutputOffset = 0xc0;
-constexpr uint32_t kMaxModuleSize = 2 * 1024 * 1024;
-
 void Log(const char *line)
 {
     WHBLogPrint(line);
@@ -232,118 +212,6 @@ bool RunLedTest()
     return ok && cleaned;
 }
 
-uint32_t Crc32(const std::vector<uint8_t> &data)
-{
-    uint32_t crc = 0xffffffff;
-    for (uint8_t byte : data) {
-        crc ^= byte;
-        for (unsigned bit = 0; bit < 8; ++bit)
-            crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
-    }
-    return ~crc;
-}
-
-bool ReadFile(const std::string &path, std::vector<uint8_t> *data)
-{
-    FILE *file = fopen(path.c_str(), "rb");
-    if (!file)
-        return false;
-    bool ok = fseek(file, 0, SEEK_END) == 0;
-    long size = ok ? ftell(file) : -1;
-    ok = ok && size >= 0 && static_cast<uint32_t>(size) <= kMaxModuleSize && fseek(file, 0, SEEK_SET) == 0;
-    if (ok) {
-        data->resize(static_cast<size_t>(size));
-        ok = size == 0 || fread(data->data(), 1, data->size(), file) == data->size();
-    }
-    if (fclose(file) != 0)
-        ok = false;
-    return ok;
-}
-
-bool PathExists(const std::string &path)
-{
-    struct stat info;
-    return stat(path.c_str(), &info) == 0 || errno != ENOENT;
-}
-
-bool WriteFile(const std::string &path, const std::vector<uint8_t> &data)
-{
-    FILE *file = fopen(path.c_str(), "wb");
-    if (!file)
-        return false;
-    const bool ok = data.empty() || fwrite(data.data(), 1, data.size(), file) == data.size();
-    const bool closed = fclose(file) == 0;
-    return ok && closed;
-}
-
-bool IsRpx(const std::vector<uint8_t> &data)
-{
-    return data.size() >= 4 && data[0] == 0x7f && data[1] == 'E' && data[2] == 'L' && data[3] == 'F';
-}
-
-bool ReadbackEquals(const std::string &path, const std::vector<uint8_t> &expected)
-{
-    std::vector<uint8_t> actual;
-    return ReadFile(path, &actual) && actual == expected;
-}
-
-bool RunInstall()
-{
-    if (!WHBMountSdCard()) {
-        Log("maintenance: SD mount failed");
-        return false;
-    }
-    const char *mount = WHBGetSdCardMountPath();
-    if (!mount || !mount[0]) {
-        Log("maintenance: SD mount path unavailable");
-        WHBUnmountSdCard();
-        return false;
-    }
-    const std::string target = std::string(mount) + "/wiiu/environments/aroma/modules/setup/00_mocha.rpx";
-    Log("maintenance: install target is SD /wiiu/environments/aroma/modules/setup/00_mocha.rpx");
-    std::vector<uint8_t> old_module;
-    bool ok = ReadFile(target, &old_module) && IsRpx(old_module);
-    if (!ok)
-        Log("maintenance: existing module missing, oversized, unreadable, or not ELF");
-    std::vector<uint8_t> replacement(module_blob, module_blob + sizeof(module_blob));
-    if (!IsRpx(replacement) || replacement.size() > kMaxModuleSize) {
-        Log("maintenance: embedded replacement is not ELF or exceeds 2 MiB");
-        ok = false;
-    }
-
-    if (ok) {
-        char backup_suffix[48];
-        snprintf(backup_suffix, sizeof(backup_suffix), ".before-led-%08x.bak", Crc32(old_module));
-        const std::string backup = target + backup_suffix;
-        Log(backup.c_str());
-        Logf("maintenance: module CRC32 old=%08x new=%08x", Crc32(old_module), Crc32(replacement));
-        std::vector<uint8_t> prior;
-        if (PathExists(backup)) {
-            if (!ReadFile(backup, &prior) || prior != old_module) {
-                Log("maintenance: existing backup differs; refusing overwrite");
-                ok = false;
-            }
-        } else if (!WriteFile(backup, old_module) || !ReadbackEquals(backup, old_module)) {
-            Log("maintenance: backup write or verification failed");
-            ok = false;
-        }
-
-        if (ok && (!WriteFile(target, replacement) || !ReadbackEquals(target, replacement))) {
-            Log("maintenance: install write or verification failed; restoring original");
-            if (WriteFile(target, old_module) && ReadbackEquals(target, old_module))
-                Log("maintenance: original module restored and verified");
-            else
-                Log("maintenance: rollback failed");
-            ok = false;
-        }
-    }
-    if (!WHBUnmountSdCard()) {
-        Log("maintenance: SD unmount failed");
-        ok = false;
-    }
-    return ok;
-}
-
 void Finish()
 {
     OSSleepTicks(OSMillisecondsToTicks(1000));
@@ -358,44 +226,16 @@ void Finish()
 
 } // namespace
 
-int main(int argc, char **argv)
+int main()
 {
     WHBProcInit();
     WHBLogUdpInit();
-
-    const char *mode = argc > 1 ? argv[1] : (TOOLKIT_DEFAULT_INSTALL ? "install" : "led-test");
-    /* WIILOAD can place its first application argument in argv[0]. */
-    if (argc == 1 && (strcmp(argv[0], "install") == 0 || strcmp(argv[0], "led-test") == 0))
-        mode = argv[0];
-    if (argc > 2 || (strcmp(mode, "led-test") != 0 && strcmp(mode, "install") != 0)) {
-        Log("maintenance: usage: toolkit-maintenance [led-test|install]");
-        Log("RESULT: failure");
-        Finish();
-        return 2;
-    }
-    Log(strcmp(mode, "install") == 0 ? "maintenance: mode=install" : "maintenance: mode=led-test");
-
-    const bool mocha_initialized = Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS;
-    bool ok = mocha_initialized;
-    if (!mocha_initialized)
-        Log("maintenance: Mocha initialization failed");
-    if (ok && strcmp(mode, "led-test") == 0 && !ResetOnPanic())
-        ok = false;
+    bool ok = Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS;
     if (ok) {
-        if (strcmp(mode, "install") == 0)
-            ok = RunInstall();
-        else
-            ok = RunLedTest();
-    }
-    if (strcmp(mode, "install") == 0) {
-        if (ok && TOOLKIT_INSTALL_BUILD_ID[0])
-            Log("RESULT: install success build:" TOOLKIT_INSTALL_BUILD_ID);
-        else
-            Log(ok ? "RESULT: install success" : "RESULT: install failure");
-    } else
-        Log(ok ? "RESULT: led-test success" : "RESULT: led-test failure");
-    if (mocha_initialized)
+        ok = ResetOnPanic() && RunLedTest();
         Mocha_DeInitLibrary();
+    }
+    Log(ok ? "RESULT: led-test success" : "RESULT: led-test failure");
     Finish();
     return ok ? 0 : 1;
 }

@@ -40,7 +40,7 @@ Numbers can be decimal or `0x` hex. `cafe-debug help` prints the usage.
 | [`led`](#led) | Crash LED status |
 | [`restart`](#restart) | Restart the console |
 
-If a command fails with "this agent needs an updated toolkit MochaPayload", the agent on the console
+If a command fails with "update the Cafe Debug agent", the agent on the console
 is too old. [Update it](install.md#updating-the-agent).
 
 ### info

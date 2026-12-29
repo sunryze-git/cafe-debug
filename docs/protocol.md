@@ -359,9 +359,8 @@ but every bad header, also one with too long a payload, gets `Error` code 3 and 
 ## Compatibility
 
 Requests were added over time. An agent that predates a request answers it with `Error` code 1 (unknown
-type) and keeps the connection, so clients can probe optional features. The CLI reports this as "this
-agent needs an updated toolkit MochaPayload".
+type) and keeps the connection, so clients can probe optional features. The CLI asks for an agent update.
 
-The Hello name has the form `cafe-debug iosu agent build:<build id>`, where the build ID is the SHA-256
-fingerprint of the `console/agent` and `console/mochapayload` sources (`scripts/agent-build-id.py`). It
+The Hello name has the form `cafe-debug iosu agent ipx build:<build id>`, where the build ID is the SHA-256
+fingerprint of the `console/agent` sources (`scripts/agent-build-id.py`). It
 does not change with the protocol version, and it does not order builds.

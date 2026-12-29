@@ -10,7 +10,7 @@ agent=$root/console/agent
 font=$root/build/agent/font.bin
 work=$root/build/preview
 
-[ -f "$font" ] || { echo "$font is missing: run scripts/build-mochapayload.sh first" >&2; exit 1; }
+[ -f "$font" ] || { echo "$font is missing: run scripts/build-agent.sh first" >&2; exit 1; }
 mkdir -p "$work"
 gcc -Wall -Wextra -O2 -std=gnu11 -o "$work/demangle-test" "$agent/demangle-test.c" "$agent/demangle.c"
 "$work/demangle-test"

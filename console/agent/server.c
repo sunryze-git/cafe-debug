@@ -13,7 +13,7 @@
 #ifndef AGENT_BUILD_ID
 #define AGENT_BUILD_ID "development"
 #endif
-#define AGENT_NAME "cafe-debug iosu agent build:" AGENT_BUILD_ID
+#define AGENT_NAME "cafe-debug iosu agent ipx build:" AGENT_BUILD_ID
 #define LISTEN_BACKLOG 1
 #define POLL_US 10000
 #define RECEIVE_STALL_US 5000000
@@ -114,7 +114,7 @@ static int replacement_ready;
 static int prepare_client (int client);
 static uint32_t announced_crash;
 static uint8_t chunk[CHUNK_SIZE];
-/* Shared to fit the toolkit's region: the server answers one request at a time */
+/* The server answers one request at a time. */
 static union {
 	char report_text[REPORT_TEXT];
 	uint8_t log_list[4 + MAX_LOG_ENTRIES * LOG_ENTRY_SIZE];

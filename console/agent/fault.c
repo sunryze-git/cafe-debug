@@ -1,6 +1,7 @@
 #include "fault.h"
 #include "config.h"
 #include "mcp.h"
+#include "kernel.h"
 
 /* The kernel's handlers of data aborts (0x0812a1ac), instruction fetch aborts (0x0812a134), illegal
  * instructions (0x08129e50), bad stacks at a system call (0x08129df8) and swi instructions, which IOSU does
@@ -10,7 +11,6 @@
 #define PANIC_MASK_DEFAULT 0xffffffff
 /* IOS-MCP (1) to IOS-TEST (13). The kernel's own bit stays set, and it panics for any pid above 13. */
 #define PROCESSES 0x3ffe
-#define PID_MCP 1
 
 /* Stroopwafel starts those handlers and the kernel's panic with a jump to code of its own, which prints to
  * a debug port and then loops forever in the kernel: all of IOSU freezes, whatever the mask says. These are
@@ -53,7 +53,6 @@ static const struct {
 #define KERNEL_CODE_START 0x08120000
 #define KERNEL_CODE_END 0x08135000
 
-#define CURRENT_THREAD 0x08173ba0
 /* The kernel's thread table: a thread's id is its slot, and a slot stays in use while its thread is stopped */
 #define THREAD_TABLE 0xffff4d78
 #define CONTEXT_SIZE 0xc8
@@ -63,7 +62,7 @@ enum {
 	R0 = 0x04,
 	PC = 0x40,
 	STATE = 0x50,
-	PID = 0x54,
+	PID = THREAD_PID,
 	ID = 0x58,
 	/* The registers at the last system call or illegal instruction, laid out as at the context's start.
 	 * Its sp, at 0xa4, is the one the kernel's own panic message prints. */
@@ -77,6 +76,29 @@ enum {
 #define SYSTEM_CALL 0xe7f000f0
 #define CALL_NUMBER 0xff00
 #define THUMB_STATE 0x20
+
+/* A panic message must belong to the stopped thread that supplied it. */
+int fault_word_allowed (uint32_t address, int writing, uint32_t value, uint32_t context)
+{
+	if (address == PANIC_MASK)
+		return !writing || value == PANIC_MASK_DEFAULT || value == (PANIC_MASK_DEFAULT & ~PROCESSES);
+	if (!writing && (address == CURRENT_THREAD || address - THREAD_TABLE < CONTEXT_SIZE * THREADS))
+		return 1;
+	for (uint32_t i = 0; i < HANDLERS; i++) {
+		uint32_t offset = address - handlers[i].address;
+		if (offset < 4 * HOOK_WORDS)
+			return !writing || value == handlers[i].code[offset / 4];
+	}
+	for (uint32_t i = 0; i < PANIC_EXIT_WORDS; i++)
+		if (address == panic_exit[i].address)
+			return !writing || value == panic_exit[i].original || value == panic_exit[i].patched
+			       || (i == 1 && value == PANIC_DIRECTLY);
+	if (writing || context - THREAD_TABLE >= CONTEXT_SIZE * THREADS || (context - THREAD_TABLE) % CONTEXT_SIZE)
+		return 0;
+	const volatile uint32_t *thread = (const volatile uint32_t *) (uintptr_t) context;
+	uint32_t message = thread[KERNEL_STACK_TOP / 4] - MESSAGE_BELOW_TOP;
+	return thread[STATE / 4] == STOPPED_BY_FAULT && thread[0] == message && address - message < PANIC_MESSAGE;
+}
 
 static int watching, tried;
 static uint32_t screen_thread;
@@ -195,12 +217,12 @@ FaultScan fault_scan (void)
 }
 
 /* Copies the message as one line of printable characters */
-static void read_message (uint32_t address, char *message)
+static void read_message (uint32_t context, uint32_t address, char *message)
 {
 	uint32_t length = 0, word = 0;
 	for (uint32_t i = 0; i < PANIC_MESSAGE - 1; i++) {
 		if (!(i & 3))
-			word = kernel_read (address + i);
+			word = kernel_command (KERNEL_READ32, address + i, 0, context);
 		char c = word >> (24 - 8 * (i & 3));
 		if (!c)
 			break;
@@ -218,7 +240,7 @@ void fault_read (uint32_t context, FaultReport *report)
 	uint32_t illegal = kernel_read (context + R0 + 4 * 10);
 	if (kernel_read (context) == message) {
 		report->panicked = 1;
-		read_message (message, report->message);
+		read_message (context, message, report->message);
 	} else if (kernel_read (context + R0 + 4 * 8) == SYSTEM_CALL
 		   && kernel_read (context + R0 + 4 * 9) == (illegal & ~CALL_NUMBER))
 		report->illegal = 1;

@@ -9,44 +9,41 @@ Contents: 1. How the licenses combine. 2. Console components. 3. Components of t
 Cafe Debug's own code is GPL-2.0-or-later. Several parts of the release assets include code that cannot be combined with GPL-2.0-only code, so those binaries are conveyed under the terms of the GNU General Public License version 3 (which the "or any later version" option permits). The reasons are the Free Software Foundation's own compatibility statements:
 
 - The Apache License 2.0 is "compatible with version 3 of the GNU GPL" but "not compatible with GPL version 2" (https://www.gnu.org/licenses/license-list.html#apache2). The desktop application links Apache-2.0-only crates (the GPUI framework and others, listed in section 3).
-- The GPL FAQ compatibility matrix (https://www.gnu.org/licenses/gpl-faq.html#AllCompatibility) says a GPLv2-only program may not use an LGPLv3 library, and that a GPLv2-or-later program may, with the combination under GPLv3. libmocha, libstroopwafel, libwups and libmappedmemory are LGPL-3.0.
+- The GPL FAQ compatibility matrix (https://www.gnu.org/licenses/gpl-faq.html#AllCompatibility) says a GPLv2-only program may not use an LGPLv3 library, and that a GPLv2-or-later program may, with the combination under GPLv3. libwups and libmappedmemory are LGPL-3.0.
 - `wups/config.h` and `wups/hooks.h` of WiiUPluginSystem carry "GPL version 3 or (at your option) any later version" notices and are included by `wups.h`.
 
 | Release asset | Third-party code it contains | Conveyed under |
 | --- | --- | --- |
 | `cafe-debug`, `cafe-debug-mcp` | Rust crates in section 3, none of them Apache-2.0-only | GPL-2.0-or-later (also usable under GPL-3.0) |
 | `cafe-debug-toolkit` | Rust crates in section 3 including Apache-2.0-only and MPL-2.0 crates, Geist fonts (section 4) | GPL-3.0 (MPL-2.0 files stay available under MPL-2.0, see section 3) |
-| `agent-update/toolkit-install.wuhb` | wut, libmocha, devkitPPC runtime libraries, the complete `00_mocha.rpx` | GPL-3.0 |
+| `agent-update/toolkit-install.wuhb` | wut, Mbed TLS, devkitPPC runtime libraries, the complete `9cafe.ipx` | GPL-2.0-or-later |
 | `wii-mode/vwii-launch.wuhb` | wut, devkitPPC runtime libraries | GPL-2.0-or-later |
 | `cafe-debug-<version>-agent-installer.wuhb` (also in the SD card package) | wut, devkitPPC runtime libraries, curl, Mbed TLS, zlib, Mozilla's root certificate list | GPL-2.0-or-later |
-| `00_mocha.rpx` (SD card package) | MochaPayload fork, libmocha, libstroopwafel, wut, the IOSU agent with Spleen glyphs | GPL-3.0 |
+| `9cafe.ipx` | Rust core and compiler builtins, Spleen glyphs | GPL-2.0-or-later |
+| `9smoke.ipx` | None | GPL-2.0-or-later |
 | `cpu-flusher.wps` (SD card package) | WiiUPluginSystem headers and libwups, wut | GPL-3.0 |
 | `remote-control.wps` (SD card package) | WiiUPluginSystem headers and libwups, libmappedmemory, wut | GPL-3.0 |
 
-Corresponding source for every asset is this repository at the release tag, together with the upstream revisions pinned in `scripts/build-mochapayload.sh` and `scripts/build-plugins.sh` and the Cargo dependency versions fixed in `Cargo.lock`.
+Corresponding source for every asset is this repository at the release tag, together with the upstream revisions pinned in `scripts/build-agent.sh` and `scripts/build-plugins.sh` and the Cargo dependency versions fixed in `Cargo.lock`.
 
 ## 2. Console components
 
 | Component | Source | License | Used in |
 | --- | --- | --- | --- |
-| MochaPayload, forked in `console/mochapayload` | https://github.com/wiiu-env/MochaPayload, imported at commit 383a334fc3e304d403dd69b994baaee3752c01dc ("20260419-100518"); alterations are listed in `console/mochapayload/TOOLKIT.md` | GNU GPL version 2 (`console/mochapayload/LICENSE`). Upstream's source files carry no GPL version notice. Most `ios_kernel` and `ios_mcp` files carry the zlib-style notice "Copyright (C) 2016 by Dimok", `elf_abi.h` the 3-clause BSD notice of Erik Theisen (both reproduced in section 5) | `00_mocha.rpx` |
-| libmocha | https://github.com/wiiu-env/libmocha at 50fefdf8307a875c63bdbdcf6c973779d4ddac92 | LGPL-3.0 (repository `LICENSE`; `disc_interface.c` and `disc_interface.h` carry the zlib-style notice of Dimok) | `00_mocha.rpx`; `utils.cpp` is compiled into `toolkit-install.wuhb` |
-| libstroopwafel | https://github.com/StroopwafelCFW/libstroopwafel at a516bef932edf91415f94b106df3002891530082 | LGPL-3.0 (repository `LICENSE`) | `00_mocha.rpx` |
 | WiiUPluginSystem (WUPS) | https://github.com/wiiu-env/WiiUPluginSystem at 0e26d9fd2d9db6c356c973a1a79000757802d883 | Repository `LICENSE` is LGPL-3.0 (libwups). `wups.h`, `wups/common.h`, `wups/function_patching.h` and `wups/meta.h` carry an MIT notice; `wups/config.h` and `wups/hooks.h` carry a GPL-3.0-or-later notice | `cpu-flusher.wps`, `remote-control.wps` |
 | libmappedmemory | https://github.com/wiiu-env/libmappedmemory at 8a2273bfa47d7c207bda81f3e823026c5be72f92 | LGPL-3.0 (repository `LICENSE`) | `remote-control.wps` |
 | wut | https://github.com/devkitPro/wut, as installed by devkitPro | zlib-style license (`LICENSE.txt`, text in section 5) | every console binary built with the PowerPC toolchain |
 | devkitPPC runtime libraries | https://devkitpro.org | libgcc and libstdc++: GPL-3.0-or-later with the GCC Runtime Library Exception 3.1. newlib: a collection of BSD-style licenses (COPYING.NEWLIB, section 5) | the PowerPC binaries and wuhb installers |
 | curl 8.7.1 | https://curl.se, as packaged by devkitPro (`wiiu-curl`) | curl license, Copyright (c) 1996 - 2024, Daniel Stenberg and contributors (text in section 5.15) | `agent-installer.wuhb` |
-| Mbed TLS 2.28.8 | https://github.com/Mbed-TLS/mbedtls, as packaged by devkitPro (`wiiu-mbedtls`) | Apache-2.0 OR GPL-2.0-or-later, used here under GPL-2.0-or-later | `agent-installer.wuhb` |
+| Mbed TLS 2.28.8 | https://github.com/Mbed-TLS/mbedtls, as packaged by devkitPro (`wiiu-mbedtls`) | Apache-2.0 OR GPL-2.0-or-later, used here under GPL-2.0-or-later | `agent-installer.wuhb`, `toolkit-install.wuhb` |
 | zlib 1.3 | https://zlib.net, as packaged by devkitPro (`ppc-zlib`) | zlib License, Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler (terms in section 5.9) | `agent-installer.wuhb` |
 | Mozilla root certificate list | https://wiki.mozilla.org/CA, as packaged in the build system's CA bundle | MPL-2.0 (text in section 5.4) | the trusted roots compiled into `agent-installer.wuhb` |
-| libgcc | the arm-none-eabi toolchain | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | the IOSU payloads of MochaPayload (`-lgcc`) |
-| Spleen 8x16 bitmap font | https://github.com/fcambus/spleen at 2db6bed91a82b7dd193a513df21717161f5c0afc | BSD-2-Clause, Copyright (c) 2018-2026 Frederic Cambus (text in section 5) | glyph data compiled into the IOSU agent inside `00_mocha.rpx` |
+| Spleen 8x16 bitmap font | https://github.com/fcambus/spleen at 2db6bed91a82b7dd193a513df21717161f5c0afc | BSD-2-Clause, Copyright (c) 2018-2026 Frederic Cambus (text in section 5) | glyph data compiled into the IOSU agent in `9cafe.ipx` |
 | Rust `core` and `compiler_builtins` | the Rust toolchain's `rust-src` | `core`: MIT OR Apache-2.0. `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | the Rust part of the IOSU agent |
 
-The IOSU agent in `console/agent` and the other programs in `console/` are Cafe Debug's own code. The agent uses the socket and filesystem IPC layouts that MochaPayload's `ios_mcp` also uses; it contains no MochaPayload source.
-
-MochaPayload's license is the GPL-2.0 text in its `LICENSE` file; no source file names a version of the GPL. GPLv2 section 9 lets the recipient of a program that specifies no version choose any published version, and this project relies on that to convey `00_mocha.rpx`, which links the LGPL-3.0 libraries, under GPL-3.0.
+The plugin startup code and linker script are original to Cafe Debug. The release does not
+include Stroopwafel, minute, MochaPayload or their libraries. The Stroopwafel source tree
+consulted at f25549d had no repository license file. No permission to redistribute it is assumed.
 
 ## 3. Components of the PC programs
 
@@ -875,7 +872,7 @@ You should also get your employer (if you work as a programmer) or school, if an
 The GNU General Public License does not permit incorporating your program into proprietary programs. If your program is a subroutine library, you may consider it more useful to permit linking proprietary applications with the library. If this is what you want to do, use the GNU Lesser General Public License instead of this License. But first, please read <https://www.gnu.org/philosophy/why-not-lgpl.html>.
 ```
 
-### 5.2 GNU Lesser General Public License, version 3 (libmocha, libstroopwafel, libwups, libmappedmemory)
+### 5.2 GNU Lesser General Public License, version 3 (libwups, libmappedmemory)
 
 ```text
 GNU LESSER GENERAL PUBLIC LICENSE
@@ -1709,7 +1706,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
-### 5.9 zlib License (wut: "Copyright (c) 2015-present devkitPro, wut Authors"; the crates in section 3.6 and the Dimok notices below use the same terms)
+### 5.9 zlib License (wut: "Copyright (c) 2015-present devkitPro, wut Authors"; the crates in section 3.6 use the same terms)
 
 ```text
 This software is provided 'as-is', without any express or implied
@@ -1870,66 +1867,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### 5.12.1 MochaPayload, libmocha: zlib-style notice of Dimok
-
-```text
-/***************************************************************************
- * Copyright (C) 2016
- * by Dimok
- *
- * This software is provided 'as-is', without any express or implied
- * warranty. In no event will the authors be held liable for any
- * damages arising from the use of this software.
- *
- * Permission is granted to anyone to use this software for any
- * purpose, including commercial applications, and to alter it and
- * redistribute it freely, subject to the following restrictions:
- *
- * 1. The origin of this software must not be misrepresented; you
- * must not claim that you wrote the original software. If you use
- * this software in a product, an acknowledgment in the product
- * documentation would be appreciated but is not required.
- *
- * 2. Altered source versions must be plainly marked as such, and
- * must not be misrepresented as being the original software.
- *
- * 3. This notice may not be removed or altered from any source
- * distribution.
- ***************************************************************************/
-```
-
-### 5.12.2 MochaPayload: elf_abi.h, Erik Theisen (3-clause BSD)
-
-```text
-/*
- * Copyright (c) 1995, 1996, 2001, 2002
- * Erik Theisen.  All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. The name of the author may not be used to endorse or promote products
- *    derived from this software without specific prior written permission
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
- * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
-```
-
-### 5.12.3 WiiUPluginSystem: MIT notice in wups.h, wups/common.h, wups/function_patching.h and wups/meta.h (that of wups.h shown)
+### 5.12 WiiUPluginSystem: MIT notice in wups.h, wups/common.h, wups/function_patching.h and wups/meta.h (that of wups.h shown)
 
 ```text
 /* based on blsug.h

@@ -242,7 +242,7 @@ int fsa_close_file (Fsa *fsa, int handle)
 {
 	(void) fsa;
 	(void) handle;
-	return fake_config_close_error;
+	return fake_config_mode && !strcmp (fake_open_mode, "w") ? fake_config_close_error : 0;
 }
 
 static uint8_t fake_written[2 * MAX_SD_WRITE];

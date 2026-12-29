@@ -5,8 +5,8 @@ approach can be discussed before you spend time on it.
 
 ## Building
 
-[docs/building.md](docs/building.md) lists the toolchains and the build commands for the PC programs,
-the agent and MochaPayload fork, the agent update package and the console programs.
+[docs/building.md](docs/building.md) lists the toolchains and build commands for the PC programs,
+Stroopwafel agent IPX files, the agent update package and the console programs.
 
 ## Tests
 
@@ -18,20 +18,16 @@ cargo test --workspace
 
 The tests use mock agents and loopback sockets and need no console.
 
-The agent has host checks in `console/agent/*-test.c`. They compile the agent's C files for the PC
-and run without IOSU. For example:
+The console host suite runs with:
 
 ```sh
-mkdir -p build/agent-checks
-gcc -std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast \
-    -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    console/agent/server-test.c -o build/agent-checks/server-test
-build/agent-checks/server-test
+bash scripts/build-console.sh
+bash scripts/test-console.sh
 ```
 
-`bsp-test.c`, `led-test.c` and `config-test.c` build the same way. `screen-test.c` and
-`fault-test.c` also need `-Ibuild/agent`, for the font data that `scripts/build-mochapayload.sh`
-generates. Run the checks for the parts you changed, and say in the pull request which ones you ran.
+The suite compiles native host tests with stubbed system calls and does not access a console. Run the
+checks for the parts you changed, and say in the pull request which ones you ran. The optional IPX
+execution checks need Unicorn 2.1.4 and run with `python3 scripts/test-ipx.py` after building.
 
 `scripts/preview-crash-screen.sh` renders the crash screen on the PC from saved syslog text, which is
 useful when changing the screen's layout.
@@ -44,7 +40,7 @@ CI checks formatting and lints, so run these before you push:
 cargo fmt --all
 cargo fmt --manifest-path console/agent/rust/Cargo.toml
 cargo clippy --workspace --all-targets -- -D warnings
-git ls-files 'console/*.c' 'console/*.h' 'console/*.cpp' ':!console/mochapayload' | xargs clang-format -i
+git ls-files 'console/*.c' 'console/*.h' 'console/*.cpp' | xargs clang-format -i
 ```
 
 CI uses Rust 1.98.1 and clang-format 21.1.8 (`pipx install clang-format==21.1.8`). Other versions can
@@ -52,8 +48,6 @@ format slightly differently.
 
 - C: the style is in `console/.clang-format`: tabs, a space before the opening parenthesis of a call,
   and short comments above the code they explain.
-- `console/mochapayload` is a fork of an upstream project. Keep changes there small and list each one
-  in `console/mochapayload/TOOLKIT.md`.
 - Keep comments short. Explain constraints and workarounds the code cannot show.
 - Check desktop app changes against the [UI self-review checklist](docs/design.md#self-review-checklist).
 
@@ -99,7 +93,7 @@ trailing period, like the existing history:
 
 ```
 Turn the console off with POWER after a crash
-Read SD paths through MochaPayload's MCP mount
+Read SD paths through the agent MCP mount
 Let the plugin installer choose its install folder
 ```
 
@@ -111,8 +105,8 @@ The agent runs inside IOSU. A mistake there can hang or crash the console, and a
 lose the state the agent is meant to show. Some requests, such as memory writes and LED changes,
 change the console's state.
 
-- Test new agent code with the host checks first, then on a console you can recover. Keep a copy of
-  the stock `00_mocha.rpx` and a way to put it back on the SD card.
+- Test new agent code with the host checks first, then on a console you can recover. Keep a backup of
+  the current agent module and a way to put it back on the SD card.
 - Do not add requests that write to NAND (SLC or MLC), the boot chain, OTP, SEEPROM or system
   settings. The agent writes files only on the SD card, and at most mounts it. The only requests
   that change the console's state are memory writes to the running program, SD card file changes,

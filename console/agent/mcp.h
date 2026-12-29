@@ -62,5 +62,26 @@
 #define shutdown_ios ((void (*) (uint32_t)) SYSCALL_STUB (SYSCALL_SHUTDOWN))
 #define kernel_command ((uint32_t (*) (uint32_t, uint32_t, uint32_t, uint32_t)) SYSCALL_STUB (SYSCALL_KERNEL_COMMAND))
 
-#define KERNEL_READ32 1
-#define KERNEL_WRITE32 2
+enum { KERNEL_READ32 = 0x43444601,
+       KERNEL_WRITE32,
+       KERNEL_GPU_READ,
+       KERNEL_GPU_WRITE,
+       KERNEL_HOLD_RESET };
+
+#define cancel_thread ((int (*) (int, int)) SYSCALL_STUB (0x02))
+#define set_panic_behavior ((int (*) (int)) SYSCALL_STUB (0x75))
+
+typedef struct {
+	uint32_t write_offset, read_offset, capacity;
+	char *data;
+} SyslogRing;
+
+/* MCP allocates two rings, each with a 16-byte header followed by 256 KiB of data. */
+static inline const volatile SyslogRing *active_syslog (void)
+{
+	const volatile SyslogRing *ring = *(SyslogRing *volatile *) 0x05095ecc;
+	if (!ring || ring->capacity != 0x40000 || ring->write_offset >= 0x40000
+	    || ring->data != (const volatile char *) (ring + 1))
+		return 0;
+	return ring;
+}

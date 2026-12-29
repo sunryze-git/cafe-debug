@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-const AGENT_PREFIX: &str = "cafe-debug iosu agent build:";
+const AGENT_PREFIX: &str = "cafe-debug iosu agent ipx build:";
+const RPX_PREFIX: &str = "cafe-debug iosu agent build:";
 /// The names agents gave before the toolkit was called cafe-debug
 const OLD_AGENT_PREFIX: &str = "wiiu-debug iosu agent build:";
 const OLD_UNVERSIONED_AGENT: &str = "wiiu-debug iosu agent";
@@ -13,13 +14,14 @@ pub struct Package {
     pub schema: u32,
     pub build_id: String,
     pub installer_sha256: String,
-    pub module_sha256: String,
+    pub plugin_sha256: String,
     #[serde(skip)]
     pub installer: PathBuf,
 }
 
 pub fn build_id(name: &str) -> Option<&str> {
     name.strip_prefix(AGENT_PREFIX)
+        .or_else(|| name.strip_prefix(RPX_PREFIX))
         .or_else(|| name.strip_prefix(OLD_AGENT_PREFIX))
         .filter(|id| valid_hash(id))
 }
@@ -59,10 +61,10 @@ impl Package {
     }
 
     fn verified_bytes(&self) -> Result<Vec<u8>, String> {
-        if self.schema != 1
+        if self.schema != 2
             || !valid_hash(&self.build_id)
             || !valid_hash(&self.installer_sha256)
-            || !valid_hash(&self.module_sha256)
+            || !valid_hash(&self.plugin_sha256)
         {
             return Err("Invalid agent update package metadata.".into());
         }
@@ -120,10 +122,13 @@ impl Package {
     }
 
     pub fn status(&self, name: &str) -> &'static str {
-        if build_id(name) == Some(self.build_id.as_str()) {
+        if name == OLD_UNVERSIONED_AGENT
+            || name.starts_with(OLD_AGENT_PREFIX)
+            || name.starts_with(RPX_PREFIX)
+        {
+            "Legacy agent. Restore stock Aroma on a PC, then install 9cafe.ipx on SD."
+        } else if build_id(name) == Some(self.build_id.as_str()) {
             "Agent matches the bundled update"
-        } else if name == OLD_UNVERSIONED_AGENT {
-            "Update available for this older agent"
         } else if build_id(name).is_some() {
             "A different agent build is installed"
         } else {
@@ -132,7 +137,7 @@ impl Package {
     }
 
     pub fn can_update(&self, name: &str) -> bool {
-        name == OLD_UNVERSIONED_AGENT || build_id(name).is_some_and(|id| id != self.build_id)
+        name.starts_with(AGENT_PREFIX) && build_id(name).is_some_and(|id| id != self.build_id)
     }
 
     pub fn marker(&self) -> String {
@@ -147,15 +152,18 @@ mod tests {
     #[test]
     fn only_identified_agents_offer_updates() {
         let package = Package {
-            schema: 1,
+            schema: 2,
             build_id: "a".repeat(64),
             installer_sha256: "b".repeat(64),
-            module_sha256: "c".repeat(64),
+            plugin_sha256: "c".repeat(64),
             installer: PathBuf::new(),
         };
 
-        assert!(package.can_update(OLD_UNVERSIONED_AGENT));
-        assert!(package.can_update(&format!("{OLD_AGENT_PREFIX}{}", "d".repeat(64))));
+        assert!(!package.can_update(OLD_UNVERSIONED_AGENT));
+        let legacy = format!("{RPX_PREFIX}{}", "d".repeat(64));
+        assert!(!package.can_update(&legacy));
+        assert!(package.status(&legacy).contains("Restore stock Aroma"));
+        assert!(!package.can_update(&format!("{OLD_AGENT_PREFIX}{}", "d".repeat(64))));
         assert!(!package.can_update(&format!("{OLD_AGENT_PREFIX}{}", package.build_id)));
         assert!(!package.can_update(&format!("{AGENT_PREFIX}{}", package.build_id)));
         assert!(package.can_update(&format!("{AGENT_PREFIX}{}", "d".repeat(64))));
@@ -177,14 +185,17 @@ mod tests {
         let installer = folder.join("toolkit-install.wuhb");
         std::fs::write(&installer, b"installer fixture").unwrap();
 
-        let package = Package {
-            schema: 1,
+        let mut package = Package {
+            schema: 2,
             build_id: "a".repeat(64),
             installer_sha256: format!("{:x}", Sha256::digest(b"installer fixture")),
-            module_sha256: "c".repeat(64),
+            plugin_sha256: "c".repeat(64),
             installer: installer.clone(),
         };
 
+        package.schema = 1;
+        assert!(package.verify().is_err());
+        package.schema = 2;
         assert!(package.verify().is_ok());
         std::fs::write(&installer, b"changed installer").unwrap();
         assert!(package.verify().unwrap_err().contains("checksum"));

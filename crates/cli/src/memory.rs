@@ -19,7 +19,7 @@ const CONTEXT_TAG: &[u8; 8] = b"OSContxt";
 fn old_agent(what: &str, error: Error) -> String {
     match error {
         Error::Agent(ErrorCode::UnknownType) => {
-            format!("{what}: this agent needs an updated toolkit MochaPayload")
+            format!("{what}: update the Cafe Debug agent")
         }
         error => format!("{what}: {error}"),
     }

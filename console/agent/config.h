@@ -20,7 +20,7 @@ enum {
 /* Every other feature is on by default */
 #define CONFIG_OFF_BY_DEFAULT CONFIG_IOSU_FAULT_SCREEN
 
-/* The features set against their default. It lives in .bss, which run() zeroes, so all start at it. */
+/* The features set against their default. It lives in .bss, which the kernel entry zeroes, so all start at it. */
 extern volatile uint32_t config_changed;
 
 static inline int config_enabled (uint32_t feature)
