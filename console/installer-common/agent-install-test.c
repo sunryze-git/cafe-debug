@@ -39,6 +39,13 @@ int main (int argc, char **argv)
 	assert (prepare_target (".", &target));
 	assert (!remove ("wiiu/ios_plugins/9smoke.ipx"));
 	assert (!prepare_target (".", &target));
+	/* A download and confirmation can take place after the initial check. */
+	assert (write_sd_file ("." MOCHA_PATH, (uint8_t *) "older", 5));
+	assert (!install_agent (&target, plugin, length));
+	assert (write_sd_file ("." MOCHA_PATH, (uint8_t *) "stock", 5));
+	assert (write_sd_file ("wiiu/ios_plugins/9smoke.ipx", (uint8_t *) "test", 4));
+	assert (!install_agent (&target, plugin, length));
+	assert (!remove ("wiiu/ios_plugins/9smoke.ipx"));
 	assert (!install_agent (&target, plugin, 0x220));
 	plugin[19] = 20;
 	assert (!install_agent (&target, plugin, length));

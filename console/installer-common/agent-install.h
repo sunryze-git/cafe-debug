@@ -6,6 +6,7 @@
 #define STOCK_HELP "Restore stock Aroma MochaPayload v0.2.5 on a PC at SD:" MOCHA_PATH
 
 typedef struct {
+	const char *root;
 	char path[512];
 	uint8_t *previous;
 	size_t length;
@@ -21,15 +22,13 @@ static int sd_path (char path[512], const char *root, const char *suffix)
 /* Both upstream archives (v0.2.5 and MochaPayload-20260419-100518) contain this
  * 00_mocha.rpx. An arbitrary RPX can have compressed sections, so a string search
  * cannot rule out the bundled agent. Never replace Aroma from the console. */
-static const char *prepare_target (const char *root, AgentTarget *target)
+static const char *check_boot_files (const char *root)
 {
 	static const uint8_t stock[32] = {
 		0x16, 0x92, 0x1b, 0x40, 0x59, 0xbd, 0xc4, 0x34, 0xb4, 0x81, 0xc1, 0x6e, 0xf8, 0x38, 0x0e, 0x16,
 		0xc8, 0x9f, 0xf8, 0xb2, 0xad, 0x78, 0xda, 0x62, 0xd1, 0x9a, 0x2d, 0x37, 0x2d, 0x0b, 0xc5, 0x29
 	};
 	char path[512];
-	if (!root || !root[0] || !sd_path (target->path, root, IPX_PATH))
-		return "Cannot find the SD card.";
 	if (!(sd_path (path, root, "/wiiu/ios_plugins/00core.ipx") && probe_file (NULL, path) == 1)
 	    && !(sd_path (path, root, "/wiiu/ios_plugins/wafel_core.ipx") && probe_file (NULL, path) == 1))
 		return "No Stroopwafel core on SD. Check wiiu/ios_plugins.";
@@ -44,8 +43,17 @@ static const char *prepare_target (const char *root, AgentTarget *target)
 	uint8_t hash[32];
 	int known = mbedtls_sha256_ret (module, length, hash, 0) == 0 && !memcmp (hash, stock, sizeof stock);
 	free (module);
-	if (!known)
-		return STOCK_HELP;
+	return known ? NULL : STOCK_HELP;
+}
+
+static const char *prepare_target (const char *root, AgentTarget *target)
+{
+	if (!root || !root[0] || !sd_path (target->path, root, IPX_PATH))
+		return "Cannot find the SD card.";
+	target->root = root;
+	const char *error = check_boot_files (root);
+	if (error)
+		return error;
 	int state = probe_file (NULL, target->path);
 	if (state == 1) {
 		target->previous = read_sd_file (target->path, &target->length);
@@ -75,6 +83,9 @@ static int install_agent (const AgentTarget *target, const uint8_t *data, size_t
 	if (elf_word (load) != 1 || elf_word (load + 4) || elf_word (load + 8) || size < 0x220 || size > length
 	    || length > elf_word (load + 20) || elf_word (dynamic) != 2 || offset != elf_word (dynamic + 8)
 	    || offset >= size || elf_word (dynamic + 16) > size - offset)
+		return 0;
+	/* The standalone installer may have spent minutes awaiting confirmation and downloading. */
+	if (check_boot_files (target->root))
 		return 0;
 	char backup[560], staged[520];
 	snprintf (backup, sizeof backup, "%s.%02x%02x%02x%02x.bak", target->path, target->hash[0],
