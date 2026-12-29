@@ -13,7 +13,7 @@ STUBS, LOG, SLEEP = 0x050567EC, 0x0503DCF8, 0x050564E4
 ARGS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 
 
-def run(name, base, known=True, start_ok=True, log_ready=True):
+def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
     data = (OUT / f"{name}.ipx").read_bytes()
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM | UC_MODE_BIG_ENDIAN)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_926)
@@ -44,8 +44,11 @@ def run(name, base, known=True, start_ok=True, log_ready=True):
             assert base < worker < base + len(data) and arg == 0
             assert base < top - length < top <= base + 0x40000 and top % 8 == 0
             assert not any(uc.mem_read(top - length, length))
-            workers.append(worker)
             events.append("create")
+            if create_ok:
+                workers.append(worker)
+            else:
+                result = 0xFFFFFFFF
         elif pc == STUBS + 7 * 8:
             assert args[0] == 0
             events.append("start")
@@ -102,6 +105,9 @@ def run(name, base, known=True, start_ok=True, log_ready=True):
     if not known:
         assert read(SLOT) == 0x1234 and not events
         return
+    if not create_ok:
+        assert events == ["create"] and not workers
+        return
     assert events == (["create", "start"] if start_ok else ["create", "start", "cancel"])
     if name == "9smoke":
         assert read(SLOT) == ORIGINAL
@@ -139,6 +145,7 @@ def run(name, base, known=True, start_ok=True, log_ready=True):
 
 for plugin in ("9smoke", "9cafe"):
     run(plugin, 0x27F62000)
+    run(plugin, 0x27E09000, create_ok=False)
     run(plugin, 0x27E09000, start_ok=False)
 run("9smoke", 0x27F62000, log_ready=False)
 run("9cafe", 0x27F62000, known=False)
