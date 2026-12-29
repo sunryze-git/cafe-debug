@@ -1,7 +1,5 @@
-/* Copies the embedded file (a WUPS plugin by default) to INSTALL_DIR on the SD card, the Aroma plugins
- * folder unless the build says otherwise. An existing file is kept as a .before-<crc32>.bak copy first,
- * the new bytes are read back and compared, and a failed write restores the original. Only the last
- * folder of INSTALL_DIR is created if it is missing; nothing else is created or changed. */
+/* Copies an embedded optional plugin to INSTALL_DIR using a verified backup and staged replacement. */
+#include <errno.h>
 #include <sys/stat.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -16,6 +14,7 @@
 #include <whb/proc.h>
 
 #include "plugin_blob.h"
+#include "../installer-common/sd-files.h"
 
 #define FOLDER "fs:/vol/external01/" INSTALL_DIR
 #define TARGET FOLDER "/" PLUGIN_NAME
@@ -31,42 +30,6 @@ static uint32_t crc32 (const uint8_t *data, size_t length)
 	return ~crc;
 }
 
-static uint8_t *read_file (const char *path, size_t *length)
-{
-	FILE *file = fopen (path, "rb");
-	if (!file)
-		return NULL;
-	fseek (file, 0, SEEK_END);
-	long size = ftell (file);
-	fseek (file, 0, SEEK_SET);
-	uint8_t *data = size >= 0 ? malloc (size ? size : 1) : NULL;
-	if (data && fread (data, 1, size, file) != (size_t) size) {
-		free (data);
-		data = NULL;
-	}
-	fclose (file);
-	*length = data ? (size_t) size : 0;
-	return data;
-}
-
-static int write_file (const char *path, const uint8_t *data, size_t length)
-{
-	FILE *file = fopen (path, "wb");
-	if (!file)
-		return 0;
-	int ok = fwrite (data, 1, length, file) == length;
-	return fclose (file) == 0 && ok;
-}
-
-static int same_contents (const char *path, const uint8_t *data, size_t length)
-{
-	size_t actual;
-	uint8_t *read = read_file (path, &actual);
-	int same = read && actual == length && memcmp (read, data, length) == 0;
-	free (read);
-	return same;
-}
-
 static int install (void)
 {
 	const uint8_t *blob = plugin_blob;
@@ -79,40 +42,38 @@ static int install (void)
 		WHBLogPrint ("plugin-install: cannot create " INSTALL_DIR);
 		return 0;
 	}
-	size_t old_length = 0;
-	uint8_t *old = read_file (TARGET, &old_length);
-	if (!old) {
-		if (write_file (TARGET, blob, blob_length) && same_contents (TARGET, blob, blob_length)) {
-			WHBLogPrint ("plugin-install: new plugin written and verified");
-			return 1;
-		}
-		WHBLogPrint ("plugin-install: cannot write the file");
-		remove (TARGET);
+	int target_state = probe_file (NULL, TARGET);
+	if (target_state < 0) {
+		WHBLogPrint ("plugin-install: target status could not be read safely");
 		return 0;
 	}
-
-	if (old_length == blob_length && memcmp (old, blob, blob_length) == 0) {
+	size_t old_length = 0;
+	uint8_t *old = target_state == 1 ? read_sd_file (TARGET, &old_length) : NULL;
+	if (target_state == 1 && !old) {
+		WHBLogPrint ("plugin-install: existing file could not be read; target unchanged");
+		return 0;
+	}
+	if (target_state == 1 && old_length == blob_length && memcmp (old, blob, blob_length) == 0) {
 		WHBLogPrint ("plugin-install: already installed");
 		free (old);
 		return 1;
 	}
-	char backup[256];
-	snprintf (backup, sizeof backup, "%s.before-%08x.bak", TARGET, (unsigned) crc32 (old, old_length));
-	if (!write_file (backup, old, old_length) || !same_contents (backup, old, old_length)) {
-		WHBLogPrint ("plugin-install: backup failed, plugin unchanged");
+	char backup[640], staged[640];
+	if (snprintf (backup, sizeof backup, "%s.before-%08x.bak", TARGET, (unsigned) crc32 (old, old_length))
+		    >= (int) sizeof backup
+	    || snprintf (staged, sizeof staged, "%s.new", TARGET) >= (int) sizeof staged) {
 		free (old);
+		WHBLogPrint ("plugin-install: install path is too long");
 		return 0;
 	}
-	if (!write_file (TARGET, blob, blob_length) || !same_contents (TARGET, blob, blob_length)) {
-		WHBLogPrint ("plugin-install: write or verification failed; restoring original");
-		int restored = write_file (TARGET, old, old_length) && same_contents (TARGET, old, old_length);
-		WHBLogPrint (restored ? "plugin-install: original restored" : "plugin-install: RESTORE FAILED");
-		free (old);
-		return 0;
-	}
-	WHBLogPrint ("plugin-install: plugin replaced and verified");
+	int installed = installer_replace (&sd_files, TARGET, staged, backup, old, old_length, blob, blob_length);
+	if (installed == 2)
+		WHBLogPrint ("plugin-install: installed; cleanup failed and prior file remains as .rollback");
+	else
+		WHBLogPrint (installed ? "plugin-install: plugin replaced and verified"
+				       : "plugin-install: install failed; verified backup retained when present");
 	free (old);
-	return 1;
+	return installed;
 }
 
 int main (int argc, char **argv)

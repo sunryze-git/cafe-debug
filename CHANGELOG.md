@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The optional Aroma plugin installer stops on a read error. It stages and checks the new
+  file before moving the old one and keeps a verified backup for recovery.
+
 - Restart and Power off now report a refusal from a running console. They leave active
   programs’ power holds in place and only force shutdown during crash recovery.
 
