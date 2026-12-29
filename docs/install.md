@@ -37,10 +37,12 @@ Keep existing `00core.ipx`, `5isfshax.ipx` and `5payldr.ipx` files in place. Nev
 
 1. Move any `9cafe.ipx` off the SD card to the PC. Copy `manual/9smoke.ipx` to
    `SD:/wiiu/ios_plugins/9smoke.ipx`. Keep its filename.
-2. Start the desktop app with the console's address before boot and open **Terminal**. Boot through
-   Stroopwafel. Look for `cafe-debug: smoke MCP thread started` in the system log. The smoke
-   worker waits up to 30 seconds for MCP's log ring, prints once and exits. It never opens port
-   7970. The system log receiver works independently, but may miss an early line.
+2. In the desktop app, enter the Wii U's IP address and press **Connect** before booting
+   through Stroopwafel. Leave the connection dialog open. The smoke worker never opens port 7970,
+   so the app keeps trying to connect while it records system logs. Look for a new
+   `cafe-debug: smoke MCP thread started` line in `logs/<IP>/aroma.log` under the
+   [data folder](#files). The worker waits up to 30 seconds for MCP's log ring, prints once and
+   exits. The log stream can miss an early message.
 3. Power down. On the PC, remove `9smoke.ipx` to undo the test. If the console failed to boot
    or you cannot verify the message, check the boot logs before trying the full plugin.
 4. Copy `manual/9cafe.ipx` to `SD:/wiiu/ios_plugins/9cafe.ipx`. Boot again and connect.
@@ -75,7 +77,8 @@ and the stock MochaPayload hash matches. A legacy agent needs the PC migration a
 
 The SD archive also contains `wiiu/apps/cafe-debug-agent-installer.wuhb`. Run it in Aroma to
 install the latest stable release once that release includes an IPX. Press A to confirm or B to
-cancel. It checks `SHA256SUMS` and restarts on success. Both installers stage `9cafe.ipx.new`
+cancel. Close other programs that write to SD while installing. The installer checks
+`SHA256SUMS` and restarts on success. Both installers stage `9cafe.ipx.new`
 and keep a verified `9cafe.ipx.<hash>.bak` of an existing plugin. After an interrupted install,
 inspect the backup and `9cafe.ipx.rollback` on a PC before retrying. Restore a known good copy
 as `9cafe.ipx` or leave the agent off the card.
@@ -120,9 +123,10 @@ console. Stroopwafel intercepts them by default, and MCP can later change the re
 
 ## Uninstalling
 
-Power down and use a PC to remove `9cafe.ipx` or `9smoke.ipx` from `SD:/wiiu/ios_plugins/`. Keep `00core.ipx`, `5isfshax.ipx` and `5payldr.ipx` as they
-were. Remove the optional Cafe Debug plugin files only if you installed them. On the PC, remove the
-program folder and Cafe Debug's config and data folders if you no longer need them.
+Power down and use a PC to remove `9cafe.ipx` or `9smoke.ipx` from `SD:/wiiu/ios_plugins/`.
+Keep `00core.ipx`, `5isfshax.ipx` and `5payldr.ipx` as they were. Remove optional Cafe Debug
+plugins only if you installed them. On the PC, remove the program folder and Cafe Debug's config
+and data folders if you no longer need them.
 
 ## Troubleshooting
 
@@ -141,8 +145,8 @@ program folder and Cafe Debug's config and data folders if you no longer need th
 
 ### No logs
 
-The console sends logs to the PC. Allow incoming TCP 7965 and UDP 4405 in the PC firewall. Start
-Terminal before boot if you need to catch an early smoke-test line.
+Allow incoming TCP 7965 and UDP 4405 in the PC firewall. For the smoke test, press **Connect**
+before boot and check the new lines in `logs/<IP>/aroma.log`. Terminal requires the full agent.
 
 ### Uploads fail
 
