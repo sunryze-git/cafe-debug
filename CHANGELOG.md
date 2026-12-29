@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A screenshot that the graphics thread has started can no longer keep the remote control
+  server waiting indefinitely as a program exits.
+
 - The optional Aroma plugin installer stops on a read error. It stages and checks the new
   file before moving the old one and keeps a verified backup for recovery.
 

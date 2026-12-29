@@ -31,8 +31,10 @@ enum {
 	STATE_IDLE,
 	STATE_WANTED,
 	STATE_COPYING,
+	STATE_ABANDONED,
 	STATE_READY,
 	STATE_FAILED,
+	STATE_PREPARING,
 };
 
 volatile uint32_t capture_frames[SCREEN_COUNT];
@@ -53,30 +55,44 @@ static bool claim (uint32_t screen)
 	return state == STATE_WANTED && wanted_screen == screen && move_state (STATE_WANTED, STATE_COPYING);
 }
 
-static void finish (bool copied)
+static void finish (bool copied, Capture *produced)
 {
+	if (copied)
+		result = *produced;
 	OSMemoryBarrier ();
-	state = copied ? STATE_READY : STATE_FAILED;
+	if (!move_state (STATE_COPYING, copied ? STATE_READY : STATE_FAILED)) {
+		/* The waiter left while the render hook owned this copy. Keep the allocation private to
+		 * the producer until it is safe to retire it; no later request can reuse this state. */
+		if (copied)
+			capture_free (produced);
+		move_state (STATE_ABANDONED, STATE_IDLE);
+	}
 }
 
 uint32_t capture_take (uint32_t screen, uint32_t timeout_ms, const volatile bool *stop, Capture *capture)
 {
+	if (!move_state (STATE_IDLE, STATE_PREPARING))
+		return CAPTURE_NO_FRAME;
 	wanted_screen = screen;
 	OSMemoryBarrier ();
 	state = STATE_WANTED;
 	OSTime end = OSGetTime () + OSMillisecondsToTicks (timeout_ms);
 	while (state == STATE_WANTED || state == STATE_COPYING) {
-		if ((*stop || OSGetTime () > end) && move_state (STATE_WANTED, STATE_IDLE))
-			return CAPTURE_NO_FRAME;
+		if (*stop || OSGetTime () > end) {
+			if (move_state (STATE_WANTED, STATE_IDLE) || move_state (STATE_COPYING, STATE_ABANDONED))
+				return CAPTURE_NO_FRAME;
+		}
 		OSSleepTicks (OSMillisecondsToTicks (POLL_MS));
 	}
 	bool copied = state == STATE_READY;
 	OSMemoryBarrier ();
-	state = STATE_IDLE;
-	if (!copied)
+	if (!copied) {
+		move_state (STATE_FAILED, STATE_IDLE);
 		return CAPTURE_NO_MEMORY;
+	}
 	*capture = result;
 	DCInvalidateRange (capture->pixels, capture->pitch * capture->height * 4);
+	move_state (STATE_READY, STATE_IDLE);
 	return CAPTURE_OK;
 }
 
@@ -89,7 +105,12 @@ void capture_free (Capture *capture)
 
 void capture_reset (void)
 {
-	state = STATE_IDLE;
+	/* The server has stopped. A suspended producer may still own a copy. */
+	if (move_state (STATE_READY, STATE_IDLE))
+		capture_free (&result);
+	move_state (STATE_COPYING, STATE_ABANDONED);
+	move_state (STATE_WANTED, STATE_IDLE);
+	move_state (STATE_FAILED, STATE_IDLE);
 	for (uint32_t screen = 0; screen < SCREEN_COUNT; screen++) {
 		capture_frames[screen] = 0;
 		osscreen_buffers[screen] = NULL;
@@ -108,7 +129,7 @@ static bool allocate_surface (GX2Surface *surface)
 	return true;
 }
 
-static bool copy_color_buffer (const GX2ColorBuffer *source, uint32_t screen)
+static bool copy_color_buffer (const GX2ColorBuffer *source, uint32_t screen, Capture *capture)
 {
 	GX2Surface linear = {
 		.dim = GX2_SURFACE_DIM_TEXTURE_2D,
@@ -140,8 +161,8 @@ static bool copy_color_buffer (const GX2ColorBuffer *source, uint32_t screen)
 	GX2DrawDone ();
 	if (multisampled)
 		MEMFreeToMappedMemory (resolved.image);
-	result = (Capture) { linear.image, linear.width, linear.height, linear.pitch,
-			     scan_formats[screen] & SURFACE_FORMAT_SRGB };
+	*capture = (Capture) { linear.image, linear.width, linear.height, linear.pitch,
+			       scan_formats[screen] & SURFACE_FORMAT_SRGB };
 	return true;
 }
 
@@ -157,8 +178,10 @@ static void frame_drawn (const GX2ColorBuffer *buffer, GX2ScanTarget target)
 	if (!screen_of (target, &screen))
 		return;
 	capture_frames[screen]++;
-	if (buffer && buffer->surface.image && claim (screen))
-		finish (copy_color_buffer (buffer, screen));
+	if (buffer && buffer->surface.image && claim (screen)) {
+		Capture produced = { 0 };
+		finish (copy_color_buffer (buffer, screen, &produced), &produced);
+	}
 }
 
 DECL_FUNCTION (void, GX2CopyColorBufferToScanBuffer, const GX2ColorBuffer *buffer, GX2ScanTarget target)
@@ -212,7 +235,7 @@ static uint32_t *osscreen_back_buffer (OSScreenID id, uint32_t *first, uint32_t 
 	return first_changed ? first : second;
 }
 
-static bool copy_osscreen (OSScreenID id, uint32_t *buffers)
+static bool copy_osscreen (OSScreenID id, uint32_t *buffers, Capture *capture)
 {
 	uint32_t width = id == SCREEN_TV ? OSSCREEN_TV_WIDTH : OSSCREEN_GAMEPAD_WIDTH;
 	uint32_t height = id == SCREEN_TV ? OSSCREEN_TV_HEIGHT : OSSCREEN_GAMEPAD_HEIGHT;
@@ -223,7 +246,7 @@ static bool copy_osscreen (OSScreenID id, uint32_t *buffers)
 		return false;
 	memcpy (copy, osscreen_back_buffer (id, buffers, buffers + pixels), pixels * 4);
 	DCFlushRange (copy, pixels * 4);
-	result = (Capture) { copy, width, height, pitch, false };
+	*capture = (Capture) { copy, width, height, pitch, false };
 	return true;
 }
 
@@ -238,8 +261,10 @@ DECL_FUNCTION (void, OSScreenFlipBuffersEx, OSScreenID id)
 {
 	if (id == SCREEN_TV || id == SCREEN_DRC) {
 		capture_frames[id]++;
-		if (osscreen_buffers[id] && claim (id))
-			finish (copy_osscreen (id, osscreen_buffers[id]));
+		if (osscreen_buffers[id] && claim (id)) {
+			Capture produced = { 0 };
+			finish (copy_osscreen (id, osscreen_buffers[id], &produced), &produced);
+		}
 	}
 	real_OSScreenFlipBuffersEx (id);
 }
