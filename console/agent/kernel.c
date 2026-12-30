@@ -26,7 +26,8 @@ static inline volatile uint32_t *word (uint32_t address)
 /* About ten seconds at 1.9 ticks per microsecond. */
 #define BOOT_LIMIT 19000000
 
-static uint32_t boot_heads, boot_started;
+static uint32_t boot_started;
+static volatile uint32_t boot_heads;
 uint32_t boot_pixels[1280] __attribute__ ((aligned (64)));
 
 /* Only inherit a buffer minute actually used for text. Its final printf before jumping to IOS is
@@ -51,6 +52,21 @@ static int minute_log (const BootDisplay *display)
 			return 1;
 	}
 	return 0;
+}
+
+/* Called once by the MCP screen thread, with interrupts enabled. BSP's Sys initialization sets
+ * the reset bits and the kernel maps the buffers before MCP starts. Neither is assured at kern_entry. */
+int find_boot_displays (void)
+{
+	if (*word (PPC_BOOT_RECORD) || (kernel_command (KERNEL_READ32, HW_RSTCTRL, 0, 0) & RSTB_CPU))
+		return 0;
+	uint32_t heads = 0;
+	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++)
+		if (minute_log (&boot_displays[i]))
+			heads |= 1u << i;
+	boot_heads = heads;
+	/* Launch may have started while we were looking for the text. */
+	return heads && kernel_command (KERNEL_BOOT_LINE, 0, 0, 0);
 }
 
 /* The single ARM core cannot run MCP's launch code or BSP's reset sequence between the check and
@@ -135,11 +151,6 @@ void cafe_kernel (void)
 	    || *word (SVC81_ORIGINAL + 4) != 0xe12fff1e)
 		return;
 	*word (SVC81_SLOT) = (uint32_t) (uintptr_t) dispatch;
+	boot_started = *word (LT_TIMER);
 	kernel_ready = 1;
-	if (!(*word (HW_RSTCTRL) & RSTB_CPU)) {
-		boot_started = *word (LT_TIMER);
-		for (uint32_t i = 0; i < BOOT_DISPLAYS; i++)
-			if (minute_log (&boot_displays[i]))
-				boot_heads |= 1u << i;
-	}
 }

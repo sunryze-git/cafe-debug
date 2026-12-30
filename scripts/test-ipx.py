@@ -5,7 +5,7 @@ import re
 import sys
 from struct import pack, unpack_from
 
-from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, UC_MODE_BIG_ENDIAN
+from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_MODE_ARM, UC_MODE_BIG_ENDIAN
 from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
                                UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_CPU_ARM_926)
 
@@ -51,17 +51,10 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     put(SLOT, ORIGINAL if known else 0x1234)
     put(ORIGINAL, 0xE3A00000)
     put(ORIGINAL + 4, 0xE12FFF1E)
-    if name == "9cafe" and known and create_ok:
-        cpu.mem_map(TV, 0x384000)
-        cpu.mem_map(PAD, 0x1A4000)
-        if handoff:
-            minute_text(cpu, TV, 1280, 40)
-            minute_text(cpu, PAD, 896, 460)
-            if handoff == "partial":
-                put(TV + 4 * (40 * 1280 + 12), 0)
-            put(TIMER, 0xFFFF0000)
-    else:
-        put(RESET, 0x210)  # No framebuffers mapped on a running PowerPC.
+    if handoff:
+        put(TIMER, 0xFFFF0000)
+    if handoff == "late-reset":
+        put(RESET, 0x210)
     events = []
     cleaned = []
     workers = []
@@ -135,6 +128,26 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     for offset in range(0, tags.get(18, 0), 8):
         target = read(base + tags[17] + offset)
         assert read(base + target) == base + unpack_from(">I", data, target)[0]
+    # Only MCP can count on the buffers being mapped and BSP having initialized reset.
+    if handoff == "late-reset":
+        put(RESET, 0)
+    if handoff == "running":
+        put(RESET, 0x210)  # Even reading a pixel would fault here.
+    elif handoff == "launch-started":
+        put(BOOT_RECORD, 0x5726)
+    elif name == "9cafe" and known and create_ok:
+        cpu.mem_map(TV, 0x384000)
+        cpu.mem_map(PAD, 0x1A4000)
+        if handoff:
+            minute_text(cpu, TV, 1280, 40)
+            minute_text(cpu, PAD, 896, 460)
+            if handoff == "partial":
+                put(TV + 4 * (40 * 1280 + 12), 0)
+    if handoff == "during-scan":
+        def launch(*_):
+            put(BOOT_RECORD, 0x5726)
+        at = TV + 4 * (40 * 1280 + 12)
+        cpu.hook_add(UC_HOOK_MEM_READ, launch, begin=at, end=at)
     call(base + 0x204)
     if not known:
         assert read(SLOT) == 0x1234 and not events
@@ -163,7 +176,10 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
         assert events.count("alloc-failed") == 30 and events.count("sleep") == 32
         assert "log" not in events
     assert not cleaned and not read(0x0D800620)
-    if handoff:
+    if handoff == "during-scan":
+        assert read(BOOT_RECORD) == 0x5726
+        put(BOOT_RECORD, 0)
+    if handoff and handoff not in ("running", "launch-started", "during-scan"):
         assert len(workers) == 4
         assert call(dispatch, BOOT_LINE, 0, 0, 0) == (2 if handoff == "partial" else 3)
         for address, row in ((TV, 720), (PAD, 480), (PAD + 4, 1), (TV, 0xFFFFFFFF)):
@@ -217,8 +233,10 @@ for plugin in ("9smoke", "9cafe"):
     run(plugin, 0x27E09000, start_ok=False)
 run("9smoke", 0x27F62000, log_ready=False)
 run("9cafe", 0x27F62000, known=False)
+run("9cafe", 0x27F62000, handoff="running")
+run("9cafe", 0x27F62000, handoff="launch-started")
 if len(sys.argv) > 1:
-    for mode in ("launch", "partial", "reset"):
+    for mode in ("launch", "partial", "reset", "late-reset", "during-scan"):
         run("9cafe", 0x27F62000, handoff=mode)
     print("Boot log handoff, scanline bounds, mid-frame release and deadline passed")
 print("IPX startup, relocations, smoke log, stock forwarding and display guards passed")

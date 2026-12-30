@@ -91,8 +91,9 @@ compiler barriers and revision counters; there are no locks.
 
 ### Early boot log
 
-The kernel entry checks for minute's final line, `Jumping to IOS... GO GO GO`, in each of
-the two buffers used by [minute b021630](https://github.com/StroopwafelCFW/minute_minute/tree/b021630/source).
+The screen thread checks for minute's final line, `Jumping to IOS... GO GO GO`, after BSP has
+initialized the PowerPC reset bits and the kernel has mapped the buffers. Neither is guaranteed
+at kernel entry. It checks the two buffers used by [minute b021630](https://github.com/StroopwafelCFW/minute_minute/tree/b021630/source).
 It matches the FNV-1a fingerprint of 208 × 8 black and white pixels, one byte per pixel (0 or 1).
 The TV starts at `0x17500000` with 1280 pixels per row. The GamePad starts at `0x178c0000`
 with 896 pixels per row. Only the visible 854 × 480 area of the latter gets new pixels.

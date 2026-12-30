@@ -13,3 +13,4 @@ static const BootDisplay boot_displays[] = {
 #define BOOT_DISPLAYS (sizeof boot_displays / sizeof boot_displays[0])
 
 extern uint32_t boot_pixels[1280];
+int find_boot_displays (void);

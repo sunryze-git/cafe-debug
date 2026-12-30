@@ -384,7 +384,7 @@ static int boot_log (void *unused)
 static void start_boot_log (void)
 {
 	static uint8_t stack[4096] __attribute__ ((aligned (8)));
-	if (!kernel_command (KERNEL_BOOT_LINE, 0, 0, 0))
+	if (!find_boot_displays ())
 		return;
 	/* Lower priority than the regular workers. A missing thread slot only costs the boot log. */
 	int id = create_thread (boot_log, 0, stack + sizeof stack, sizeof stack, 0x40, SERVER_FLAGS);
