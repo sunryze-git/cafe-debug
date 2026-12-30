@@ -107,7 +107,8 @@ buffer matched. The worker takes the latest 12 KiB as soon as MCP has a usable s
 then redraws only when the ring or its cursor changes. The built-in font needs no Cafe OS
 files. Rendering starts at the bottom so that the newest messages appear first.
 
-The worker prepares a line in plugin RAM. The kernel checks the PowerPC and PI reset bits,
+IOSU resets the hardware timer after kernel entry. The ten-second deadline starts on MCP's
+first handoff check and never restarts. The worker prepares a line in plugin RAM. The kernel checks the PowerPC and PI reset bits,
 MCP's launch record at `0x050a2764` and the elapsed time before copying and cleaning each
 line with interrupts masked. MCP begins filling the record before loading the PowerPC kernel
 and asking BSP to release reset. The first sign of launch, crash display activity or a timeout

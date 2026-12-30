@@ -27,6 +27,7 @@ static inline volatile uint32_t *word (uint32_t address)
 #define BOOT_LIMIT 19000000
 
 static uint32_t boot_started;
+static int boot_clock_set;
 static volatile uint32_t boot_heads;
 uint32_t boot_pixels[1280] __attribute__ ((aligned (64)));
 
@@ -75,7 +76,13 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 {
 	if (!boot_heads)
 		return 0;
-	if (*word (PPC_BOOT_RECORD) || (*word (HW_RSTCTRL) & RSTB_CPU) || *word (LT_TIMER) - boot_started >= BOOT_LIMIT)
+	/* IOSU zeroes LT_TIMER after kern_entry. Start once, on MCP's first handoff check. */
+	uint32_t now = *word (LT_TIMER);
+	if (!boot_clock_set) {
+		boot_started = now;
+		boot_clock_set = 1;
+	}
+	if (*word (PPC_BOOT_RECORD) || (*word (HW_RSTCTRL) & RSTB_CPU) || now - boot_started >= BOOT_LIMIT)
 		boot_heads = 0;
 	if (!address)
 		return boot_heads;
@@ -151,6 +158,5 @@ void cafe_kernel (void)
 	    || *word (SVC81_ORIGINAL + 4) != 0xe12fff1e)
 		return;
 	*word (SVC81_SLOT) = (uint32_t) (uintptr_t) dispatch;
-	boot_started = *word (LT_TIMER);
 	kernel_ready = 1;
 }

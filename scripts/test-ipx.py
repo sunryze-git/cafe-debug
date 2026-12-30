@@ -53,6 +53,8 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     put(ORIGINAL + 4, 0xE12FFF1E)
     if handoff:
         put(TIMER, 0xFFFF0000)
+    if handoff == "timer-reset":
+        put(TIMER, 5_000_000)
     if handoff == "late-reset":
         put(RESET, 0x210)
     events = []
@@ -131,6 +133,9 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     # Only MCP can count on the buffers being mapped and BSP having initialized reset.
     if handoff == "late-reset":
         put(RESET, 0)
+    if handoff == "timer-reset":
+        # IOSU zeroes the timer between kern_entry and MCP startup.
+        put(TIMER, 100_000)
     if handoff == "running":
         put(RESET, 0x210)  # Even reading a pixel would fault here.
     elif handoff == "launch-started":
@@ -185,7 +190,10 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
         for address, row in ((TV, 720), (PAD, 480), (PAD + 4, 1), (TV, 0xFFFFFFFF)):
             assert call(dispatch, BOOT_LINE, address, row, 0) == 0
         assert not cleaned
-        if handoff == "launch":
+        if handoff == "timer-reset":
+            assert call(dispatch, BOOT_LINE, TV, 719, 0) == 1
+            put(TIMER, 100_000 + 19_000_000)
+        elif handoff == "launch":
             put(0x05095ECC, 0x050A0000)
             put(0x050A0008, 0x40000)
             put(0x050A000C, 0x050A0010)
@@ -236,7 +244,7 @@ run("9cafe", 0x27F62000, known=False)
 run("9cafe", 0x27F62000, handoff="running")
 run("9cafe", 0x27F62000, handoff="launch-started")
 if len(sys.argv) > 1:
-    for mode in ("launch", "partial", "reset", "late-reset", "during-scan"):
+    for mode in ("launch", "partial", "reset", "late-reset", "during-scan", "timer-reset"):
         run("9cafe", 0x27F62000, handoff=mode)
     print("Boot log handoff, scanline bounds, mid-frame release and deadline passed")
 print("IPX startup, relocations, smoke log, stock forwarding and display guards passed")

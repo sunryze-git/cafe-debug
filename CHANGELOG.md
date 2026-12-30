@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The agent shows the raw IOSU log during early boot on screens where it recognizes minute's
   final text. It checks the buffers once IOSU has set up memory and reset the PowerPC.
-  It stops before the PowerPC starts. Headless fastboot skips the screen.
+  Its timeout starts after IOSU resets the timer so the first frame can draw. It stops before
+  the PowerPC starts. Headless fastboot skips the screen.
 - `9smoke.ipx` starts an MCP thread and writes one log line so you can check plugin loading
   before installing the full agent.
 - The desktop app's **Settings** page saves the crash handler, crash screen and crash LED
