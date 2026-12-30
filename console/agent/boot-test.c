@@ -75,7 +75,7 @@ static jmp_buf finished;
 static uint32_t kernel_state, title_lines[2];
 static const char *mid_frame;
 static unsigned after_lines, grew;
-static int expired, swap_ring;
+static int expired, swap_ring, unsure;
 static char other_data[sizeof title_data];
 static SyslogRing other_ring = { 0, 0, sizeof other_data, other_data };
 
@@ -98,6 +98,8 @@ static void title_sleep (void)
 static uint32_t title_command (uint32_t address, uint32_t value, uint32_t seen)
 {
 	if (!address) {
+		if (unsure && !--unsure)
+			return kernel_state = 0, TITLE_UNSURE;
 		if (expired)
 			kernel_state = 0;
 		else if (value != TITLE_ASK)
@@ -180,6 +182,13 @@ static void title_changes (void)
 	run_titles ((const char *[]) { "", PREPARE HOME_TO_ROOT, "loading\n", 0 });
 	assert (!title_lines[0] && !title.state);
 	expired = 0;
+	/* The kernel lost track, or saw the title's second hold, after each step of a handoff: the rest is worth nothing */
+	for (int poll = 2; poll <= 5; poll++) {
+		unsure = poll;
+		run_titles ((const char *[]) { "", PREPARE, "---PROCESS 5 LOST FOREGROUND---\n", "---PROCESS 1 GAIN FOREGROUND---\n",
+					       "", "", "", 0 });
+		assert (!title.state && title_lines[0] == (poll == 5 ? 720 : 0));
+	}
 	puts ("title log: frames, HOME, stale text, short changes, ring swaps, unfinished lines, limits and mid-frame stop passed");
 }
 

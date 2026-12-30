@@ -68,7 +68,8 @@ def check_title_lines(cpu, command, put, read, cleaned):
     put(RESET, 0x210)
     cleaned.clear()
     put(HOLDS, 1)
-    assert not line() and command(TITLE_LINE, 0, 2, 0) == 0 and command(TITLE_LINE, 0, 3, 0) == 0
+    # The first look says nothing about what came before it.
+    assert not line() and command(TITLE_LINE, 0, 2, 0) == 3 and command(TITLE_LINE, 0, 1, 0) == 3 and not line()
     opened()
     cpu.mem_write(TV + 719 * 5120, b"\xa5" * 5120)
     cpu.mem_write(PAD + 479 * 3584, b"\xa5" * 3584)
@@ -91,20 +92,20 @@ def check_title_lines(cpu, command, put, read, cleaned):
     assert line() == 2 and line(ring=other) == 1
     put(RING, ring)
     # Cafe OS takes a second hold when it loads the title. Its first one may also end, and neither reopens the slot.
-    for holds in (2, 0, 3, 0xFFFFFFFF):
+    for holds, answer in ((2, 3), (0, 0), (3, 3), (0xFFFFFFFF, 0)):
         opened()
         assert line() == 1
         put(HOLDS, holds)
         assert not line()
         put(HOLDS, 1)
-        assert not line() and command(TITLE_LINE, 0, 2, 0) == 0
+        assert not line() and command(TITLE_LINE, 0, 2, 0) == answer
         put(HOLDS, holds)
-        assert command(TITLE_LINE, 0, 1, 0) == 0
+        assert command(TITLE_LINE, 0, 1, 0) == answer
         put(HOLDS, 1)
         assert not line()
         opened()
         put(HOLDS, holds)
-        assert command(TITLE_LINE, 0, 2, 0) == 0
+        assert command(TITLE_LINE, 0, 2, 0) == answer
         put(HOLDS, 1)
         assert not line()
     # The time limit holds across the timer's wrap, and asking for the state does not move it.
@@ -115,28 +116,26 @@ def check_title_lines(cpu, command, put, read, cleaned):
     assert not line()
     assert command(TITLE_LINE, 0, 2, 0) == 0 and not line()
     # A stall that could have hidden the second hold ends the change, in a frame and between two.
-    for ask in (line, lambda: command(TITLE_LINE, 0, 2, 0)):
+    for ask, stalled in ((line, 0), (lambda: command(TITLE_LINE, 0, 2, 0), 3)):
         opened()
         clock(0xFFFF0000 + SECOND // 5 - 1)
         assert ask() == 1
         clock(0xFFFF0000 + 2 * (SECOND // 5) - 1)
-        assert not ask() and not line()
-    # A handoff read after a stall, or right after a second hold, has to wait for the lines that may follow it.
+        assert ask() == stalled and not line()
+    # After a stall or a second hold, no handoff counts for half a second, and the worker is told to forget it.
     for stall in (True, False):
         opened()
         start = 0xFFFF0000 + (SECOND if stall else 0)
         clock(start)
-        if not stall:
-            put(HOLDS, 2)
-            assert not command(TITLE_LINE, 0, 2, 0)
-            put(HOLDS, 1)
-        command(TITLE_LINE, 0, 1, 0)
-        assert not line()
+        put(HOLDS, 1 if stall else 2)
+        assert command(TITLE_LINE, 0, 2, 0) == 3
+        put(HOLDS, 1)
+        assert command(TITLE_LINE, 0, 1, 0) == 3 and not line()
         watch(start, start + SECOND // 2 - 1)
-        command(TITLE_LINE, 0, 1, 0)
-        assert not line()
+        assert command(TITLE_LINE, 0, 1, 0) == 3 and not line()
         clock(start + SECOND // 2)
-        assert line() == 1
+        assert command(TITLE_LINE, 0, 2, 0) == 0 and not line()
+        assert command(TITLE_LINE, 0, 1, 0) == 1 and line() == 1
     for address, value in ((CRASHED, 1), (RESET, 0)):
         opened()
         put(address, value)

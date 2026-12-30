@@ -116,7 +116,8 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 #define TITLE_HOLDS 1
 
 /* The second hold lasted at least 0.25 s, so a shorter gap between two checks cannot hide it. After a longer one, or
- * after a second hold, nothing is drawn until the log lines that would end the change have had time to arrive. */
+ * after a second hold, the log may still bring lines from before it. They do not count: a new change has to begin
+ * after TITLE_QUIET. */
 #define TITLE_GAP (LT_TICKS_PER_SECOND / 5)
 #define TITLE_QUIET (LT_TICKS_PER_SECOND / 2)
 
@@ -132,6 +133,8 @@ static void expire_title (void)
 		title_state = TITLE_CLOSED;
 		title_unsure = now;
 	}
+	if (now - title_unsure < TITLE_QUIET)
+		title_state = TITLE_CLOSED;
 	title_checked = now;
 }
 
@@ -149,10 +152,10 @@ static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
 	if (!address) {
 		if (value == TITLE_CLOSED)
 			title_state = TITLE_CLOSED;
-		return title_state;
+		return title_checked - title_unsure < TITLE_QUIET ? TITLE_UNSURE : title_state;
 	}
 	const volatile SyslogRing *ring = active_syslog ();
-	if (!title_state || !ring || title_checked - title_unsure < TITLE_QUIET)
+	if (!title_state || !ring)
 		return 0;
 	if ((uint32_t) (uintptr_t) (ring->data + ring->write_offset) != seen)
 		return TITLE_LOG_GREW;

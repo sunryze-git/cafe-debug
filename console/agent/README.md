@@ -157,8 +157,10 @@ not 1, the PowerPC has crashed or is in reset, or 30 seconds have passed since t
 log has text the worker has not read or MCP has changed to another log ring.
 
 The count only helps if it is looked at often enough. The worker asks the kernel every 20 ms and for every line. A gap of
-0.2 s ends the change, since a second hold could have come and gone. After such a gap or a second hold, nothing is
-drawn for 0.5 s, so that log lines which would end the change can arrive. The worker reads new
+0.2 s ends the change, since a second hold could have come and gone. After such a gap, and
+until 0.5 s after a second hold, whatever the log says about a new change is dropped, because it may be from before. A
+program that is closed within a few seconds of its start may therefore show no log: its own start still has a
+hold. This would have been so in 5 of 279 changes in console logs. The worker reads new
 text before it asks again, and does not draw while the last line is unfinished and could be a stop.
 
 ### Screen

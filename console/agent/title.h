@@ -11,6 +11,8 @@ typedef enum {
 	TITLE_OPEN,
 	/* Only for KERNEL_TITLE_LINE: asks for the state, which the kernel may have closed */
 	TITLE_ASK,
+	/* Only from KERNEL_TITLE_LINE: what the log said so far no longer counts */
+	TITLE_UNSURE,
 } TitleState;
 
 /* How much of the handoff from HOME to root the log has shown while the slot is closed */
@@ -31,6 +33,9 @@ typedef struct {
 
 /* Takes the log's next character. The state only changes at the end of a line. */
 void title_follow (TitleFollower *follower, char c);
+
+/* Ends a change, or drops what a new one has shown so far */
+void title_forget (TitleFollower *follower);
 
 /* Whether slot A may be drawn on now. An unfinished line that could end the change forbids it. */
 int title_may_draw (const TitleFollower *follower);

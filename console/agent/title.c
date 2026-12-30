@@ -57,7 +57,7 @@ static int says_more (const TitleFollower *follower, const char *text)
 	       || after_from (follower, start, change);
 }
 
-static void forbid (TitleFollower *follower)
+void title_forget (TitleFollower *follower)
 {
 	follower->state = TITLE_CLOSED;
 	follower->handoff = HANDOFF_NONE;
@@ -77,10 +77,10 @@ static void read_line (TitleFollower *follower)
 	if (stops (follower) || mixed || (prepared && after_from (follower, prepared - follower->line, preparation))
 	    || ((prepared || id) && process) || (id && says_more (follower, id))
 	    || (process && says_more (follower, process))) {
-		forbid (follower);
+		title_forget (follower);
 	} else if (prepared || id) {
 		if (!prepared || !id || !starts_with (id, "0x") || !replaces_program (id + 2))
-			forbid (follower);
+			title_forget (follower);
 		else if (follower->state == TITLE_CLOSED)
 			follower->handoff = HANDOFF_PREPARED;
 	} else if (process) {
@@ -90,7 +90,7 @@ static void read_line (TitleFollower *follower)
 			follower->handoff = HANDOFF_NONE;
 			follower->state = TITLE_OPEN;
 		} else {
-			forbid (follower);
+			title_forget (follower);
 		}
 	}
 }
@@ -102,7 +102,7 @@ static void read_line (TitleFollower *follower)
 static void shorten (TitleFollower *follower)
 {
 	if (stops (follower) || says_more (follower, follower->line)) {
-		forbid (follower);
+		title_forget (follower);
 		follower->refused = 1;
 	}
 	for (uint32_t i = 0; i < TITLE_TAIL; i++)
@@ -120,7 +120,7 @@ void title_follow (TitleFollower *follower, char c)
 	}
 	follower->line[follower->length] = 0;
 	if (follower->refused)
-		forbid (follower);
+		title_forget (follower);
 	else
 		read_line (follower);
 	follower->refused = 0;

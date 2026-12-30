@@ -414,7 +414,11 @@ static void follow_titles (void)
 			title_seen = title_seen + 1 == ring->capacity ? 0 : title_seen + 1;
 		}
 	/* Asked on every poll: the kernel trusts MCP's holds only if it has looked at them all along */
-	title.state = kernel_command (KERNEL_TITLE_LINE, 0, title.state == before ? TITLE_ASK : title.state, 0);
+	TitleState now = kernel_command (KERNEL_TITLE_LINE, 0, title.state == before ? TITLE_ASK : title.state, 0);
+	if (now == TITLE_UNSURE)
+		title_forget (&title);
+	else
+		title.state = now;
 }
 
 static int present_title_line (const Canvas *canvas, uint32_t y)
