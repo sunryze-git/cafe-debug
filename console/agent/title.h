@@ -2,16 +2,14 @@
 #pragma once
 #include <stdint.h>
 
-/* The words that matter sit well inside this, after the time stamp and the kernel's dashes */
-#define TITLE_LINE 96
+/* Holds the longest line that matters whole: the result of a preparation, after its time stamp */
+#define TITLE_LINE 160
 
 typedef enum {
 	TITLE_CLOSED,
 	/* HOME has released the screen to root: its last picture is saved in slot A and shown */
 	TITLE_OPEN,
-	/* Root has released it too, and the new title comes next */
-	TITLE_LEAVING,
-	/* Only for KERNEL_TITLE_LINE: asks for the state, which its time limit may have closed */
+	/* Only for KERNEL_TITLE_LINE: asks for the state, which the kernel may have closed */
 	TITLE_ASK,
 } TitleState;
 

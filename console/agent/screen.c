@@ -413,7 +413,7 @@ static void follow_titles (void)
 			title_follow (&title, ring->data[title_seen]);
 			title_seen = title_seen + 1 == ring->capacity ? 0 : title_seen + 1;
 		}
-	/* Asked on every poll, so that the kernel's time limit holds even if the log says nothing more */
+	/* Asked on every poll, so that what the kernel has closed stays closed even if the log says nothing more */
 	if (before || title.state)
 		title.state = kernel_command (KERNEL_TITLE_LINE, 0, title.state == before ? TITLE_ASK : title.state, 0);
 }
@@ -473,7 +473,9 @@ static void start_boot_log (void)
 static void start_title_log (void)
 {
 	static uint8_t stack[4096] __attribute__ ((aligned (8)));
-	if (config_enabled (CONFIG_TITLE_SWITCH_LOG))
+	/* Without MCP's count of holds, only the log could end a change, and that can be too late */
+	if (config_enabled (CONFIG_TITLE_SWITCH_LOG)
+	    && MCP_TRANSITION_HOLDS_LITERAL == (uint32_t) (uintptr_t) &mcp_transition_holds)
 		start_log (title_log, stack, sizeof stack);
 }
 

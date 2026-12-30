@@ -107,41 +107,37 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 	return 0;
 }
 
-/* The longest a title change has kept root on the screen is about 5 s, and the new title has always followed within
- * 0.7 s of root leaving. These only matter if the log loses the line that ends it. */
-#define TITLE_LIMIT (6 * LT_TICKS_PER_SECOND)
-#define TITLE_LEAVING_LIMIT LT_TICKS_PER_SECOND
+/* Only matters if both the log and MCP miss the end of a title change. The longest seen took 16 s. */
+#define TITLE_LIMIT (30 * LT_TICKS_PER_SECOND)
 
-static uint32_t title_state, title_since, title_limit;
+/* Cafe OS holds power transitions off while it prepares a title, and once more while it loads the title's code. The
+ * second hold began at least 0.2 s before the title got the screen. When a console starts its first program there
+ * is no second hold, and the first ends instead. These requests come to MCP itself, not through the log. */
+#define TITLE_HOLDS 1
+
+static uint32_t title_state, title_since;
 
 static void expire_title (void)
 {
-	if (!(*word (HW_RSTCTRL) & RSTB_CPU) || mcp_powerpc_crashed || *word (LT_TIMER) - title_since >= title_limit)
+	if (!(*word (HW_RSTCTRL) & RSTB_CPU) || mcp_powerpc_crashed || mcp_transition_holds != TITLE_HOLDS
+	    || *word (LT_TIMER) - title_since >= TITLE_LIMIT)
 		title_state = TITLE_CLOSED;
 }
 
 /* Address 0 sets the state the log has reached and returns the state in force. Otherwise copies one line into slot
  * A, unless the active log does not end at seen: new text may say that a title now owns the memory. With IRQs
- * masked, no IOSU thread can run between that check and the cache clean, however long this one waited before it.
- * It cannot see a log line still on its way from the PowerPC. */
+ * masked, no IOSU thread can run between these checks and the cache clean, however long this one waited before. A
+ * log line may take 0.1 s to arrive, so MCP's holds are what ends a normal change in time. */
 static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
 {
 	if (!address && value == TITLE_OPEN) {
 		title_since = *word (LT_TIMER);
-		title_limit = TITLE_LIMIT;
 		title_state = TITLE_OPEN;
 	}
 	expire_title ();
 	if (!address) {
 		if (value == TITLE_CLOSED)
 			title_state = TITLE_CLOSED;
-		if (value == TITLE_LEAVING && title_state == TITLE_OPEN) {
-			/* Never past the limit set when it opened */
-			uint32_t limit = *word (LT_TIMER) - title_since + TITLE_LEAVING_LIMIT;
-			if (limit < title_limit)
-				title_limit = limit;
-			title_state = TITLE_LEAVING;
-		}
 		return title_state;
 	}
 	const volatile SyslogRing *ring = active_syslog ();

@@ -44,13 +44,15 @@ static int stops (const TitleFollower *follower)
 	return after (follower, "DIAG: SetFG(") || after (follower, "COS encountered unrecoverable");
 }
 
-static const char preparation[] = "KiPrepareTitleAsync(", change[] = "-PROCESS ";
+/* The kernel prints the request only for some launches, such as the return to the Menu, and the result for all */
+static const char request[] = "KiPrepareTitleAsync(", result[] = "came back with cosxml(", change[] = "-PROCESS ";
 
 /* Whether the line has another preparation or change of process from text on */
 static int says_more (const TitleFollower *follower, const char *text)
 {
 	uint32_t start = text - follower->line;
-	return after_from (follower, start, preparation) || after_from (follower, start, change);
+	return after_from (follower, start, request) || after_from (follower, start, result)
+	       || after_from (follower, start, change);
 }
 
 static void forbid (TitleFollower *follower)
@@ -65,8 +67,12 @@ static void forbid (TitleFollower *follower)
  * drawing, and any other one starts over. */
 static void read_line (TitleFollower *follower)
 {
-	const char *id = after (follower, preparation), *process = after (follower, change);
-	if (stops (follower) || (id && process) || (id && says_more (follower, id))
+	const char *asked = after (follower, request), *id = after (follower, result);
+	const char *process = after (follower, change);
+	int mixed = asked && id;
+	if (!id)
+		id = asked;
+	if (stops (follower) || mixed || (id && process) || (id && says_more (follower, id))
 	    || (process && says_more (follower, process))) {
 		forbid (follower);
 	} else if (id) {
@@ -80,8 +86,6 @@ static void read_line (TitleFollower *follower)
 		} else if (follower->handoff == HANDOFF_HOME_LEFT && starts_with (process, "1 GAIN FOREGROUND")) {
 			follower->handoff = HANDOFF_NONE;
 			follower->state = TITLE_OPEN;
-		} else if (follower->state == TITLE_OPEN && starts_with (process, "1 LOST FOREGROUND")) {
-			follower->state = TITLE_LEAVING;
 		} else {
 			forbid (follower);
 		}

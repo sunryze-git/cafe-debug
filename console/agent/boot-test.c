@@ -140,10 +140,10 @@ static void run_titles (const char *const *lines)
 
 static void title_changes (void)
 {
-	/* One frame, a second for new text, none for no text or once root has left and the title came */
+	/* One frame, a second for new text, none for no text or once root has left */
 	run_titles ((const char *[]) { "", PREPARE, HOME_TO_ROOT, "", "loading\n", "", "---PROCESS 1 LOST FOREGROUND---\n",
 				       "DIAG: SetFG(7)\n", "more\n", 0 });
-	assert (title_lines[0] == 3 * 720 && title_lines[1] == 3 * 480 && !kernel_state && !grew);
+	assert (title_lines[0] == 2 * 720 && title_lines[1] == 2 * 480 && !kernel_state && !grew);
 	/* HOME closing over a paused game draws nothing */
 	run_titles ((const char *[]) { "", "---PROCESS 5 LOST FOREGROUND---\n---PROCESS 15 GAIN FOREGROUND---\n", "x\n", 0 });
 	assert (!title_lines[0] && !title_lines[1]);
@@ -174,8 +174,8 @@ static void title_changes (void)
 	assert (title_lines[0] == 300 && !title_lines[1]);
 	/* Nor does one start on half of the line that gives root the screen away */
 	run_titles ((const char *[]) { "", PREPARE HOME_TO_ROOT "---PROCESS 1 LO", "", "ST FOREGROUND---\n", 0 });
-	assert (title_lines[0] == 720 && kernel_state == TITLE_LEAVING);
-	/* The kernel's limit ends the change for the worker too */
+	assert (!title_lines[0] && kernel_state == TITLE_CLOSED);
+	/* What the kernel ends, because of MCP's holds or its time limit, is over for the worker too */
 	expired = 1;
 	run_titles ((const char *[]) { "", PREPARE HOME_TO_ROOT, "loading\n", 0 });
 	assert (!title_lines[0] && !title.state);

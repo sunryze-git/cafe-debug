@@ -17,6 +17,8 @@ TV, PAD, RESET, TIMER = 0x17500000, 0x178C0000, 0x0D800194, 0x0D800010
 BOOT_LINE, BOOT_RECORD, CLEAN = 0x43444606, 0x050A2764, 0x08120160
 TITLE_LINE, CRASHED, RING = 0x43444607, 0x050A275C, 0x05095ECC
 SECOND = 1_900_000
+# MCP's count of callers that hold power transitions off
+HOLDS = 0x050702C0
 
 
 def minute_text(cpu, address, pitch, y):
@@ -43,6 +45,7 @@ def check_title_lines(cpu, command, put, read, cleaned):
     def opened(start=0xFFFF0000):
         put(RESET, 0x210)
         put(CRASHED, 0)
+        put(HOLDS, 1)
         clock(start)
         command(TITLE_LINE, 0, 0, 0)
         assert command(TITLE_LINE, 0, 1, 0) == 1
@@ -57,8 +60,8 @@ def check_title_lines(cpu, command, put, read, cleaned):
     put(ring + 12, ring + 16)
     put(RESET, 0x210)
     cleaned.clear()
-    assert not line() and command(TITLE_LINE, 0, 2, 0) == 0
-    assert command(TITLE_LINE, 0, 3, 0) == 0 and command(TITLE_LINE, 0, 4, 0) == 0
+    put(HOLDS, 1)
+    assert not line() and command(TITLE_LINE, 0, 2, 0) == 0 and command(TITLE_LINE, 0, 3, 0) == 0
     opened()
     cpu.mem_write(TV + 719 * 5120, b"\xa5" * 5120)
     cpu.mem_write(PAD + 479 * 3584, b"\xa5" * 3584)
@@ -80,33 +83,35 @@ def check_title_lines(cpu, command, put, read, cleaned):
     put(RING, other)
     assert line() == 2 and line(ring=other) == 1
     put(RING, ring)
-    # The limits hold across the timer's wrap, and asking for the state does not move them.
-    clock(0xFFFF0000 + 6 * SECOND - 1)
-    assert command(TITLE_LINE, 0, 3, 0) == 1 and line() == 1
-    clock(0xFFFF0000 + 6 * SECOND)
+    # Cafe OS takes a second hold when it loads the title. Its first one may also end, and neither reopens the slot.
+    for holds in (2, 0, 3, 0xFFFFFFFF):
+        opened()
+        assert line() == 1
+        put(HOLDS, holds)
+        assert not line()
+        put(HOLDS, 1)
+        assert not line() and command(TITLE_LINE, 0, 2, 0) == 0
+        put(HOLDS, holds)
+        assert command(TITLE_LINE, 0, 1, 0) == 0
+        put(HOLDS, 1)
+        assert not line()
+        opened()
+        put(HOLDS, holds)
+        assert command(TITLE_LINE, 0, 2, 0) == 0
+        put(HOLDS, 1)
+        assert not line()
+    # The time limit holds across the timer's wrap, and asking for the state does not move it.
+    opened()
+    clock(0xFFFF0000 + 30 * SECOND - 1)
+    assert command(TITLE_LINE, 0, 2, 0) == 1 and line() == 1
+    clock(0xFFFF0000 + 30 * SECOND)
     assert not line()
     clock(0xFFFF0000)
     assert not line() and command(TITLE_LINE, 0, 2, 0) == 0
     opened()
-    clock(0xFFFF0000 + 6 * SECOND)
-    assert command(TITLE_LINE, 0, 3, 0) == 0
+    clock(0xFFFF0000 + 30 * SECOND)
+    assert command(TITLE_LINE, 0, 2, 0) == 0
     clock(0xFFFF0000)
-    assert not line()
-    opened()
-    clock(0xFFFF0000 + 5 * SECOND)
-    assert command(TITLE_LINE, 0, 2, 0) == 2 and line() == 1
-    clock(0xFFFF0000 + 6 * SECOND - 1)
-    assert line() == 1
-    clock(0xFFFF0000 + 6 * SECOND)
-    assert not line()
-    # A long silence uses up the time: root leaving does not buy more.
-    opened()
-    clock(0xFFFF0000 + 8 * SECOND)
-    assert command(TITLE_LINE, 0, 2, 0) == 0 and not line()
-    opened()
-    clock(0xFFFF0000 + 11 * SECOND // 2)
-    assert command(TITLE_LINE, 0, 2, 0) == 2
-    clock(0xFFFF0000 + 6 * SECOND)
     assert not line()
     for address, value in ((CRASHED, 1), (RESET, 0)):
         opened()
@@ -121,6 +126,7 @@ def check_title_lines(cpu, command, put, read, cleaned):
     command(0x43444605, RESET, 0, 0)  # The crash screen's audio reset closes it too.
     assert not line()
     put(RESET, 0)
+    put(HOLDS, 0)
     clock(0)
 
 

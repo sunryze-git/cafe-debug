@@ -16,6 +16,8 @@ static TitleState say (const char *text)
 #define PREPARE(id) "00;00;19;113: DIAG:Issued KiPrepareTitleAsync(0x" id ")\n"
 #define LOST(n) "00;00;19;696: ------------------PROCESS " #n " LOST FOREGROUND--------------------\n"
 #define GAIN(n) "00;00;19;696: ------------------PROCESS " #n " GAIN FOREGROUND--------------------\r\n"
+#define RESULT(id) \
+	"00;00;19;113: DIAG:Result PrepareTitle(0xFFFFFFFFFFFFFFFD) came back with cosxml(0x" id ")\n"
 #define MENU PREPARE ("FFFFFFFFFFFFFFFD")
 #define GAME PREPARE ("000500101004E100")
 
@@ -38,7 +40,6 @@ static void any_order (void)
 	enum { PREPARED,
 	       HOME_LOST,
 	       ROOT_GAIN,
-	       ROOT_LOST,
 	       TEXT,
 	       END,
 	       FORBIDS };
@@ -46,9 +47,9 @@ static void any_order (void)
 		"DIAG:Issued KiPrepareTitleAsync(0x000500101004E100)",
 		"-PROCESS 5 LOST FOREGROUND-",
 		"-PROCESS 1 GAIN FOREGROUND-",
-		"-PROCESS 1 LOST FOREGROUND-",
 		"00;00;19;696: some other text ",
 		"\n",
+		"-PROCESS 1 LOST FOREGROUND-",
 		"DIAG: SetFG(7)",
 		"COS encountered unrecoverable error",
 		"-PROCESS 15 GAIN FOREGROUND-",
@@ -57,6 +58,8 @@ static void any_order (void)
 		"-PROCESS 1 GA",
 		"DIAG:Issued KiPrepareTitleAsync(0x000500301001210A)",
 		"DIAG:Issued KiPrepareTitleAsync(0x0005003",
+		"DIAG:Result PrepareTitle(0x0000000000000000) came back with cosxml(0x000500301001210A)",
+		"came back with cosxml(0x00050010",
 	};
 	const unsigned count = sizeof pieces / sizeof pieces[0];
 	uint32_t seed = 1;
@@ -70,7 +73,7 @@ static void any_order (void)
 			/* Mostly the lines of a real change, each on its own, or nothing here would ever draw */
 			if (random / count % 4)
 				piece = step % 2 ? END : handoff < 3 ? handoff
-								     : ROOT_LOST;
+								     : TEXT;
 			for (const char *c = pieces[piece]; *c; c++)
 				title_follow (&follower, *c);
 			if (piece >= FORBIDS)
@@ -92,10 +95,21 @@ int main (void)
 	/* Back to the Menu: root prepares it again while it has the screen */
 	open_slot ();
 	assert (say ("00:00:20:358: MCP: Preparing men.rpx\n" MENU) == TITLE_OPEN);
-	assert (say (LOST (1)) == TITLE_LEAVING);
-	assert (say ("00;00;21;827: DIAG:+Loader(1, 7)\n") == TITLE_LEAVING);
-	assert (say ("00;00;22;067: DIAG: SetFG(7)\n") == TITLE_CLOSED);
+	assert (say (RESULT ("0005001010040100")) == TITLE_OPEN);
+	assert (say (LOST (1)) == TITLE_CLOSED);
+	assert (say ("00;00;21;827: DIAG:+Loader(1, 7)\n00;00;22;067: DIAG: SetFG(7)\n") == TITLE_CLOSED);
 	assert (say (GAIN (2)) == TITLE_CLOSED && !follower.handoff);
+
+	/* A program started from the Menu: the kernel prints only the result */
+	start ();
+	assert (say (LOST (2) GAIN (5) RESULT ("0005000010143500") LOST (5)) == TITLE_CLOSED);
+	assert (say (GAIN (1)) == TITLE_OPEN);
+	/* The first program after power-on is prepared once root already has the screen */
+	start ();
+	assert (say (GAIN (5) LOST (5) GAIN (1) RESULT ("000500101004E100") LOST (1) GAIN (15)) == TITLE_CLOSED);
+	/* The result has the last word on what the request asked for */
+	start ();
+	assert (say (GAIN (5) MENU RESULT ("000500301001210A") LOST (5) GAIN (1)) == TITLE_CLOSED);
 
 	/* Root prepares an applet, a stop shares its line with a preparation, or comes before root has the screen */
 	open_slot ();
@@ -106,9 +120,6 @@ int main (void)
 	assert (say (GAME LOST (5) "DIAG: SetFG(7)\n" GAIN (1)) == TITLE_CLOSED);
 
 	/* The title's own line is enough to stop, and so is SetFG while root still seems to have the screen */
-	open_slot ();
-	say (LOST (1));
-	assert (say (GAIN (15)) == TITLE_CLOSED);
 	open_slot ();
 	assert (say ("00;00;22;067: DIAG: SetFG(7)\n") == TITLE_CLOSED);
 	open_slot ();
@@ -133,7 +144,8 @@ int main (void)
 	/* A preparation that is cut short or of an unknown kind says nothing about who needs the slot */
 	const char *unsure[] = { "DIAG:Issued KiPrepareTitleAsync(0x0005003\n", "DIAG:Issued KiPrepareTitleAsync(0x00050000\n",
 				 "DIAG:Issued KiPrepareTitleAsync(0x000500001010xyz0)\n", PREPARE ("0005003010012100"),
-				 PREPARE ("000500301001210A"), "DIAG:Issued KiPrepareTitleAsync(0x000500101004E100\n" };
+				 PREPARE ("000500301001210A"), "DIAG:Issued KiPrepareTitleAsync(0x000500101004E100\n",
+				 RESULT ("000500301001210A"), "DIAG:Result PrepareTitle(0x0) came back with cosxml(0x0005001\n" };
 	for (unsigned i = 0; i < sizeof unsure / sizeof unsure[0]; i++) {
 		start ();
 		say (GAIN (5));

@@ -129,21 +129,33 @@ firmware for a normal release. It was not established for a program that is kill
 
 | Log line | Effect |
 |---|---|
-| `Issued KiPrepareTitleAsync` with the whole ID of a game, demo or system application, or a kernel ID such as the Menu's, `PROCESS 5 LOST`, then `PROCESS 1 GAIN` | Start: HOME has handed over to root, and nobody reads the slot again |
-| `PROCESS 1 LOST` | One second left at most, within the same six |
-| `DIAG: SetFG`, any other foreground change, an applet's or unreadable preparation, or a crash | Stop, and wait for a whole new handoff |
+| `Issued KiPrepareTitleAsync` or `Result PrepareTitle` with the whole ID of a game, demo or system application, or a kernel ID such as the Menu's, `PROCESS 5 LOST`, then `PROCESS 1 GAIN` | Start: HOME has handed over to root, and nobody reads the slot again |
+| `PROCESS 1 LOST`, `DIAG: SetFG`, any other foreground change, an applet's or unreadable preparation, or a crash | Stop, and wait for a whole new handoff |
 
 HOME opening over a game, closing again or starting an applet never starts the log, because HOME
 shows the paused game's picture from the same slot. HOME saves its picture as 1280 × 720 in every TV mode,
 so the layout is fixed and no display register is read.
 
-The kernel copies one line at a time with interrupts masked. It refuses if the log has text the
-worker has not read, MCP has changed to another log ring, the PowerPC has crashed or is in reset, or six
-seconds have passed since the start. The worker reads new text before it asks again, and does not draw
-while the last line is unfinished and could be a stop. What remains is the time a log line takes from the PowerPC to
-IOSU. A program may use this memory for itself (`OSGetForegroundBucket`), so a stop line that
-arrives late could let the log write into its data. In 142 saved console logs, no line was provably more than
-45 ms late. Longer delays cannot be ruled out from them.
+The log lines can come too late to stop: on a console, `DIAG: SetFG` was noticed up to 0.1 s after the
+PowerPC printed it, and a program's graphics driver was ready 145 ms after it. The stop in time comes from MCP
+itself. Cafe OS asks MCP to hold off power transitions (`/dev/pm` request `0xe4`), and MCP counts
+the requests at `0x050702c0`:
+
+| Count | When |
+|---|---|
+| 1 | Cafe OS prepares a title, and root has the screen |
+| 2 | The PowerPC starts to load the title's code |
+| 1 | The code is loaded, 0 to 2 ms before `DIAG: SetFG` |
+
+In 282 title changes in console logs, the count reached 2 at least 258 ms before it fell again. When a console starts its first
+program, it falls from 1 to 0 instead. Those times are the requests' own log lines; the
+count itself has not been read on a console. If the constant in MCP's code that names its address differs, the
+log stays off.
+
+The kernel copies one line at a time with interrupts masked. Before each one it ends the change if the count is
+not 1, the PowerPC has crashed or is in reset, or 30 seconds have passed since the start. It also refuses if the
+log has text the worker has not read or MCP has changed to another log ring. The worker reads new
+text before it asks again, and does not draw while the last line is unfinished and could be a stop.
 
 ### Screen
 

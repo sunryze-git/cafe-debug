@@ -34,6 +34,9 @@
  * if (0) was called once. */
 #define mcp_enable_transitions ((int (*) (int)) 0x0501f1fd)
 #define mcp_transitions_enabled (*(const volatile uint32_t *) 0x05086d1c)
+/* How many callers hold power transitions off, and the constant in mcp_enable_transitions that names its address */
+#define mcp_transition_holds (*(const volatile int32_t *) 0x050702c0)
+#define MCP_TRANSITION_HOLDS_LITERAL (*(const volatile uint32_t *) 0x0501f284)
 #define mcp_request_power_off ((int (*) (uint32_t, uint32_t)) 0x0501f2f5)
 #define mcp_request_restart ((int (*) (void)) 0x0501f11d)
 /* Off, not standby */
