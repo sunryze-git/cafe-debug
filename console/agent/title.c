@@ -1,12 +1,9 @@
 #include "title.h"
 
-enum { ROOT = 1,
-       HOME = 5 };
-
-/* What follows text in the line, or 0 */
-static const char *after (const TitleFollower *follower, const char *text)
+/* What follows text in the line from start on, or 0 */
+static const char *after_from (const TitleFollower *follower, uint32_t start, const char *text)
 {
-	for (uint32_t start = 0; start < follower->length; start++) {
+	for (; start < follower->length; start++) {
 		uint32_t i = 0;
 		while (text[i] && start + i < follower->length && follower->line[start + i] == text[i])
 			i++;
@@ -14,6 +11,11 @@ static const char *after (const TitleFollower *follower, const char *text)
 			return follower->line + start + i;
 	}
 	return 0;
+}
+
+static const char *after (const TitleFollower *follower, const char *text)
+{
+	return after_from (follower, 0, text);
 }
 
 static int starts_with (const char *line, const char *text)
@@ -42,34 +44,47 @@ static int stops (const TitleFollower *follower)
 	return after (follower, "DIAG: SetFG(") || after (follower, "COS encountered unrecoverable");
 }
 
+static const char preparation[] = "KiPrepareTitleAsync(", change[] = "-PROCESS ";
+
+/* Whether the line has another preparation or change of process from text on */
+static int says_more (const TitleFollower *follower, const char *text)
+{
+	uint32_t start = text - follower->line;
+	return after_from (follower, start, preparation) || after_from (follower, start, change);
+}
+
+static void forbid (TitleFollower *follower)
+{
+	follower->state = TITLE_CLOSED;
+	follower->handoff = HANDOFF_NONE;
+}
+
 /* The kernel prints "PROCESS n LOST FOREGROUND" once GX2 has saved n's last frame. HOME to root while a title
  * is prepared is the one switch whose picture in slot A nobody reads again. HOME needs the slot for the paused
- * game's picture when it opens over a game or starts an applet. */
+ * game's picture when it opens over a game or starts an applet. Only the expected steps in their order lead to
+ * drawing, and any other one starts over. */
 static void read_line (TitleFollower *follower)
 {
-	const char *text = after (follower, "Issued KiPrepareTitleAsync(0x");
-	if (text) {
-		follower->prepared = replaces_program (text);
-		return;
-	}
-	if (stops (follower))
-		follower->state = TITLE_CLOSED;
-	text = after (follower, "-PROCESS ");
-	if (!text)
-		return;
-	uint32_t process = 0;
-	while (*text >= '0' && *text <= '9' && process < 100)
-		process = process * 10 + *text++ - '0';
-	if (starts_with (text, " LOST")) {
-		follower->home_left = process == HOME && follower->prepared;
-		follower->state = process == ROOT && follower->state == TITLE_OPEN ? TITLE_LEAVING : TITLE_CLOSED;
-	} else {
-		/* Anything but GAIN is a line this does not know, and closes too */
-		int handed_over = starts_with (text, " GAIN") && process == ROOT && follower->home_left;
-		follower->state = handed_over && follower->prepared ? TITLE_OPEN : TITLE_CLOSED;
-		follower->home_left = 0;
-		if (process != ROOT)
-			follower->prepared = 0;
+	const char *id = after (follower, preparation), *process = after (follower, change);
+	if (stops (follower) || (id && process) || (id && says_more (follower, id))
+	    || (process && says_more (follower, process))) {
+		forbid (follower);
+	} else if (id) {
+		if (!starts_with (id, "0x") || !replaces_program (id + 2))
+			forbid (follower);
+		else if (follower->state == TITLE_CLOSED)
+			follower->handoff = HANDOFF_PREPARED;
+	} else if (process) {
+		if (follower->handoff == HANDOFF_PREPARED && starts_with (process, "5 LOST FOREGROUND")) {
+			follower->handoff = HANDOFF_HOME_LEFT;
+		} else if (follower->handoff == HANDOFF_HOME_LEFT && starts_with (process, "1 GAIN FOREGROUND")) {
+			follower->handoff = HANDOFF_NONE;
+			follower->state = TITLE_OPEN;
+		} else if (follower->state == TITLE_OPEN && starts_with (process, "1 LOST FOREGROUND")) {
+			follower->state = TITLE_LEAVING;
+		} else {
+			forbid (follower);
+		}
 	}
 }
 
@@ -79,10 +94,8 @@ static void read_line (TitleFollower *follower)
 /* Makes room in a line that has filled the buffer. What cannot be read whole any more counts against drawing. */
 static void shorten (TitleFollower *follower)
 {
-	if (stops (follower) || after (follower, "-PROCESS ") || after (follower, "KiPrepareTitleAsync(")) {
-		follower->state = TITLE_CLOSED;
-		follower->prepared = follower->home_left = 0;
-	}
+	if (stops (follower) || says_more (follower, follower->line))
+		forbid (follower);
 	for (uint32_t i = 0; i < TITLE_TAIL; i++)
 		follower->line[i] = follower->line[follower->length - TITLE_TAIL + i];
 	follower->length = TITLE_TAIL;
@@ -103,5 +116,5 @@ void title_follow (TitleFollower *follower, char c)
 
 int title_may_draw (const TitleFollower *follower)
 {
-	return follower->state != TITLE_CLOSED && !stops (follower) && !after (follower, "-PROCESS ");
+	return follower->state != TITLE_CLOSED && !stops (follower) && !says_more (follower, follower->line);
 }

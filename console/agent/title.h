@@ -15,9 +15,16 @@ typedef enum {
 	TITLE_ASK,
 } TitleState;
 
+/* How much of the handoff from HOME to root the log has shown while the slot is closed */
+typedef enum {
+	HANDOFF_NONE,
+	HANDOFF_PREPARED,
+	HANDOFF_HOME_LEFT,
+} TitleHandoff;
+
 typedef struct {
 	TitleState state;
-	int prepared, home_left;
+	TitleHandoff handoff;
 	uint32_t length;
 	char line[TITLE_LINE];
 } TitleFollower;

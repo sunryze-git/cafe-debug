@@ -31,15 +31,79 @@ static void open_slot (void)
 	assert (say ("00;00;19;696: KiCblRegisterBlocks() completed with status 0:-4.\n" GAIN (1)) == TITLE_OPEN);
 }
 
+/* Random log text against one rule: after anything that ends a change or needs the slot, only a whole new handoff
+ * allows drawing again. */
+static void any_order (void)
+{
+	enum { PREPARED,
+	       HOME_LOST,
+	       ROOT_GAIN,
+	       ROOT_LOST,
+	       TEXT,
+	       END,
+	       FORBIDS };
+	static const char *const pieces[] = {
+		"DIAG:Issued KiPrepareTitleAsync(0x000500101004E100)",
+		"-PROCESS 5 LOST FOREGROUND-",
+		"-PROCESS 1 GAIN FOREGROUND-",
+		"-PROCESS 1 LOST FOREGROUND-",
+		"00;00;19;696: some other text ",
+		"\n",
+		"DIAG: SetFG(7)",
+		"COS encountered unrecoverable error",
+		"-PROCESS 15 GAIN FOREGROUND-",
+		"-PROCESS 5 GAIN FOREGROUND-",
+		"-PROCESS 15 LOST FOREGROUND-",
+		"-PROCESS 1 GA",
+		"DIAG:Issued KiPrepareTitleAsync(0x000500301001210A)",
+		"DIAG:Issued KiPrepareTitleAsync(0x0005003",
+	};
+	const unsigned count = sizeof pieces / sizeof pieces[0];
+	uint32_t seed = 1;
+	unsigned drew = 0;
+	for (unsigned run = 0; run < 400000; run++) {
+		start ();
+		unsigned handoff = 0;
+		for (unsigned step = 0; step < 24; step++) {
+			seed = seed * 1664525 + 1013904223;
+			unsigned random = seed >> 8, piece = random % count;
+			/* Mostly the lines of a real change, each on its own, or nothing here would ever draw */
+			if (random / count % 4)
+				piece = step % 2 ? END : handoff < 3 ? handoff
+								     : ROOT_LOST;
+			for (const char *c = pieces[piece]; *c; c++)
+				title_follow (&follower, *c);
+			if (piece >= FORBIDS)
+				handoff = 0;
+			else if (piece == PREPARED)
+				handoff = handoff < 3 ? 1 : handoff;
+			else if (piece < TEXT)
+				handoff = piece == handoff ? handoff + 1 : 0;
+			assert (!title_may_draw (&follower) || handoff >= 3);
+			drew += title_may_draw (&follower);
+		}
+	}
+	assert (drew > 100000);
+}
+
 int main (void)
 {
+	any_order ();
 	/* Back to the Menu: root prepares it again while it has the screen */
 	open_slot ();
 	assert (say ("00:00:20:358: MCP: Preparing men.rpx\n" MENU) == TITLE_OPEN);
 	assert (say (LOST (1)) == TITLE_LEAVING);
 	assert (say ("00;00;21;827: DIAG:+Loader(1, 7)\n") == TITLE_LEAVING);
 	assert (say ("00;00;22;067: DIAG: SetFG(7)\n") == TITLE_CLOSED);
-	assert (say (GAIN (2)) == TITLE_CLOSED && !follower.prepared);
+	assert (say (GAIN (2)) == TITLE_CLOSED && !follower.handoff);
+
+	/* Root prepares an applet, a stop shares its line with a preparation, or comes before root has the screen */
+	open_slot ();
+	assert (say (PREPARE ("000500301001210A")) == TITLE_CLOSED);
+	open_slot ();
+	assert (say ("DIAG:Issued KiPrepareTitleAsync(0xFFFFFFFFFFFFFFFD)DIAG: SetFG(7)\n") == TITLE_CLOSED);
+	start ();
+	assert (say (GAME LOST (5) "DIAG: SetFG(7)\n" GAIN (1)) == TITLE_CLOSED);
 
 	/* The title's own line is enough to stop, and so is SetFG while root still seems to have the screen */
 	open_slot ();

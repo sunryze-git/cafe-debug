@@ -131,7 +131,7 @@ firmware for a normal release. It was not established for a program that is kill
 |---|---|
 | `Issued KiPrepareTitleAsync` with the whole ID of a game, demo or system application, or a kernel ID such as the Menu's, `PROCESS 5 LOST`, then `PROCESS 1 GAIN` | Start: HOME has handed over to root, and nobody reads the slot again |
 | `PROCESS 1 LOST` | One second left at most, within the same six |
-| `DIAG: SetFG`, any other foreground change or a crash | Stop: the new title is about to run |
+| `DIAG: SetFG`, any other foreground change, an applet's or unreadable preparation, or a crash | Stop, and wait for a whole new handoff |
 
 HOME opening over a game, closing again or starting an applet never starts the log, because HOME
 shows the paused game's picture from the same slot. HOME saves its picture as 1280 × 720 in every TV mode,
