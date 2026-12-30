@@ -1296,7 +1296,6 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 #define LOG_TIME RGB (0x7c, 0x96, 0xa8)
 #define LOG_SOURCE RGB (0x72, 0xd8, 0xd2)
 #define LOG_MAX_LINES 128
-#define LOG_LINE_CAPACITY 256
 
 /* A syslog line ends at a line break, or where another entry's uptime starts without one */
 static int next_log_line (Lines *lines, const char **line, uint32_t *length)
@@ -1386,7 +1385,8 @@ int draw_log_screen (const Canvas *canvas, const Font *font, const char *text, u
 
 	/* Newest line at the bottom, each wrapped into as many rows as it needs */
 	static LogRow slots[LOG_MAX_ROWS];
-	char clean[LOG_LINE_CAPACITY];
+	/* One unterminated entry can span the whole snapshot. Keep it off the MCP worker stack. */
+	static char clean[REPORT_TEXT + 1];
 	uint32_t kept = count < LOG_MAX_LINES ? count : LOG_MAX_LINES;
 	uint32_t free_rows = columns ? rows : 0;
 	for (uint32_t i = 0; i < rows; i++)
@@ -1404,7 +1404,7 @@ int draw_log_screen (const Canvas *canvas, const Font *font, const char *text, u
 
 	/* The rows sit at the bottom margin; the space above them is background */
 	int32_t top = canvas->height - margin - rows * height;
-	uint32_t cleaned = rows, total = 0, time = 0, source_end = 0;
+	uint32_t cleaned = NO_LINE, total = 0, time = 0, source_end = 0;
 	for (uint32_t y = canvas->height; y-- > 0;) {
 		uint32_t *pixels = sink ? canvas->pixels : canvas->pixels + y * canvas->pitch;
 		int32_t offset = (int32_t) y - top;
@@ -1414,14 +1414,14 @@ int draw_log_screen (const Canvas *canvas, const Font *font, const char *text, u
 				pixels[x] = LOG_BACKGROUND;
 		} else {
 			const LogRow *row = &slots[slot];
-			if (slot != cleaned) {
+			if (row->line != cleaned) {
 				copy (clean, sizeof clean, starts[row->line], lengths[row->line]);
 				total = string_length (clean);
 				time = has_uptime (clean, total) ? UPTIME_CHARS : 0;
 				if (time && time < total && clean[time] == ' ')
 					time++;
 				source_end = log_source_end (clean, total, time);
-				cleaned = slot;
+				cleaned = row->line;
 			}
 			uint32_t first = row->part * columns;
 			uint32_t shown = total - first;

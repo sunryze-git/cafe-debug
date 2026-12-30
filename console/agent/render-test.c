@@ -102,6 +102,17 @@ static int check_log_screen (void)
 		fprintf (stderr, "the log screen's rows are not where expected\n");
 		return 1;
 	}
+	/* Forty full rows and a single Z. A 255-byte prefix would lose the newest text. */
+	char long_line[281];
+	memset (long_line, 'x', sizeof long_line);
+	long_line[280] = 'Z';
+	memset (font.glyphs, 0, sizeof font.glyphs);
+	memset (font.glyphs['Z' - 0x20], 0xff, GLYPH_HEIGHT);
+	draw_log_screen (&a, &font, long_line, sizeof long_line, 0);
+	if (first[bottom + 2] != LOG_TEXT || first[top + 2] != LOG_BACKGROUND) {
+		fprintf (stderr, "the tail of a long boot log entry was dropped\n");
+		return 1;
+	}
 	return 0;
 }
 

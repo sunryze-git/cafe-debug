@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The log screen and its PC preview keep the newest text of entries longer than 255 characters.
 - The agent installer checks the boot files again after downloading the update, in case
   the stock module or the set of plugins changed while waiting for confirmation.
 - If another writer changes a plugin during installation, the installer now preserves the

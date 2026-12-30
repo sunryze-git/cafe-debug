@@ -19,6 +19,7 @@ typedef struct {
 } Font;
 
 #define FRAME_COUNT 24
+#define REPORT_TEXT 0x3000
 #define RAW_LINES 12
 #define LINE_LENGTH 96
 #define NAME_LENGTH 128
