@@ -25,7 +25,7 @@ typedef enum {
 typedef struct {
 	TitleState state;
 	TitleHandoff handoff;
-	/* The line overflowed after something that forbids drawing */
+	/* What the line said was dropped before its end, so its end does not count either */
 	int refused;
 	uint32_t length;
 	char line[TITLE_LINE];
@@ -34,7 +34,7 @@ typedef struct {
 /* Takes the log's next character. The state only changes at the end of a line. */
 void title_follow (TitleFollower *follower, char c);
 
-/* Ends a change, or drops what a new one has shown so far */
+/* Ends a change, or drops what a new one has shown so far, with the line being read */
 void title_forget (TitleFollower *follower);
 
 /* Whether slot A may be drawn on now. An unfinished line that could end the change forbids it. */

@@ -189,6 +189,10 @@ static void title_changes (void)
 					       "", "", "", 0 });
 		assert (!title.state && title_lines[0] == (poll == 5 ? 720 : 0));
 	}
+	/* The same in the middle of the first line */
+	unsure = 2;
+	run_titles ((const char *[]) { "", "DIAG:Issued KiPrepareTitleAsync(0x0005000010101234)", "\n" HOME_TO_ROOT, "", 0 });
+	assert (!title.state && !title_lines[0]);
 	puts ("title log: frames, HOME, stale text, short changes, ring swaps, unfinished lines, limits and mid-frame stop passed");
 }
 

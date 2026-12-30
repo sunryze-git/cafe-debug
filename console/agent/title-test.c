@@ -34,7 +34,8 @@ static void open_slot (void)
 }
 
 /* Random log text against one rule: after anything that ends a change or needs the slot, only a whole new handoff
- * allows drawing again. */
+ * allows drawing again. The worker can also drop what was read at any character, and the rest of that line is no
+ * part of a new handoff. */
 static void any_order (void)
 {
 	enum { PREPARED,
@@ -62,21 +63,30 @@ static void any_order (void)
 		"came back with cosxml(0x00050010",
 	};
 	const unsigned count = sizeof pieces / sizeof pieces[0];
-	uint32_t seed = 1;
+	uint64_t seed = 1;
 	unsigned drew = 0;
 	for (unsigned run = 0; run < 400000; run++) {
 		start ();
-		unsigned handoff = 0;
+		unsigned handoff = 0, dropped = 0;
 		for (unsigned step = 0; step < 24; step++) {
-			seed = seed * 1664525 + 1013904223;
-			unsigned random = seed >> 8, piece = random % count;
+			seed = seed * 6364136223846793005 + 1442695040888963407;
+			unsigned random = seed >> 33, piece = random % count;
 			/* Mostly the lines of a real change, each on its own, or nothing here would ever draw */
 			if (random / count % 4)
 				piece = step % 2 ? END : handoff < 3 ? handoff
 								     : TEXT;
-			for (const char *c = pieces[piece]; *c; c++)
-				title_follow (&follower, *c);
-			if (piece >= FORBIDS)
+			unsigned length = strlen (pieces[piece]), drop = random % 7 ? length : random / 7 % length;
+			for (unsigned i = 0; i < length; i++) {
+				if (i == drop) {
+					title_forget (&follower);
+					handoff = 0;
+					dropped = follower.length > 0;
+				}
+				title_follow (&follower, pieces[piece][i]);
+			}
+			if (piece == END)
+				dropped = 0;
+			else if (piece >= FORBIDS || dropped)
 				handoff = 0;
 			else if (piece == PREPARED)
 				handoff = handoff < 3 ? 1 : handoff;
@@ -230,6 +240,31 @@ int main (void)
 		for (unsigned n = 0; n < length; n++)
 			title_follow (&follower, whole[n]);
 		assert (say (GAME LOST (5) GAIN (1)) == TITLE_CLOSED);
+	}
+
+	/* An applet's request that runs into another title's result */
+	start ();
+	say (GAIN (5) "DIAG:Issued KiPrepareTitleAsync(0x000500301001210A) came back with cosxml(0x000500101004E100)\n");
+	assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
+
+	/* What was read is dropped inside a line: the rest of the line does not count */
+	const char *lines[] = { MENU, RESULT ("000500101004E100"), LOST (5), GAIN (1) };
+	for (unsigned line = 0; line < 4; line++) {
+		for (unsigned drop = 0; lines[line][drop]; drop++) {
+			start ();
+			say (GAIN (5));
+			for (unsigned i = line < 2 ? line : 0; i < 4; i++) {
+				if (i == 1 && line != 1)
+					continue;
+				for (unsigned n = 0; lines[i][n]; n++) {
+					if (i == line && n == drop)
+						title_forget (&follower);
+					title_follow (&follower, lines[i][n]);
+				}
+			}
+			assert (title_may_draw (&follower) == (line < 2 && !drop));
+			assert (say (GAIN (5) GAME LOST (5) GAIN (1)) == TITLE_OPEN);
+		}
 	}
 
 	/* An ordinary long line changes nothing */

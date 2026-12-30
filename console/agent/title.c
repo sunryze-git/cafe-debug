@@ -61,6 +61,7 @@ void title_forget (TitleFollower *follower)
 {
 	follower->state = TITLE_CLOSED;
 	follower->handoff = HANDOFF_NONE;
+	follower->refused = follower->length > 0;
 }
 
 /* The kernel prints "PROCESS n LOST FOREGROUND" once GX2 has saved n's last frame. HOME to root while a title
@@ -101,10 +102,8 @@ static void read_line (TitleFollower *follower)
 /* Makes room in a line that has filled the buffer. What cannot be read whole any more counts against drawing. */
 static void shorten (TitleFollower *follower)
 {
-	if (stops (follower) || says_more (follower, follower->line)) {
+	if (stops (follower) || says_more (follower, follower->line))
 		title_forget (follower);
-		follower->refused = 1;
-	}
 	for (uint32_t i = 0; i < TITLE_TAIL; i++)
 		follower->line[i] = follower->line[follower->length - TITLE_TAIL + i];
 	follower->length = TITLE_TAIL;
