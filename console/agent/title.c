@@ -65,19 +65,35 @@ static void read_line (TitleFollower *follower)
 		follower->state = process == ROOT && follower->state == TITLE_OPEN ? TITLE_LEAVING : TITLE_CLOSED;
 	} else {
 		/* Anything but GAIN is a line this does not know, and closes too */
-		follower->state = starts_with (text, " GAIN") && process == ROOT && follower->home_left ? TITLE_OPEN
-													: TITLE_CLOSED;
+		int handed_over = starts_with (text, " GAIN") && process == ROOT && follower->home_left;
+		follower->state = handed_over && follower->prepared ? TITLE_OPEN : TITLE_CLOSED;
 		follower->home_left = 0;
 		if (process != ROOT)
 			follower->prepared = 0;
 	}
 }
 
+/* Longer than any text looked for */
+#define TITLE_TAIL 32
+
+/* Makes room in a line that has filled the buffer. What cannot be read whole any more counts against drawing. */
+static void shorten (TitleFollower *follower)
+{
+	if (stops (follower) || after (follower, "-PROCESS ") || after (follower, "KiPrepareTitleAsync(")) {
+		follower->state = TITLE_CLOSED;
+		follower->prepared = follower->home_left = 0;
+	}
+	for (uint32_t i = 0; i < TITLE_TAIL; i++)
+		follower->line[i] = follower->line[follower->length - TITLE_TAIL + i];
+	follower->length = TITLE_TAIL;
+}
+
 void title_follow (TitleFollower *follower, char c)
 {
 	if (c != '\n' && c != '\r') {
-		if (follower->length < TITLE_LINE - 1)
-			follower->line[follower->length++] = c;
+		if (follower->length == TITLE_LINE - 1)
+			shorten (follower);
+		follower->line[follower->length++] = c;
 		return;
 	}
 	follower->line[follower->length] = 0;

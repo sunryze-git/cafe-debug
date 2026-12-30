@@ -75,6 +75,11 @@ int main (void)
 		say (GAIN (5));
 		say (unsure[i]);
 		assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
+		/* Nor may an earlier title's permission outlive it, whichever side of HOME's release it is on */
+		start ();
+		say (GAIN (5) GAME LOST (5));
+		say (unsure[i]);
+		assert (say (GAIN (1)) == TITLE_CLOSED);
 	}
 	start ();
 	assert (say (GAIN (5) PREPARE ("0005000010101234") LOST (5) GAIN (1)) == TITLE_OPEN);
@@ -91,7 +96,38 @@ int main (void)
 	assert (say ("\n") == TITLE_OPEN);
 	for (unsigned i = 0; i < 5000; i++)
 		title_follow (&follower, '-');
-	assert (follower.length == TITLE_LINE - 1 && say ("\n") == TITLE_OPEN);
+	assert (follower.length < TITLE_LINE && say ("\n") == TITLE_OPEN);
+	/* Text without an end runs into the line that matters, at every distance */
+	const char *stop[] = { "DIAG: SetFG(7)", "-PROCESS 15 GAIN FOREGROUND", "COS encountered unrecoverable error" };
+	for (unsigned i = 0; i < 3; i++)
+		for (unsigned before = 0; before < 3 * TITLE_LINE; before++)
+			for (unsigned tail = 0; tail <= 2 * TITLE_LINE; tail += TITLE_LINE) {
+				open_slot ();
+				for (unsigned n = 0; n < before; n++)
+					title_follow (&follower, 'x');
+				assert (title_may_draw (&follower));
+				say (stop[i]);
+				assert (!title_may_draw (&follower));
+				for (unsigned n = 0; n < tail; n++)
+					title_follow (&follower, 'x');
+				assert (!title_may_draw (&follower));
+				assert (say ("\n") == TITLE_CLOSED);
+			}
+	/* The same for an applet's preparation */
+	for (unsigned before = 0; before < 3 * TITLE_LINE; before++) {
+		start ();
+		say (GAIN (5) GAME);
+		for (unsigned n = 0; n < before; n++)
+			title_follow (&follower, 'x');
+		say (PREPARE ("000500301001210A"));
+		assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
+	}
+	/* An ordinary long line changes nothing */
+	start ();
+	say (GAIN (5) GAME);
+	for (unsigned i = 0; i < 500; i++)
+		title_follow (&follower, 'x');
+	assert (say ("\n" LOST (5) GAIN (1)) == TITLE_OPEN);
 	puts ("title changes: Menu, program, HOME, applet, garbled and long lines passed");
 	return 0;
 }
