@@ -48,6 +48,11 @@ Keep existing `00core.ipx`, `5isfshax.ipx` and `5payldr.ipx` files in place. Nev
 4. Copy `manual/9cafe.ipx` to `SD:/wiiu/ios_plugins/9cafe.ipx`. Boot again and connect.
    To undo this step, power down and remove only `9cafe.ipx` on the PC. Leave stock Aroma in place.
 
+On a boot that shows minute's text, the full plugin can replace it with the raw IOSU log
+until MCP starts launching the PowerPC. The TV and GamePad are checked separately. If minute
+boots without a display, uses a different layout or leaves too little time, you may see no log.
+Use the connection check below to verify the agent. The boot log never runs on a title switch.
+
 ## 4. Connect
 
 - **Desktop app:** run `./cafe-debug-toolkit` and enter the console's address.

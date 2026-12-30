@@ -1,6 +1,7 @@
 /* 5.5.x IOSU. Stock Mocha replaces the code at the original target after MCP
  * starts. Keep that address as the fallback for every command it owns. */
 #include "kernel.h"
+#include "boot.h"
 #include "mcp.h"
 
 #define SVC81_SLOT 0x08141bf4
@@ -19,11 +20,72 @@ static inline volatile uint32_t *word (uint32_t address)
 	return (volatile uint32_t *) (uintptr_t) address;
 }
 
+/* MCP starts filling this record before it loads the PowerPC kernel or asks BSP to release reset. */
+#define PPC_BOOT_RECORD 0x050a2764
+#define LT_TIMER 0x0d800010
+/* About ten seconds at 1.9 ticks per microsecond. */
+#define BOOT_LIMIT 19000000
+
+static uint32_t boot_heads, boot_started;
+uint32_t boot_pixels[1280] __attribute__ ((aligned (64)));
+
+/* Only inherit a buffer minute actually used for text. Its final printf before jumping to IOS is
+ * "Jumping to IOS... GO GO GO". Check its 26 8x8 cells at the ten-pixel line spacing of minute b021630.
+ * A blank fastboot buffer or another layout is not a handoff. Never probe the GPU to find out. */
+static int minute_log (const BootDisplay *display)
+{
+	const volatile uint32_t *base = word (display->address);
+	for (uint32_t y = 10; y + 8 <= display->height; y += 10) {
+		const volatile uint32_t *start = base + y * display->pitch + 10;
+		if (start[2] != 0xffffffff || start[0])
+			continue;
+		uint32_t hash = 2166136261u;
+		for (uint32_t row = 0; row < 8; row++)
+			for (uint32_t x = 0; x < 26 * 8; x++) {
+				uint32_t pixel = start[row * display->pitch + x];
+				if (pixel && pixel != 0xffffffff)
+					return 0;
+				hash = (hash ^ (pixel & 1)) * 16777619u;
+			}
+		if (hash == 0xbc1c33e9)
+			return 1;
+	}
+	return 0;
+}
+
+/* The single ARM core cannot run MCP's launch code or BSP's reset sequence between the check and
+ * the cache clean. Only this one scanline is copied with IRQs masked. No caller supplies a pointer. */
+static uint32_t boot_line (uint32_t address, uint32_t y)
+{
+	if (!boot_heads)
+		return 0;
+	if (*word (PPC_BOOT_RECORD) || (*word (HW_RSTCTRL) & RSTB_CPU) || *word (LT_TIMER) - boot_started >= BOOT_LIMIT)
+		boot_heads = 0;
+	if (!address)
+		return boot_heads;
+	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
+		const BootDisplay *display = &boot_displays[i];
+		if (!(boot_heads & (1u << i)) || address != display->address || y >= display->height)
+			continue;
+		uint32_t dest = address + y * display->pitch * 4;
+		volatile uint32_t *out = word (dest);
+		for (uint32_t x = 0; x < display->width; x++)
+			out[x] = boot_pixels[x];
+		clean_data (dest, display->width * 4);
+		return 1;
+	}
+	return 0;
+}
+
 /* Called with IRQs masked. A selector and its data must not straddle an IOS-BSP access. */
 static uint32_t agent_command (uint32_t op, uint32_t address, uint32_t value, uint32_t context)
 {
 	if ((address & 3) || *word (*word (CURRENT_THREAD) + THREAD_PID) != PID_MCP)
 		return 0;
+	if (op == KERNEL_BOOT_LINE)
+		return boot_line (address, value);
+	if (op == KERNEL_GPU_READ || op == KERNEL_GPU_WRITE || op == KERNEL_HOLD_RESET)
+		boot_heads = 0;
 	if (op == KERNEL_GPU_READ || op == KERNEL_GPU_WRITE) {
 		if ((*word (HW_RSTCTRL) & RSTB_CPU) || !display_register (address, op == KERNEL_GPU_WRITE, value))
 			return 0;
@@ -54,7 +116,7 @@ static uint32_t agent_command (uint32_t op, uint32_t address, uint32_t value, ui
 
 static uint32_t dispatch (uint32_t op, uint32_t address, uint32_t value, uint32_t context)
 {
-	if (op < KERNEL_READ32 || op > KERNEL_HOLD_RESET)
+	if (op < KERNEL_READ32 || op > KERNEL_BOOT_LINE)
 		return ((Command) SVC81_ORIGINAL) (op, address, value, context);
 	int irq = disable_irqs ();
 	uint32_t domains;
@@ -74,4 +136,10 @@ void cafe_kernel (void)
 		return;
 	*word (SVC81_SLOT) = (uint32_t) (uintptr_t) dispatch;
 	kernel_ready = 1;
+	if (!(*word (HW_RSTCTRL) & RSTB_CPU)) {
+		boot_started = *word (LT_TIMER);
+		for (uint32_t i = 0; i < BOOT_DISPLAYS; i++)
+			if (minute_log (&boot_displays[i]))
+				boot_heads |= 1u << i;
+	}
 }

@@ -1289,11 +1289,12 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	}
 }
 
-/* Only used for the host preview of saved logs */
+/* Raw boot log, newest line at the bottom. */
 
 #define LOG_BACKGROUND RGB (0x0e, 0x11, 0x13)
 #define LOG_TEXT RGB (0xc9, 0xd1, 0xd4)
-#define LOG_TIME RGB (0x5f, 0x73, 0x7a)
+#define LOG_TIME RGB (0x7c, 0x96, 0xa8)
+#define LOG_SOURCE RGB (0x72, 0xd8, 0xd2)
 #define LOG_MAX_LINES 128
 #define LOG_LINE_CAPACITY 256
 
@@ -1324,16 +1325,33 @@ typedef struct {
 	uint16_t line, part;
 } LogRow;
 
-/* Writes one scanline of a text row: the background, and the glyphs' pixels of their row glyph_row */
-static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_t *pixels, int32_t left,
-			       const char *text, uint32_t count, uint32_t time, uint32_t glyph_row)
+/* Keep the ring's punctuation, including both "MCP:" and "[MCP]" source tags. */
+static uint32_t log_source_end (const char *line, uint32_t length, uint32_t start)
+{
+	int bracket = start < length && line[start] == '[';
+	uint32_t name = start + bracket;
+	for (uint32_t i = name; i < length && i - name <= 24; i++) {
+		char c = line[i];
+		if (i > name && c == (bracket ? ']' : ':'))
+			return i + 1;
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit (c) || c == '-' || c == '_'))
+			break;
+	}
+	return start;
+}
+
+static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_t *pixels, uint32_t left,
+			       const char *text, uint32_t first, uint32_t count, uint32_t time,
+			       uint32_t source_end, uint32_t glyph_row)
 {
 	uint32_t x = 0;
-	for (; x < (uint32_t) left && x < canvas->width; x++)
+	for (; x < left && x < canvas->width; x++)
 		pixels[x] = LOG_BACKGROUND;
-	for (uint32_t i = 0; i < count; i++) {
+	for (uint32_t i = first; i < first + count; i++) {
 		uint32_t bits = style->font->glyphs[(text[i] >= 0x20 && text[i] <= 0x7e ? text[i] : '?') - 0x20][glyph_row];
-		uint32_t color = i < time ? LOG_TIME : LOG_TEXT;
+		uint32_t color = i < source_end ? LOG_SOURCE : LOG_TEXT;
+		if (i < time)
+			color = LOG_TIME;
 		for (uint32_t column = 0; column < GLYPH_WIDTH; column++)
 			for (uint32_t k = 0; k < style->scale && x < canvas->width; k++, x++)
 				pixels[x] = bits & (0x80 >> column) ? color : LOG_BACKGROUND;
@@ -1342,23 +1360,19 @@ static void draw_log_scanline (const Canvas *canvas, const Style *style, uint32_
 		pixels[x] = LOG_BACKGROUND;
 }
 
-/* Every pixel is written once, with its final value, from the top: the screen shows this buffer while it
- * is drawn, and clearing it first would flash */
-void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
+/* Start at the newest messages. The PowerPC may need the screen before the whole frame is drawn. */
+int draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length, LogSink sink)
 {
 	Style style = { font, canvas->height >= 1000 ? 2 : 1, 0, 0, 0 };
-	int32_t margin = S (24);
+	int32_t margin = S (60);
 	int32_t room = canvas->width - 2 * margin;
 	uint32_t columns = room > 0 ? divide (room, digit_width (&style)) : 0;
-	uint32_t height = line_height (&style);
+	uint32_t height = line_height (&style) + 4 * style.scale;
 	uint32_t rows = canvas->height > 2 * (uint32_t) margin ? divide (canvas->height - 2 * margin, height) : 0;
 	if (rows > LOG_MAX_ROWS)
 		rows = LOG_MAX_ROWS;
 
-	/* The text may start inside a line: skip to the first complete one */
 	Lines lines = { text, length, 0 };
-	while (lines.position < length && text[lines.position] != '\n' && text[lines.position] != '\r')
-		lines.position++;
 	static const char *starts[LOG_MAX_LINES];
 	static uint32_t lengths[LOG_MAX_LINES];
 	uint32_t count = 0;
@@ -1390,29 +1404,34 @@ void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, 
 
 	/* The rows sit at the bottom margin; the space above them is background */
 	int32_t top = canvas->height - margin - rows * height;
-	uint32_t cleaned = rows, total = 0;
-	for (uint32_t y = 0; y < canvas->height; y++) {
-		uint32_t *pixels = canvas->pixels + y * canvas->pitch;
+	uint32_t cleaned = rows, total = 0, time = 0, source_end = 0;
+	for (uint32_t y = canvas->height; y-- > 0;) {
+		uint32_t *pixels = sink ? canvas->pixels : canvas->pixels + y * canvas->pitch;
 		int32_t offset = (int32_t) y - top;
 		uint32_t slot = offset >= 0 ? divide (offset, height) : rows;
-		if (slot >= rows || slots[slot].line == NO_LINE) {
+		if (slot >= rows || slots[slot].line == NO_LINE || (uint32_t) offset - slot * height >= GLYPH_HEIGHT * style.scale) {
 			for (uint32_t x = 0; x < canvas->width; x++)
 				pixels[x] = LOG_BACKGROUND;
-			continue;
+		} else {
+			const LogRow *row = &slots[slot];
+			if (slot != cleaned) {
+				copy (clean, sizeof clean, starts[row->line], lengths[row->line]);
+				total = string_length (clean);
+				time = has_uptime (clean, total) ? UPTIME_CHARS : 0;
+				if (time && time < total && clean[time] == ' ')
+					time++;
+				source_end = log_source_end (clean, total, time);
+				cleaned = slot;
+			}
+			uint32_t first = row->part * columns;
+			uint32_t shown = total - first;
+			if (shown > columns)
+				shown = columns;
+			uint32_t glyph_row = divide (offset - slot * height, style.scale);
+			draw_log_scanline (canvas, &style, pixels, margin, clean, first, shown, time, source_end, glyph_row);
 		}
-		const LogRow *row = &slots[slot];
-		if (slot != cleaned) {
-			copy (clean, sizeof clean, starts[row->line], lengths[row->line]);
-			total = string_length (clean);
-			cleaned = slot;
-		}
-		uint32_t first = row->part * columns;
-		uint32_t shown = total > first ? total - first : 0;
-		if (shown > columns)
-			shown = columns;
-		uint32_t time = has_uptime (clean, total) ? UPTIME_CHARS : 0;
-		uint32_t glyph_row = divide (offset - slot * height, style.scale);
-		draw_log_scanline (canvas, &style, pixels, margin, clean + first, shown, time > first ? time - first : 0,
-				   glyph_row);
+		if (sink && !sink (canvas, y))
+			return 0;
 	}
+	return 1;
 }

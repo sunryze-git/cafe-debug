@@ -4,6 +4,7 @@
  * scan buffer the crashed program left them on, then switches them to linear. GPU registers go
  * through the plugin's kernel command, only with the PowerPC held in reset. */
 #include "kernel.h"
+#include "boot.h"
 #include "bsp.h"
 #include "config.h"
 #include "fault.h"
@@ -339,6 +340,58 @@ static uint32_t copy_text (const volatile SyslogRing *ring, uint32_t end, char *
 	return length;
 }
 
+static int present_boot_line (const Canvas *canvas, uint32_t y)
+{
+	/* The kernel accepts only the two fixed bases and a row number. */
+	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++)
+		if (canvas->width == boot_displays[i].width)
+			return kernel_command (KERNEL_BOOT_LINE, boot_displays[i].address, y, 0) == 1;
+	return 0;
+}
+
+/* Independent of SD settings and the crash monitor. End on the first failed handoff check, even
+ * partway through a frame. The kernel also expires the window if this thread is delayed. */
+static int boot_log (void *unused)
+{
+	(void) unused;
+	static char text[REPORT_TEXT];
+	const volatile SyslogRing *last = 0;
+	uint32_t drawn = 0;
+	for (unsigned poll = 0; poll < 200; poll++) {
+		uint32_t heads = kernel_command (KERNEL_BOOT_LINE, 0, 0, 0);
+		if (!heads)
+			break;
+		const volatile SyslogRing *ring = active_syslog ();
+		if (ring) {
+			uint32_t end = ring->write_offset;
+			if (last != ring || drawn != end) {
+				uint32_t length = copy_text (ring, end, text, sizeof text);
+				for (uint32_t i = 0; length && i < BOOT_DISPLAYS; i++) {
+					const BootDisplay *display = &boot_displays[i];
+					Canvas canvas = { boot_pixels, 0, display->width, display->height };
+					if ((heads & (1u << i)) && !draw_log_screen (&canvas, (const Font *) font_blob, text, length, present_boot_line))
+						return 0;
+				}
+				last = ring;
+				drawn = end;
+			}
+		}
+		mcp_usleep (50000);
+	}
+	return 0;
+}
+
+static void start_boot_log (void)
+{
+	static uint8_t stack[4096] __attribute__ ((aligned (8)));
+	if (!kernel_command (KERNEL_BOOT_LINE, 0, 0, 0))
+		return;
+	/* Lower priority than the regular workers. A missing thread slot only costs the boot log. */
+	int id = create_thread (boot_log, 0, stack + sizeof stack, sizeof stack, 0x40, SERVER_FLAGS);
+	if (id >= 0 && start_thread (id) < 0)
+		cancel_thread (id, 0);
+}
+
 /* Copies the ring's text up to its end for the PC, and returns that end */
 static uint32_t publish_text (const volatile SyslogRing *ring)
 {
@@ -521,6 +574,7 @@ int run (void *unused)
 		led_last_error = led_thread;
 		led_state = LED_FAILED;
 	}
+	start_boot_log ();
 	config_load ();
 	const volatile SyslogRing *ring;
 	while (!(ring = active_syslog ()))

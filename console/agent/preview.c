@@ -1,6 +1,6 @@
 /* Renders the crash screen on the PC: preview [--log|--fault|--panic] <font.bin> <syslog text> <width> <height> <out.ppm>.
- * Like the agent, it parses only the last REPORT_TEXT bytes of the text. --log renders the transition
- * screen's log instead, and --fault and --panic the screen of a made-up fault or panic in IOS-FS, without using the text.
+ * Like the agent, it parses only the last REPORT_TEXT bytes of the text. --log renders the boot log.
+ * --fault and --panic show a made-up fault or panic in IOS-FS without using the text.
  * With WIIU_FONT set to a copy of the console's CafeStd.ttf it uses that font, as the agent does on the console. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,7 +66,7 @@ int main (int argc, char **argv)
 	canvas.pixels = calloc (canvas.pitch * canvas.height, 4);
 
 	if (log) {
-		draw_log_screen (&canvas, font, text, text_size);
+		draw_log_screen (&canvas, font, text, text_size, 0);
 	} else if (fault || panic) {
 		static FaultReport report = {
 			.process = 5,

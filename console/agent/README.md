@@ -44,12 +44,12 @@ a thread that waits up to 30 seconds for the log ring and prints one line. It in
 |---|---|
 | `agent.ld`, `entry.S` | ELF layout, entry vectors and relocation |
 | `plugin.c` | Starts the screen worker (8 KiB stack) or the standalone smoke worker (4 KiB) |
-| `kernel.c`, `kernel.h` | Checked register access and kernel command dispatch |
+| `kernel.c`, `kernel.h`, `boot.h` | Checked register access, boot display buffers and kernel command dispatch |
 | `mcp.h` | MCP's functions and IOSU system call stubs used by the agent (threads, shared heap, device calls, cache maintenance, shutdown, kernel commands) |
 | `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER and EJECT after a crash. Starts the server and LED threads |
 | `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, makes `IOS_Panic` respect it, finds the threads that a fault or panic stopped in the kernel's thread table and reads their registers |
 | `block.h` | The crash text (up to 12 KiB) and parsed report shared by the screen and server threads |
-| `render.c`, `render.h` | The crash screen: parses the report and draws it into a 32-bit pixel canvas. Free of console calls, so it also runs on the PC (`preview.c`) |
+| `render.c`, `render.h` | Parse crash reports and render the crash, fault and boot screens. The same drawing code runs on the PC (`preview.c`) |
 | `truetype.c`, `truetype.h` | Draws letters from the console's own font, `CafeStd.ttf`, which Cafe OS keeps in the memory it shares with every program (physical `0x18000000`). The agent holds no copy, and uses Spleen when the font is not there |
 | `demangle.c`, `demangle.h` | Readable names for Itanium and CodeWarrior C++ symbols, for the host builds |
 | `rust/` | A `no_std` Rust port of the demangler, built as a static library. The agent links it in place of `demangle.c` |
@@ -86,8 +86,32 @@ ring, the screen thread sleeps and leaves the panic calls untouched.
 
 ## Threads
 
-The agent runs three threads on the one ARM core. They share state through `volatile` variables with
+Three persistent threads share the one ARM core. They share state through `volatile` variables with
 compiler barriers and revision counters; there are no locks.
+
+### Early boot log
+
+The kernel entry checks for minute's final line, `Jumping to IOS... GO GO GO`, in each of
+the two buffers used by [minute b021630](https://github.com/StroopwafelCFW/minute_minute/tree/b021630/source).
+It matches the FNV-1a fingerprint of 208 × 8 black and white pixels, one byte per pixel (0 or 1).
+The TV starts at `0x17500000` with 1280 pixels per row. The GamePad starts at `0x178c0000`
+with 896 pixels per row. Only the visible 854 × 480 area of the latter gets new pixels.
+
+The match tells us which buffers minute printed into. It cannot tell us whether a monitor
+is showing them. No display registers are read or programmed for the boot log. A blank
+fastboot buffer, a different handoff or a running PowerPC leaves the screen alone.
+
+Before the screen thread waits for SD, it starts a temporary lower-priority worker if a
+buffer matched. The worker takes the latest 12 KiB as soon as MCP has a usable system log,
+then redraws only when the ring or its cursor changes. The built-in font needs no Cafe OS
+files. Rendering starts at the bottom so that the newest messages appear first.
+
+The worker prepares a line in plugin RAM. The kernel checks the PowerPC and PI reset bits,
+MCP's launch record at `0x050a2764` and the elapsed time before copying and cleaning each
+line with interrupts masked. MCP begins filling the record before loading the PowerPC kernel
+and asking BSP to release reset. The first sign of launch, crash display activity or a timeout
+of about ten seconds closes the window for the rest of the boot. Cafe OS reuses this memory
+for saved frames, so the agent never resumes the log when switching titles.
 
 ### Screen
 

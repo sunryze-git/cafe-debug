@@ -116,5 +116,6 @@ void draw_fault_screen (const Canvas *canvas, const Font *font, TrueType *outlin
 #define FAULT_TEXT 704
 uint32_t write_fault_text (const FaultReport *report, char *out);
 
-/* The newest syslog lines of text, wrapped, newest at the bottom, on a dark background */
-void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length);
+/* With a sink the canvas holds just one scanline. A zero return stops the frame immediately. */
+typedef int (*LogSink) (const Canvas *canvas, uint32_t y);
+int draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length, LogSink sink);
