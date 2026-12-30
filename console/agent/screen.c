@@ -12,6 +12,7 @@
 #include "mcp.h"
 #include "server.h"
 #include "led.h"
+#include "title.h"
 
 /* R6xx display controller registers, D1 at 0x6100 and D2 0x800 above */
 #define D2_OFFSET 0x800
@@ -54,6 +55,8 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 /* Cache font data after the visible TV pixels in saved-frame slot A only once the PowerPC stops. */
 #define SPARE_START 0x17884000
 #define SPARE_END 0x178c0000
+/* A change shows HOME's picture for about a second */
+#define TITLE_POLL_US 20000
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
@@ -348,12 +351,25 @@ static int present_boot_line (const Canvas *canvas, uint32_t y)
 	return 0;
 }
 
+/* For the boot log and then the title log, which starts once the boot log's buffers are lost */
+static char log_text[REPORT_TEXT];
+
+static int draw_boot_displays (uint32_t heads, const char *text, uint32_t length, LogSink sink)
+{
+	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
+		const BootDisplay *display = &boot_displays[i];
+		Canvas canvas = { boot_pixels, 0, display->width, display->height };
+		if ((heads & (1u << i)) && !draw_log_screen (&canvas, (const Font *) font_blob, text, length, sink))
+			return 0;
+	}
+	return 1;
+}
+
 /* Independent of SD settings and the crash monitor. End on the first failed handoff check, even
  * partway through a frame. The kernel also expires the window if this thread is delayed. */
 static int boot_log (void *unused)
 {
 	(void) unused;
-	static char text[REPORT_TEXT];
 	const volatile SyslogRing *last = 0;
 	uint32_t drawn = 0;
 	for (unsigned poll = 0; poll < 200; poll++) {
@@ -364,13 +380,9 @@ static int boot_log (void *unused)
 		if (ring) {
 			uint32_t end = ring->write_offset;
 			if (last != ring || drawn != end) {
-				uint32_t length = copy_text (ring, end, text, sizeof text);
-				for (uint32_t i = 0; length && i < BOOT_DISPLAYS; i++) {
-					const BootDisplay *display = &boot_displays[i];
-					Canvas canvas = { boot_pixels, 0, display->width, display->height };
-					if ((heads & (1u << i)) && !draw_log_screen (&canvas, (const Font *) font_blob, text, length, present_boot_line))
-						return 0;
-				}
+				uint32_t length = copy_text (ring, end, log_text, sizeof log_text);
+				if (length && !draw_boot_displays (heads, log_text, length, present_boot_line))
+					return 0;
 				last = ring;
 				drawn = end;
 			}
@@ -380,15 +392,89 @@ static int boot_log (void *unused)
 	return 0;
 }
 
+/* The title log's place in the ring, shared with the function that hands over its lines */
+static TitleFollower title;
+static const volatile SyslogRing *title_ring;
+static uint32_t title_seen;
+
+/* Reads the log's new text and passes on the state it leads to. A new ring starts from nothing: lines may have been
+ * lost between the two. */
+static void follow_titles (void)
+{
+	const volatile SyslogRing *ring = active_syslog ();
+	TitleState before = title.state;
+	if (ring != title_ring) {
+		title_ring = ring;
+		title_seen = ring ? ring->write_offset : 0;
+		title = (TitleFollower) { 0 };
+	}
+	if (ring)
+		for (uint32_t end = ring->write_offset; title_seen != end;) {
+			title_follow (&title, ring->data[title_seen]);
+			title_seen = title_seen + 1 == ring->capacity ? 0 : title_seen + 1;
+		}
+	/* Asked on every poll, so that the kernel's time limit holds even if the log says nothing more */
+	if (before || title.state)
+		title.state = kernel_command (KERNEL_TITLE_LINE, 0, title.state == before ? TITLE_ASK : title.state, 0);
+}
+
+static int present_title_line (const Canvas *canvas, uint32_t y)
+{
+	uint32_t display = canvas->width == boot_displays[0].width ? 0 : 1;
+	while (title_may_draw (&title)) {
+		/* The address of the next character tells both the ring and the place in it */
+		uint32_t seen = (uint32_t) (uintptr_t) (title_ring->data + title_seen);
+		uint32_t result = kernel_command (KERNEL_TITLE_LINE, boot_displays[display].address, y, seen);
+		if (result != TITLE_LOG_GREW)
+			return result == 1;
+		follow_titles ();
+	}
+	return 0;
+}
+
+/* Draws the log over HOME's last picture while one title replaces another. The picture is in Cafe OS's saved-frame
+ * slot A, which both displays show until the new title draws. No GPU register is read or written: the PowerPC
+ * resets the GPU's bus during a change. */
+static int title_log (void *unused)
+{
+	(void) unused;
+	uint32_t drawn = 0;
+	int complete = 0;
+	for (;;) {
+		mcp_usleep (TITLE_POLL_US);
+		TitleState before = title.state;
+		follow_titles ();
+		if (!title_may_draw (&title))
+			continue;
+		if (complete && before && drawn == title_seen)
+			continue;
+		drawn = title_seen;
+		uint32_t length = copy_text (title_ring, drawn, log_text, sizeof log_text);
+		complete = draw_boot_displays (3, log_text, length, present_title_line);
+	}
+	return 0;
+}
+
+/* The logs draw below the regular workers' priority. A missing thread slot only costs the log. */
+static void start_log (int (*work) (void *), uint8_t *stack, uint32_t size)
+{
+	int id = create_thread (work, 0, stack + size, size, 0x40, SERVER_FLAGS);
+	if (id >= 0 && start_thread (id) < 0)
+		cancel_thread (id, 0);
+}
+
 static void start_boot_log (void)
 {
 	static uint8_t stack[4096] __attribute__ ((aligned (8)));
-	if (!find_boot_displays ())
-		return;
-	/* Lower priority than the regular workers. A missing thread slot only costs the boot log. */
-	int id = create_thread (boot_log, 0, stack + sizeof stack, sizeof stack, 0x40, SERVER_FLAGS);
-	if (id >= 0 && start_thread (id) < 0)
-		cancel_thread (id, 0);
+	if (find_boot_displays ())
+		start_log (boot_log, stack, sizeof stack);
+}
+
+static void start_title_log (void)
+{
+	static uint8_t stack[4096] __attribute__ ((aligned (8)));
+	if (config_enabled (CONFIG_TITLE_SWITCH_LOG))
+		start_log (title_log, stack, sizeof stack);
 }
 
 /* Copies the ring's text up to its end for the PC, and returns that end */
@@ -582,6 +668,7 @@ int run (void *unused)
 	mcp_printf ("cafe-debug: MCP worker threads: server %d, LED %d\n", server_thread, led_thread);
 	set_panic_behavior (1);
 	install_crash_handler ();
+	start_title_log ();
 	watch (ring, seen);
 	return 0;
 }

@@ -60,7 +60,7 @@ fetch "$SPLEEN_URL" "$SPLEEN_REV" spleen
 python3 -I font.py "$deps/spleen/spleen-8x16.bdf" "$agent_work/font.bin"
 bin2h "$agent_work/font.bin" "$agent_work/font_blob.h" font_blob
 build_rust
-link_ipx 9cafe kernel.c screen.c fault.c server.c config.c net.c shared.c fsa.c bsp.c led.c render.c truetype.c \
+link_ipx 9cafe kernel.c screen.c fault.c server.c config.c net.c shared.c fsa.c bsp.c led.c title.c render.c truetype.c \
     "$agent_work/rust/armebv5te-mcp/release/libagent_rust.a" -Wl,-u,rust_demangle,--defsym=demangle=rust_demangle
 
 if [ "$(python3 -I "$root/scripts/agent-build-id.py")" != "$agent_build_id" ]; then

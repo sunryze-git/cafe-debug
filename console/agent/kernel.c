@@ -3,6 +3,7 @@
 #include "kernel.h"
 #include "boot.h"
 #include "mcp.h"
+#include "title.h"
 
 #define SVC81_SLOT 0x08141bf4
 #define SVC81_ORIGINAL 0x0812cd2c
@@ -23,8 +24,8 @@ static inline volatile uint32_t *word (uint32_t address)
 /* MCP starts filling this record before it loads the PowerPC kernel or asks BSP to release reset. */
 #define PPC_BOOT_RECORD 0x050a2764
 #define LT_TIMER 0x0d800010
-/* About ten seconds at 1.9 ticks per microsecond. */
-#define BOOT_LIMIT 19000000
+#define LT_TICKS_PER_SECOND 1900000u
+#define BOOT_LIMIT (10 * LT_TICKS_PER_SECOND)
 
 static uint32_t boot_started;
 static int boot_clock_set;
@@ -70,8 +71,18 @@ int find_boot_displays (void)
 	return heads && kernel_command (KERNEL_BOOT_LINE, 0, 0, 0);
 }
 
+/* No caller supplies a pointer: the pixels come from boot_pixels and go to a fixed buffer. */
+static void copy_line (const BootDisplay *display, uint32_t y)
+{
+	uint32_t dest = display->address + y * display->pitch * 4;
+	volatile uint32_t *out = word (dest);
+	for (uint32_t x = 0; x < display->width; x++)
+		out[x] = boot_pixels[x];
+	clean_data (dest, display->width * 4);
+}
+
 /* The single ARM core cannot run MCP's launch code or BSP's reset sequence between the check and
- * the cache clean. Only this one scanline is copied with IRQs masked. No caller supplies a pointer. */
+ * the cache clean. Only this one scanline is copied with IRQs masked. */
 static uint32_t boot_line (uint32_t address, uint32_t y)
 {
 	if (!boot_heads)
@@ -88,14 +99,61 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 		return boot_heads;
 	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
 		const BootDisplay *display = &boot_displays[i];
-		if (!(boot_heads & (1u << i)) || address != display->address || y >= display->height)
-			continue;
-		uint32_t dest = address + y * display->pitch * 4;
-		volatile uint32_t *out = word (dest);
-		for (uint32_t x = 0; x < display->width; x++)
-			out[x] = boot_pixels[x];
-		clean_data (dest, display->width * 4);
-		return 1;
+		if ((boot_heads & (1u << i)) && address == display->address && y < display->height) {
+			copy_line (display, y);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* The longest a title change has kept root on the screen is about 5 s, and the new title has always followed within
+ * 0.7 s of root leaving. These only matter if the log loses the line that ends it. */
+#define TITLE_LIMIT (6 * LT_TICKS_PER_SECOND)
+#define TITLE_LEAVING_LIMIT LT_TICKS_PER_SECOND
+
+static uint32_t title_state, title_since, title_limit;
+
+static void expire_title (void)
+{
+	if (!(*word (HW_RSTCTRL) & RSTB_CPU) || mcp_powerpc_crashed || *word (LT_TIMER) - title_since >= title_limit)
+		title_state = TITLE_CLOSED;
+}
+
+/* Address 0 sets the state the log has reached and returns the state in force. Otherwise copies one line into slot
+ * A, unless the active log does not end at seen: new text may say that a title now owns the memory. With IRQs
+ * masked, no IOSU thread can run between that check and the cache clean, however long this one waited before it.
+ * It cannot see a log line still on its way from the PowerPC. */
+static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
+{
+	if (!address && value == TITLE_OPEN) {
+		title_since = *word (LT_TIMER);
+		title_limit = TITLE_LIMIT;
+		title_state = TITLE_OPEN;
+	}
+	expire_title ();
+	if (!address) {
+		if (value == TITLE_CLOSED)
+			title_state = TITLE_CLOSED;
+		if (value == TITLE_LEAVING && title_state == TITLE_OPEN) {
+			/* Never past the limit set when it opened */
+			uint32_t limit = *word (LT_TIMER) - title_since + TITLE_LEAVING_LIMIT;
+			if (limit < title_limit)
+				title_limit = limit;
+			title_state = TITLE_LEAVING;
+		}
+		return title_state;
+	}
+	const volatile SyslogRing *ring = active_syslog ();
+	if (!title_state || !ring)
+		return 0;
+	if ((uint32_t) (uintptr_t) (ring->data + ring->write_offset) != seen)
+		return TITLE_LOG_GREW;
+	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
+		if (address == boot_displays[i].address && value < boot_displays[i].height) {
+			copy_line (&boot_displays[i], value);
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -107,8 +165,10 @@ static uint32_t agent_command (uint32_t op, uint32_t address, uint32_t value, ui
 		return 0;
 	if (op == KERNEL_BOOT_LINE)
 		return boot_line (address, value);
+	if (op == KERNEL_TITLE_LINE)
+		return title_line (address, value, context);
 	if (op == KERNEL_GPU_READ || op == KERNEL_GPU_WRITE || op == KERNEL_HOLD_RESET)
-		boot_heads = 0;
+		boot_heads = title_state = 0;
 	if (op == KERNEL_GPU_READ || op == KERNEL_GPU_WRITE) {
 		if ((*word (HW_RSTCTRL) & RSTB_CPU) || !display_register (address, op == KERNEL_GPU_WRITE, value))
 			return 0;
@@ -139,7 +199,7 @@ static uint32_t agent_command (uint32_t op, uint32_t address, uint32_t value, ui
 
 static uint32_t dispatch (uint32_t op, uint32_t address, uint32_t value, uint32_t context)
 {
-	if (op < KERNEL_READ32 || op > KERNEL_BOOT_LINE)
+	if (op < KERNEL_READ32 || op > KERNEL_TITLE_LINE)
 		return ((Command) SVC81_ORIGINAL) (op, address, value, context);
 	int irq = disable_irqs ();
 	uint32_t domains;

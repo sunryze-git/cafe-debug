@@ -119,8 +119,8 @@ Settings also opens before you connect: click **Settings** on the console picker
 
 When connected, **Agent** lets you change the crash handler, crash screen, crash LED and IOSU fault
 screen. Each switch saves to [`agent.cfg` on the SD card](install.md#agent-settings). Restart the
-console to apply changes. Turning off the handler keeps the crash screen choice for later. This
-agent ignores the old `title_switch_log` setting. If a save fails, reload the settings and inspect
+console to apply changes. Turning off the handler keeps the crash screen choice for later. The
+experimental `title_switch_log` can only be set in the file. If a save fails, reload the settings and inspect
 the config and its `.new` and `.bak` recovery files on the SD card before editing by hand.
 
 The app uses the Geist font and generated tones. If you have the console's own font (`CafeStd.ttf`)

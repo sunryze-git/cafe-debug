@@ -212,7 +212,7 @@ python3 scripts/test-ipx.py /path/to/minute_minute/source/font_data.c
 
 | Test | Checks |
 |---|---|
-| Agent tests | Server requests, network parsing, BSP, LED, boot log, crash screen, IOSU faults, config, rendering, demangling and TrueType parsing |
+| Agent tests | Server requests, network parsing, BSP, LED, boot and title switch logs, crash screen, IOSU faults, config, rendering, demangling and TrueType parsing |
 | Installer tests | File transactions and installation of the built agent IPX into a temporary SD card tree |
 | Remote-control tests | Input merging, the socket server and capture behavior |
 | vWii test | The launcher request and error paths |

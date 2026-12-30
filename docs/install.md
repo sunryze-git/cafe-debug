@@ -51,7 +51,7 @@ Keep existing `00core.ipx`, `5isfshax.ipx` and `5payldr.ipx` files in place. Nev
 On a boot that shows minute's text, the full plugin can replace it with the raw IOSU log
 until MCP starts launching the PowerPC. The TV and GamePad are checked separately. If minute
 boots without a display, uses a different layout or leaves too little time, you may see no log.
-Use the connection check below to verify the agent. The boot log never runs on a title switch.
+Use the connection check below to verify the agent.
 
 ## 4. Connect
 
@@ -102,11 +102,17 @@ crash_screen = off
 crash_led = off
 # Show a screen for an IOSU process fault or panic
 iosu_fault_screen = on
+# Show the system log while one title replaces another
+title_switch_log = on
 ```
 
 Each value is `on` or `off`. Lines starting with `#` or `;` are comments. Unknown keys are skipped.
-Keep the file at or below 1024 bytes. Changes take effect at the next boot. The old
-`title_switch_log` setting is ignored. The title-switch overlay is not supported by this port.
+Keep the file at or below 1024 bytes. Changes take effect at the next boot.
+
+`title_switch_log` is experimental and off unless you turn it on here. The desktop app has no switch
+for it. When you start or close a title through the HOME Menu, the log replaces HOME's last picture
+on the TV and GamePad until the new title draws. It does not cover the boot logo, opening HOME, or
+applets such as the browser. See [how it works](../console/agent/README.md#title-switch-log).
 
 The desktop app saves settings through a temporary `.new` file. If there is an existing config, it
 is renamed to `.bak` before the new file is published. On boot, if the live config is missing, the

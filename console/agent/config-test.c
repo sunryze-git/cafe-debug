@@ -116,6 +116,7 @@ int main (void)
 {
 	assert (parse ("crash_screen = off\ncrash_led=0\ntitle_switch_log = false\n")
 		== (CONFIG_CRASH_SCREEN | CONFIG_CRASH_LED));
+	assert (parse ("title_switch_log = on\n") == CONFIG_TITLE_SWITCH_LOG);
 
 	assert (parse ("# comment\n; crash_screen = off\n\n  CRASH_LED\t=\tOFF \r\nunknown = off\n"
 		       "title_switch_log = maybe\ncrash_screen off\n")
@@ -139,6 +140,9 @@ int main (void)
 	load ("iosu_fault_screen = on\ncrash_led = off\n", 0);
 	assert (config_enabled (CONFIG_IOSU_FAULT_SCREEN) && config_enabled (CONFIG_CRASH_SCREEN));
 	assert (!config_enabled (CONFIG_CRASH_LED));
+	assert (!config_enabled (CONFIG_TITLE_SWITCH_LOG));
+	load ("title_switch_log = on\n", 0);
+	assert (config_enabled (CONFIG_TITLE_SWITCH_LOG) && !config_enabled (CONFIG_IOSU_FAULT_SCREEN));
 	load ("iosu_fault_screen = on\n", OPEN_ATTEMPTS);
 	assert (!config_enabled (CONFIG_IOSU_FAULT_SCREEN));
 

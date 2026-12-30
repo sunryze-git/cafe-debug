@@ -1,0 +1,97 @@
+/* Which title changes open slot A for the log, from the lines a console prints. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "title.c"
+
+static TitleFollower follower;
+
+static TitleState say (const char *text)
+{
+	while (*text)
+		title_follow (&follower, *text++);
+	return follower.state;
+}
+
+#define PREPARE(id) "00;00;19;113: DIAG:Issued KiPrepareTitleAsync(0x" id ")\n"
+#define LOST(n) "00;00;19;696: ------------------PROCESS " #n " LOST FOREGROUND--------------------\n"
+#define GAIN(n) "00;00;19;696: ------------------PROCESS " #n " GAIN FOREGROUND--------------------\r\n"
+#define MENU PREPARE ("FFFFFFFFFFFFFFFD")
+#define GAME PREPARE ("000500101004E100")
+
+static void start (void)
+{
+	memset (&follower, 0, sizeof follower);
+}
+
+static void open_slot (void)
+{
+	start ();
+	assert (say (GAIN (5) MENU LOST (5)) == TITLE_CLOSED);
+	assert (say ("00;00;19;696: KiCblRegisterBlocks() completed with status 0:-4.\n" GAIN (1)) == TITLE_OPEN);
+}
+
+int main (void)
+{
+	/* Back to the Menu: root prepares it again while it has the screen */
+	open_slot ();
+	assert (say ("00:00:20:358: MCP: Preparing men.rpx\n" MENU) == TITLE_OPEN);
+	assert (say (LOST (1)) == TITLE_LEAVING);
+	assert (say ("00;00;21;827: DIAG:+Loader(1, 7)\n") == TITLE_LEAVING);
+	assert (say ("00;00;22;067: DIAG: SetFG(7)\n") == TITLE_CLOSED);
+	assert (say (GAIN (2)) == TITLE_CLOSED && !follower.prepared);
+
+	/* The title's own line is enough to stop, and so is SetFG while root still seems to have the screen */
+	open_slot ();
+	say (LOST (1));
+	assert (say (GAIN (15)) == TITLE_CLOSED);
+	open_slot ();
+	assert (say ("00;00;22;067: DIAG: SetFG(7)\n") == TITLE_CLOSED);
+	open_slot ();
+	assert (say (GAIN (15)) == TITLE_CLOSED);
+	open_slot ();
+	assert (say ("00;00;20;000: COS encountered unrecoverable error...\n") == TITLE_CLOSED);
+	open_slot ();
+	assert (say ("------------------PROCESS 1 GA00:00:20:000: MCP: x\n") == TITLE_CLOSED);
+
+	/* HOME opens over a game and closes again: slot A has the paused game's picture */
+	start ();
+	assert (say (GAME LOST (1) GAIN (15) LOST (15) GAIN (5) LOST (5) GAIN (15)) == TITLE_CLOSED);
+	assert (say (LOST (15) GAIN (5) LOST (5) GAIN (1)) == TITLE_CLOSED);
+
+	/* HOME starts an applet, which may come through root, and the game stays suspended */
+	start ();
+	assert (say (GAIN (5) PREPARE ("000500301001210A") LOST (5) GAIN (1)) == TITLE_CLOSED);
+	assert (say (LOST (1) GAIN (8)) == TITLE_CLOSED);
+	start ();
+	assert (say (GAIN (5) GAME LOST (5) GAIN (8) LOST (8) GAIN (1)) == TITLE_CLOSED);
+
+	/* A preparation that is cut short or of an unknown kind says nothing about who needs the slot */
+	const char *unsure[] = { "DIAG:Issued KiPrepareTitleAsync(0x0005003\n", "DIAG:Issued KiPrepareTitleAsync(0x00050000\n",
+				 "DIAG:Issued KiPrepareTitleAsync(0x000500001010xyz0)\n", PREPARE ("0005003010012100"),
+				 PREPARE ("000500301001210A"), "DIAG:Issued KiPrepareTitleAsync(0x000500101004E100\n" };
+	for (unsigned i = 0; i < sizeof unsure / sizeof unsure[0]; i++) {
+		start ();
+		say (GAIN (5));
+		say (unsure[i]);
+		assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
+	}
+	start ();
+	assert (say (GAIN (5) PREPARE ("0005000010101234") LOST (5) GAIN (1)) == TITLE_OPEN);
+
+	/* The rest of a title change that began without HOME */
+	start ();
+	assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
+	assert (say (GAME LOST (15) GAIN (1)) == TITLE_CLOSED);
+
+	/* Nothing happens before the end of a line, and a long line does not overflow */
+	start ();
+	say (GAIN (5) MENU LOST (5));
+	assert (say ("------------------PROCESS 1 GAIN FOREGROUND------") == TITLE_CLOSED);
+	assert (say ("\n") == TITLE_OPEN);
+	for (unsigned i = 0; i < 5000; i++)
+		title_follow (&follower, '-');
+	assert (follower.length == TITLE_LINE - 1 && say ("\n") == TITLE_OPEN);
+	puts ("title changes: Menu, program, HOME, applet, garbled and long lines passed");
+	return 0;
+}
