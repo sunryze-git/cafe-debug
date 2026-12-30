@@ -23,6 +23,8 @@ typedef enum {
 typedef struct {
 	TitleState state;
 	TitleHandoff handoff;
+	/* The line overflowed after something that forbids drawing */
+	int refused;
 	uint32_t length;
 	char line[TITLE_LINE];
 } TitleFollower;

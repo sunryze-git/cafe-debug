@@ -42,11 +42,18 @@ def check_title_lines(cpu, command, put, read, cleaned):
     def clock(ticks):
         put(TIMER, ticks & 0xFFFFFFFF)
 
+    def watch(start, end):
+        # The worker looks at least this often while nothing holds it up.
+        for ticks in range(start, end, SECOND // 6):
+            clock(ticks)
+            command(TITLE_LINE, 0, 2, 0)
+        clock(end)
+
     def opened(start=0xFFFF0000):
         put(RESET, 0x210)
         put(CRASHED, 0)
         put(HOLDS, 1)
-        clock(start)
+        watch(start - SECOND, start)
         command(TITLE_LINE, 0, 0, 0)
         assert command(TITLE_LINE, 0, 1, 0) == 1
         cleaned.clear()
@@ -102,17 +109,34 @@ def check_title_lines(cpu, command, put, read, cleaned):
         assert not line()
     # The time limit holds across the timer's wrap, and asking for the state does not move it.
     opened()
-    clock(0xFFFF0000 + 30 * SECOND - 1)
+    watch(0xFFFF0000, 0xFFFF0000 + 30 * SECOND - 1)
     assert command(TITLE_LINE, 0, 2, 0) == 1 and line() == 1
     clock(0xFFFF0000 + 30 * SECOND)
     assert not line()
-    clock(0xFFFF0000)
-    assert not line() and command(TITLE_LINE, 0, 2, 0) == 0
-    opened()
-    clock(0xFFFF0000 + 30 * SECOND)
-    assert command(TITLE_LINE, 0, 2, 0) == 0
-    clock(0xFFFF0000)
-    assert not line()
+    assert command(TITLE_LINE, 0, 2, 0) == 0 and not line()
+    # A stall that could have hidden the second hold ends the change, in a frame and between two.
+    for ask in (line, lambda: command(TITLE_LINE, 0, 2, 0)):
+        opened()
+        clock(0xFFFF0000 + SECOND // 5 - 1)
+        assert ask() == 1
+        clock(0xFFFF0000 + 2 * (SECOND // 5) - 1)
+        assert not ask() and not line()
+    # A handoff read after a stall, or right after a second hold, has to wait for the lines that may follow it.
+    for stall in (True, False):
+        opened()
+        start = 0xFFFF0000 + (SECOND if stall else 0)
+        clock(start)
+        if not stall:
+            put(HOLDS, 2)
+            assert not command(TITLE_LINE, 0, 2, 0)
+            put(HOLDS, 1)
+        command(TITLE_LINE, 0, 1, 0)
+        assert not line()
+        watch(start, start + SECOND // 2 - 1)
+        command(TITLE_LINE, 0, 1, 0)
+        assert not line()
+        clock(start + SECOND // 2)
+        assert line() == 1
     for address, value in ((CRASHED, 1), (RESET, 0)):
         opened()
         put(address, value)

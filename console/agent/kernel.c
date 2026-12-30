@@ -115,13 +115,24 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
  * is no second hold, and the first ends instead. These requests come to MCP itself, not through the log. */
 #define TITLE_HOLDS 1
 
-static uint32_t title_state, title_since;
+/* The second hold lasted at least 0.25 s, so a shorter gap between two checks cannot hide it. After a longer one, or
+ * after a second hold, nothing is drawn until the log lines that would end the change have had time to arrive. */
+#define TITLE_GAP (LT_TICKS_PER_SECOND / 5)
+#define TITLE_QUIET (LT_TICKS_PER_SECOND / 2)
+
+static uint32_t title_state, title_since, title_checked, title_unsure;
 
 static void expire_title (void)
 {
 	if (!(*word (HW_RSTCTRL) & RSTB_CPU) || mcp_powerpc_crashed || mcp_transition_holds != TITLE_HOLDS
 	    || *word (LT_TIMER) - title_since >= TITLE_LIMIT)
 		title_state = TITLE_CLOSED;
+	uint32_t now = *word (LT_TIMER);
+	if (now - title_checked >= TITLE_GAP || mcp_transition_holds > TITLE_HOLDS) {
+		title_state = TITLE_CLOSED;
+		title_unsure = now;
+	}
+	title_checked = now;
 }
 
 /* Address 0 sets the state the log has reached and returns the state in force. Otherwise copies one line into slot
@@ -141,7 +152,7 @@ static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
 		return title_state;
 	}
 	const volatile SyslogRing *ring = active_syslog ();
-	if (!title_state || !ring)
+	if (!title_state || !ring || title_checked - title_unsure < TITLE_QUIET)
 		return 0;
 	if ((uint32_t) (uintptr_t) (ring->data + ring->write_offset) != seen)
 		return TITLE_LOG_GREW;

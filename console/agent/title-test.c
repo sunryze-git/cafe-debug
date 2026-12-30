@@ -198,6 +198,40 @@ int main (void)
 		say (PREPARE ("000500301001210A"));
 		assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
 	}
+	/* What was refused in a line that overflows stays refused, whatever its end says */
+	for (unsigned between = 0; between < 3 * TITLE_LINE; between++) {
+		const char *refused[] = { "DIAG: SetFG(7)", "DIAG:Issued KiPrepareTitleAsync(0x000500301001210A)" };
+		for (unsigned i = 0; i < 2; i++) {
+			start ();
+			say (GAIN (5));
+			say (refused[i]);
+			for (unsigned n = 0; n < between; n++)
+				title_follow (&follower, 'x');
+			say (GAME);
+			assert (say (LOST (5) GAIN (1)) == TITLE_CLOSED);
+			assert (say (GAIN (5) GAME LOST (5) GAIN (1)) == TITLE_OPEN);
+		}
+	}
+	/* A result that ends anywhere before its ID is whole */
+	const char whole[] = "DIAG:Result PrepareTitle(0x000500301001210A) came back with cosxml(0x000500101004E100)";
+	for (unsigned length = sizeof "DIAG:Result PrepareTitle" - 1; length < sizeof whole; length++) {
+		start ();
+		say (GAIN (5) GAME LOST (5));
+		for (unsigned n = 0; n < length; n++)
+			title_follow (&follower, whole[n]);
+		assert (say ("\n" GAIN (1)) == TITLE_CLOSED);
+		start ();
+		say (GAIN (5));
+		for (unsigned n = 0; n < length; n++)
+			title_follow (&follower, whole[n]);
+		assert (say ("\n" LOST (5) GAIN (1)) == (length == sizeof whole - 1 ? TITLE_OPEN : TITLE_CLOSED));
+		start ();
+		say (GAIN (5));
+		for (unsigned n = 0; n < length; n++)
+			title_follow (&follower, whole[n]);
+		assert (say (GAME LOST (5) GAIN (1)) == TITLE_CLOSED);
+	}
+
 	/* An ordinary long line changes nothing */
 	start ();
 	say (GAIN (5) GAME);

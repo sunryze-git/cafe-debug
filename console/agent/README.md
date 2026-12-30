@@ -154,7 +154,11 @@ log stays off.
 
 The kernel copies one line at a time with interrupts masked. Before each one it ends the change if the count is
 not 1, the PowerPC has crashed or is in reset, or 30 seconds have passed since the start. It also refuses if the
-log has text the worker has not read or MCP has changed to another log ring. The worker reads new
+log has text the worker has not read or MCP has changed to another log ring.
+
+The count only helps if it is looked at often enough. The worker asks the kernel every 20 ms and for every line. A gap of
+0.2 s ends the change, since a second hold could have come and gone. After such a gap or a second hold, nothing is
+drawn for 0.5 s, so that log lines which would end the change can arrive. The worker reads new
 text before it asks again, and does not draw while the last line is unfinished and could be a stop.
 
 ### Screen

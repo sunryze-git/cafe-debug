@@ -44,14 +44,16 @@ static int stops (const TitleFollower *follower)
 	return after (follower, "DIAG: SetFG(") || after (follower, "COS encountered unrecoverable");
 }
 
-/* The kernel prints the request only for some launches, such as the return to the Menu, and the result for all */
-static const char request[] = "KiPrepareTitleAsync(", result[] = "came back with cosxml(", change[] = "-PROCESS ";
+/* The kernel prints the request only for some launches, such as the return to the Menu, and the result for all. Both
+ * have the first text. */
+static const char preparation[] = "PrepareTitle", request[] = "KiPrepareTitleAsync(";
+static const char result[] = "came back with cosxml(", change[] = "-PROCESS ";
 
-/* Whether the line has another preparation or change of process from text on */
+/* Whether the line has a preparation or a change of process from text on */
 static int says_more (const TitleFollower *follower, const char *text)
 {
 	uint32_t start = text - follower->line;
-	return after_from (follower, start, request) || after_from (follower, start, result)
+	return after_from (follower, start, preparation) || after_from (follower, start, result)
 	       || after_from (follower, start, change);
 }
 
@@ -67,16 +69,17 @@ static void forbid (TitleFollower *follower)
  * drawing, and any other one starts over. */
 static void read_line (TitleFollower *follower)
 {
+	const char *prepared = after (follower, preparation), *process = after (follower, change);
 	const char *asked = after (follower, request), *id = after (follower, result);
-	const char *process = after (follower, change);
 	int mixed = asked && id;
 	if (!id)
 		id = asked;
-	if (stops (follower) || mixed || (id && process) || (id && says_more (follower, id))
+	if (stops (follower) || mixed || (prepared && after_from (follower, prepared - follower->line, preparation))
+	    || ((prepared || id) && process) || (id && says_more (follower, id))
 	    || (process && says_more (follower, process))) {
 		forbid (follower);
-	} else if (id) {
-		if (!starts_with (id, "0x") || !replaces_program (id + 2))
+	} else if (prepared || id) {
+		if (!prepared || !id || !starts_with (id, "0x") || !replaces_program (id + 2))
 			forbid (follower);
 		else if (follower->state == TITLE_CLOSED)
 			follower->handoff = HANDOFF_PREPARED;
@@ -98,8 +101,10 @@ static void read_line (TitleFollower *follower)
 /* Makes room in a line that has filled the buffer. What cannot be read whole any more counts against drawing. */
 static void shorten (TitleFollower *follower)
 {
-	if (stops (follower) || says_more (follower, follower->line))
+	if (stops (follower) || says_more (follower, follower->line)) {
 		forbid (follower);
+		follower->refused = 1;
+	}
 	for (uint32_t i = 0; i < TITLE_TAIL; i++)
 		follower->line[i] = follower->line[follower->length - TITLE_TAIL + i];
 	follower->length = TITLE_TAIL;
@@ -114,7 +119,11 @@ void title_follow (TitleFollower *follower, char c)
 		return;
 	}
 	follower->line[follower->length] = 0;
-	read_line (follower);
+	if (follower->refused)
+		forbid (follower);
+	else
+		read_line (follower);
+	follower->refused = 0;
 	follower->length = 0;
 }
 
