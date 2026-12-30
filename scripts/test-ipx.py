@@ -194,6 +194,7 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
             assert call(dispatch, BOOT_LINE, TV, 719, 0) == 1
             put(TIMER, 100_000 + 19_000_000)
         elif handoff == "launch":
+            cpu.mem_write(TV + 716 * 5120, b"\xa5" * (4 * 5120))
             put(0x05095ECC, 0x050A0000)
             put(0x050A0008, 0x40000)
             put(0x050A000C, 0x050A0010)
@@ -201,7 +202,7 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
             cpu.mem_write(0x050A0010, b"00;00;00;002: MCP:")
             call(workers[3], 0)
             assert cleaned == [[TV + y * 5120, 5120] for y in (719, 718, 717)]
-            assert read(TV + 719 * 5120) == 0x0E1113FF and not read(TV + 716 * 5120)
+            assert read(TV + 719 * 5120) == 0x00000000 and read(TV + 716 * 5120) == 0xA5A5A5A5
             put(BOOT_RECORD, 0)
         elif handoff == "partial":
             assert not call(dispatch, BOOT_LINE, TV, 0, 0)

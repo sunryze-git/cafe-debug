@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- The agent shows the raw IOSU log during early boot on screens where it recognizes minute's
+- The agent shows the raw IOSU log on a black background during early boot when it recognizes minute's
   final text. It checks the buffers once IOSU has set up memory and reset the PowerPC.
   Its timeout starts after IOSU resets the timer so the first frame can draw. It stops before
   the PowerPC starts. Headless fastboot skips the screen.

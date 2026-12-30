@@ -68,7 +68,7 @@ static int check_panic_messages (void)
 #define LOG_WIDTH 64
 #define LOG_HEIGHT 48
 #define LOG_PITCH 64
-#define LOG_BACKGROUND 0x0e1113ff
+#define LOG_BACKGROUND 0x00000000
 #define LOG_TEXT 0xc9d1d4ff
 #define LOG_TIME 0x7c96a8ff
 #define LOG_SOURCE 0x72d8d2ff

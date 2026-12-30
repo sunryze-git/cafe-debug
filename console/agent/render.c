@@ -1291,7 +1291,8 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 
 /* Raw boot log, newest line at the bottom. */
 
-#define LOG_BACKGROUND RGB (0x0e, 0x11, 0x13)
+/* Minute uses zero for black. A full alpha byte can appear as red during boot. */
+#define LOG_BACKGROUND 0u
 #define LOG_TEXT RGB (0xc9, 0xd1, 0xd4)
 #define LOG_TIME RGB (0x7c, 0x96, 0xa8)
 #define LOG_SOURCE RGB (0x72, 0xd8, 0xd2)
