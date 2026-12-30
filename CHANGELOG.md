@@ -31,7 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Restore stock Aroma on a PC before migrating from the old `00_mocha.rpx`. Both installers
   check the stock module before installing the IPX. Without Stroopwafel, stay on v0.5.0.
 - Removed the title switch log and its setting. Reading display registers during a GPU reset
-  may have frozen the console. Crash screens now check that the PowerPC is stopped before drawing.
+  may have frozen the console. Cafe OS also reuses the boot buffers for saved frames during
+  title switches. Crash screens check that the PowerPC is stopped before drawing.
 
 ### Fixed
 

@@ -686,7 +686,7 @@ static uint32_t queue_write (const char *path, uint32_t offset, uint32_t data_le
 	return incoming_length;
 }
 
-/* Root's splash buffers take writes, which the find check's mapping of 0x14000000 lets run on the PC */
+/* The find check's mapping covers the writable part of saved-frame slot A */
 static void check_splash_write (void)
 {
 	static const uint8_t pixel[4] = { 0xff, 0, 0, 0xff };

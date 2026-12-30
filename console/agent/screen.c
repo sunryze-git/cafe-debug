@@ -51,8 +51,7 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 /* More than Cafe OS ever disables power transitions */
 #define MOST_TRANSITION_HOLDS 16
 
-/* Memory between the two splash buffers, where a crash screen puts what it reads from the console's font: the PowerPC has
- * stopped by then */
+/* Cache font data after the visible TV pixels in saved-frame slot A only once the PowerPC stops. */
 #define SPARE_START 0x17884000
 #define SPARE_END 0x178c0000
 #define SERVER_PRIORITY 0x78

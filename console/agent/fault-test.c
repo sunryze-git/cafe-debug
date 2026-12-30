@@ -68,7 +68,7 @@ static int font_loaded;
 
 int truetype_open_shared (TrueType *font, const uint8_t *shared, uint32_t length)
 {
-	/* Between root's splash buffers, which the displays may still show */
+	/* After the visible TV pixels in saved-frame slot A */
 	assert ((uintptr_t) font == 0x17500000 + 1280 * 720 * 4);
 	assert (shared == shared_data && length == SHARED_DATA_SIZE);
 	return font_loaded;

@@ -33,7 +33,7 @@ a thread that waits up to 30 seconds for the log ring and prints one line. It in
   come from the heap the IOSU processes share (`shared.c`), not from the agent's own data.
 - **File changes stay on the SD card.** The desktop app saves `agent.cfg` with the same SD requests as
   Files. The agent mounts the card at `/vol/storage_iosu_homebrew` when MochaPayload has not.
-- **Other writes.** `WriteMemory` is limited to the PowerPC application area and root's splash buffers.
+- **Other writes.** `WriteMemory` is limited to the PowerPC application area and part of saved-frame slot A.
   BSP access is a fixed allowlist of reads plus the notification LED, the DRH reset line and the fan control.
 - **Never fault IOSU.** A read of unmapped memory panics IOSU, so every memory access is checked against
   the range tables in `server.c` before it happens.
@@ -113,7 +113,9 @@ MCP's launch record at `0x050a2764` and the elapsed time before copying and clea
 line with interrupts masked. MCP begins filling the record before loading the PowerPC kernel
 and asking BSP to release reset. The first sign of launch, crash display activity or a timeout
 of about ten seconds closes the window for the rest of the boot. Cafe OS reuses this memory
-for saved frames, so the agent never resumes the log when switching titles.
+for saved frames, so the agent never resumes the log when switching titles. Root draws its boot
+picture into its own scan buffers. When an application releases the foreground, GX2 can save its
+last frame into either of two slots. A log message cannot tell IOSU when it is safe to write.
 
 ### Screen
 
