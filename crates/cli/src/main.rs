@@ -137,7 +137,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
         Command::Write { address, bytes, .. } => memory::write(&mut client, address, &bytes),
         Command::Threads(options) => memory::threads(&mut client, &options),
         Command::Crash(options) => crash(&mut client, &options),
-        Command::Restart => restart(&mut client),
+        Command::Restart { force } => restart(&mut client, force),
         Command::Archive(ArchiveCommand::List) => archive::list(&mut client),
         Command::Archive(ArchiveCommand::Fetch { directory }) => {
             archive::fetch(&mut client, &directory)
@@ -297,10 +297,18 @@ fn print_parsed(text: &str, elf: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
-fn restart(client: &mut Client) -> Result<(), String> {
-    client
-        .restart()
-        .map_err(|error| format!("restart: {error}"))?;
+fn restart(client: &mut Client, force: bool) -> Result<(), String> {
+    let result = if force {
+        client.force_restart()
+    } else {
+        client.restart()
+    };
+    result.map_err(|error| match error {
+        protocol::Error::Agent(protocol::ErrorCode::UnknownType) if force => {
+            "restart: the agent is too old for --force; update it".into()
+        }
+        error => format!("restart: {error}"),
+    })?;
     println!("the console is restarting");
     Ok(())
 }

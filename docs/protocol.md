@@ -55,8 +55,9 @@ length followed by that many bytes, with no terminator.
 | `0x16` MakeSdDirectory | path | `0x96` | `u32` status |
 | `0x18` ResetDrh | `u32` mode: 1 release, 3 hold, 4 reset | `0x98` | `i32` status (see [DRH reset](#drh-reset)) |
 | `0x19` SetFanMode | `u32` value, 0 or 1 | `0x99` | `i32` status (see [Fan control](#fan-control)) |
+| `0x1e` ForceRestart | none | `0x9e` | none. The agent then closes the connection and calls `IOS_Shutdown(1)` at once, without MCP. What IOS-FS has not written yet is lost |
 
-Type `0x17` was DisplayTrace in 0.3.0 and 0.4.0 and is not reused.
+Types `0x1a` to `0x1d` are reserved for GamePad pairing. Type `0x17` was DisplayTrace in 0.3.0 and 0.4.0 and is not reused.
 
 Messages the agent sends without a request:
 

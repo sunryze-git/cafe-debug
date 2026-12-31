@@ -116,7 +116,7 @@ change the console's state.
 - Do not add requests that write to NAND (SLC or MLC), the boot chain, OTP, SEEPROM or system
   settings. The agent writes files only on the SD card, and at most mounts it. The only requests
   that change the console's state are memory writes to the running program, SD card file changes,
-  the LED, the DRH reset line, the fan control, restart and power off, and each one checks its
+  the LED, the DRH reset line, the fan control, restart, forced restart and power off, and each one checks its
   arguments.
 - New memory ranges, BSP attributes and file paths go into the agent's fixed allowlists. A read of
   unmapped memory makes IOSU panic, so a range belongs in the table only when it is known to be

@@ -32,7 +32,8 @@ commands:
                                  the last crash: title, where, stack and registers. --raw prints the
                                  syslog text. --elf adds source lines from the program's ELF. --file
                                  reads the text from FILE instead of the console
-  restart                       restart the console
+  restart [--force]             restart the console. --force resets it at once, and what the console has
+                                 not written to storage yet is lost
   archive list                   the files of the console's fatal log archive: name, size and the time
                                  words of the directory entry
   archive fetch <dir>            copy every file of the archive into <dir>, and print the console's
@@ -97,7 +98,9 @@ pub enum Command {
     },
     Threads(ThreadsOptions),
     Crash(CrashOptions),
-    Restart,
+    Restart {
+        force: bool,
+    },
     Archive(ArchiveCommand),
     Sd(SdCommand),
     Bsp(BspCommand),
@@ -280,7 +283,9 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
             _ => Err("`cpu` takes a number of seconds from 1 to 3600".into()),
         },
         ("cpu", _) => Err("`cpu` takes only a number of seconds".into()),
-        ("restart", []) => Ok(Command::Restart),
+        ("restart", []) => Ok(Command::Restart { force: false }),
+        ("restart", [option]) if option == "--force" => Ok(Command::Restart { force: true }),
+        ("restart", _) => Err("`restart` takes only --force".into()),
         ("watch", []) => Ok(Command::Watch),
         ("help", []) => Ok(Command::Help),
         ("read", rest) => parse_read(rest),
@@ -294,7 +299,7 @@ fn parse_command(words: Vec<String>) -> Result<Command, String> {
         ("screenshot", rest) => parse_screenshot(rest),
         ("input", rest) => parse_input(rest),
         ("run", rest) => parse_run(rest),
-        ("info" | "regions" | "led" | "restart" | "watch" | "help", extra) => {
+        ("info" | "regions" | "led" | "watch" | "help", extra) => {
             Err(format!("`{name}` takes no arguments, got `{}`", extra[0]))
         }
         _ => Err(format!("unknown command `{name}`")),
@@ -918,8 +923,17 @@ mod tests {
         );
         assert_eq!(
             parse_words("restart", Some("console")).unwrap().command,
-            Command::Restart
+            Command::Restart { force: false }
         );
+        assert_eq!(
+            parse_words("restart --force", Some("console"))
+                .unwrap()
+                .command,
+            Command::Restart { force: true }
+        );
+        for bad in ["restart force", "restart --force --force"] {
+            assert!(parse_words(bad, Some("console")).is_err(), "{bad}");
+        }
         assert_eq!(
             parse_words("watch", Some("console")).unwrap().command,
             Command::Watch
