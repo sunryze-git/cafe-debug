@@ -27,9 +27,17 @@ static uint32_t used;
 static int fail_send;
 static uint8_t incoming[SD_WRITE_HEADER + MAX_SD_PATH + MAX_SD_WRITE];
 static uint32_t incoming_length, incoming_used;
+static uint8_t candidate_input[HEADER_SIZE];
+static uint32_t candidate_length, candidate_used;
+static int fake_accept_result = NET_WOULD_BLOCK;
+static int fake_recv_would_block, fake_option_error, fake_close_calls;
+static uint32_t fake_recv_calls, fake_recv_release_after;
 static uint32_t fake_entries, fake_index;
 static int fake_read_error, fake_open_error, fake_close_directory;
 static int fake_allocation_error, fake_sd_mounts;
+static int fake_config_mode, fake_config_target_exists, fake_config_backup_exists, fake_config_temp_exists;
+static int fake_config_close_error, fake_config_write_error, fake_config_short_write, fake_config_renames;
+static int fake_config_rename_error;
 Block block;
 volatile uint32_t crash_number, text_revision, shutdown_request;
 
@@ -53,6 +61,14 @@ static void record_cache (int flush, const volatile void *address, uint32_t leng
 }
 
 static uint32_t fake_slept, fake_shutdowns, fake_shutdown_type;
+static int power_status;
+static uint32_t requested_power;
+
+int request_shutdown (uint32_t reboot)
+{
+	requested_power = 1 + reboot;
+	return power_status;
+}
 
 static void fake_usleep (uint32_t microseconds)
 {
@@ -70,7 +86,7 @@ static void fake_flush (const volatile void *address, uint32_t length) { record_
 
 int net_send_all (int socket, const void *bytes, uint32_t length)
 {
-	assert (socket == 42);
+	assert (socket == 42 || socket == 43);
 	if (fail_send)
 		return -1;
 	assert (used + length <= sizeof output);
@@ -81,9 +97,22 @@ int net_send_all (int socket, const void *bytes, uint32_t length)
 
 int net_recv (int socket, void *buffer, uint32_t length)
 {
+	if (socket == 43) {
+		if (candidate_used == candidate_length)
+			return fake_recv_would_block ? NET_WOULD_BLOCK : 0;
+		uint32_t remaining = candidate_length - candidate_used;
+		if (length > remaining)
+			length = remaining;
+		memcpy (buffer, candidate_input + candidate_used, length);
+		candidate_used += length;
+		return length;
+	}
 	assert (socket == 42);
+	fake_recv_calls++;
+	if (fake_recv_calls <= fake_recv_release_after)
+		return NET_WOULD_BLOCK;
 	if (incoming_used == incoming_length)
-		return 0;
+		return fake_recv_would_block ? NET_WOULD_BLOCK : 0;
 	uint32_t remaining = incoming_length - incoming_used;
 	if (length > remaining)
 		length = remaining;
@@ -95,7 +124,25 @@ int net_recv (int socket, void *buffer, uint32_t length)
 int net_close (int socket)
 {
 	(void) socket;
+	fake_close_calls++;
 	return 0;
+}
+
+int net_accept (int socket)
+{
+	(void) socket;
+	int result = fake_accept_result;
+	fake_accept_result = NET_WOULD_BLOCK;
+	return result;
+}
+
+int net_set_option (int socket, int level, int option, int value)
+{
+	(void) socket;
+	(void) level;
+	(void) option;
+	(void) value;
+	return fake_option_error;
 }
 
 int fsa_open (Fsa *fsa)
@@ -144,6 +191,24 @@ static const char *fake_open_mode;
 int fsa_open_file (Fsa *fsa, const char *path, const char *mode, int *handle)
 {
 	(void) fsa;
+	if (fake_config_mode) {
+		if (!strcmp (path, AGENT_CONFIG_PATH)) {
+			if (!fake_config_target_exists)
+				return -0x30017;
+		} else if (!strcmp (path, AGENT_CONFIG_BACKUP)) {
+			if (!fake_config_backup_exists)
+				return -0x30017;
+		} else {
+			assert (strcmp (path, AGENT_CONFIG_TEMP) == 0);
+			if (!strcmp (mode, "r") && !fake_config_temp_exists)
+				return -0x30017;
+			assert (!strcmp (mode, "r") || !strcmp (mode, "w"));
+		}
+		fake_open_mode = mode;
+		*handle = 10;
+		fake_file_offset = 0;
+		return 0;
+	}
 	assert (strcmp (path, expected_file) == 0);
 	fake_open_mode = mode;
 	*handle = 10;
@@ -177,7 +242,7 @@ int fsa_close_file (Fsa *fsa, int handle)
 {
 	(void) fsa;
 	(void) handle;
-	return 0;
+	return fake_config_mode && !strcmp (fake_open_mode, "w") ? fake_config_close_error : 0;
 }
 
 static uint8_t fake_written[2 * MAX_SD_WRITE];
@@ -190,6 +255,12 @@ int fsa_write_file (Fsa *fsa, const void *data, uint32_t length, int handle)
 	fake_writes++;
 	if (fake_write_error)
 		return fake_write_error;
+	if (fake_config_mode && fake_config_write_error)
+		return fake_config_write_error;
+	if (fake_config_mode && fake_config_short_write)
+		return (int) length - 1;
+	if (fake_config_mode)
+		fake_config_temp_exists = 1;
 	memcpy (fake_written + fake_written_length, data, length);
 	fake_written_length += length;
 	return length;
@@ -200,6 +271,14 @@ static char fake_command, fake_path[sizeof sd_path], fake_second[sizeof sd_path]
 int fsa_remove (Fsa *fsa, const char *path)
 {
 	(void) fsa;
+	if (fake_config_mode && !strcmp (path, AGENT_CONFIG_TEMP)) {
+		fake_config_temp_exists = 0;
+		return 0;
+	}
+	if (fake_config_mode && !strcmp (path, AGENT_CONFIG_BACKUP)) {
+		fake_config_backup_exists = 0;
+		return 0;
+	}
 	fake_command = 'r';
 	strcpy (fake_path, path);
 	return 0;
@@ -214,6 +293,30 @@ int fsa_make_directory (Fsa *fsa, const char *path)
 int fsa_rename (Fsa *fsa, const char *from, const char *to)
 {
 	(void) fsa;
+	if (fake_config_mode) {
+		fake_config_renames++;
+		if (fake_config_renames == fake_config_rename_error)
+			return -0x3001d;
+		if (!strcmp (from, AGENT_CONFIG_PATH) && !strcmp (to, AGENT_CONFIG_BACKUP)
+		    && fake_config_target_exists && !fake_config_backup_exists) {
+			fake_config_target_exists = 0;
+			fake_config_backup_exists = 1;
+			return 0;
+		}
+		if (!strcmp (from, AGENT_CONFIG_BACKUP) && !strcmp (to, AGENT_CONFIG_PATH)
+		    && fake_config_backup_exists && !fake_config_target_exists) {
+			fake_config_backup_exists = 0;
+			fake_config_target_exists = 1;
+			return 0;
+		}
+		if (!strcmp (from, AGENT_CONFIG_TEMP) && !strcmp (to, AGENT_CONFIG_PATH)
+		    && !fake_config_target_exists) {
+			fake_config_temp_exists = 0;
+			fake_config_target_exists = 1;
+			return 0;
+		}
+		return -0x30016;
+	}
 	fake_command = 'm';
 	strcpy (fake_path, from);
 	strcpy (fake_second, to);
@@ -598,6 +701,11 @@ static void check_splash_write (void)
 
 static void check_sd_changes (void)
 {
+	/* A disconnect in chunk two must not open the live file. */
+	uint32_t interrupted = queue_write ("/vol/external01/new.bin", 0, 5000);
+	incoming_length--;
+	assert (receive_write_sd (42, incoming, interrupted) == -1 && !fake_open_mode && !fake_writes);
+
 	/* A new file, written in chunks */
 	expected_file = FSA_SD_VOLUME "/new.bin";
 	uint32_t length = queue_write ("/vol/external01/new.bin", 0, 5000);
@@ -695,13 +803,148 @@ static void check_sd_changes (void)
 	used = 0;
 }
 
+static void check_agent_config_failure_safety (void)
+{
+	static const char path[] = "/vol/external01/wiiu/cafe-debug/agent.cfg";
+	uint32_t length = queue_write (path, 0, 32);
+	fake_config_mode = 1;
+	fake_config_target_exists = 1;
+	fake_config_backup_exists = 0;
+	fake_config_temp_exists = 0;
+	fake_config_renames = 0;
+
+	/* Allocation failure drains the frame but does not open a file or rename the live config. */
+	fake_allocation_error = 1;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -1);
+	fake_allocation_error = 0;
+
+	/* A disconnect inside the frame never opens the staging file or moves the live config. */
+	length = queue_write (path, 0, 32);
+	incoming_length--;
+	assert (receive_write_sd (42, incoming, length) == -1);
+	assert (fake_config_renames == 0 && !fake_open_mode);
+
+	/* Never truncate an existing reserved staging path whose ownership cannot be established. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 1;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_REFUSED);
+
+	/* A negative or short stage write is closed and never reaches either commit rename. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_write_error = -0x3001c;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001c);
+	fake_config_write_error = 0;
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_short_write = 1;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -1);
+	fake_config_short_write = 0;
+
+	/* A failed close also blocks publication of the staged bytes. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_close_error = -0x3001d;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (incoming_used == incoming_length && fake_config_renames == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001d);
+	fake_config_close_error = 0;
+
+	/* A failed publish restores the original and removes only this request's stage. */
+	length = queue_write (path, 0, 32);
+	fake_config_rename_error = 2;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert ((int32_t) get_u32 (output + HEADER_SIZE) == -0x3001d);
+	assert (fake_config_renames == 3 && fake_config_target_exists && !fake_config_backup_exists && !fake_config_temp_exists);
+	fake_config_rename_error = 0;
+
+	/* A successful commit leaves no recovery files. */
+	length = queue_write (path, 0, 32);
+	fake_config_temp_exists = 0;
+	fake_config_renames = 0;
+	assert (receive_write_sd (42, incoming, length) == 0);
+	assert (get_u32 (output + HEADER_SIZE) == LOG_OK);
+	assert (fake_config_renames == 2 && fake_config_target_exists && !fake_config_backup_exists && !fake_config_temp_exists);
+	fake_config_mode = 0;
+	fake_sd_mounts = 0;
+}
+
 int main (void)
 {
+	uint8_t first_byte;
+	/* A client that has not started a frame may keep waiting for an event past the stall limit. */
+	incoming[0] = 0x57;
+	incoming_length = 1;
+	incoming_used = 0;
+	fake_recv_release_after = 550;
+	fake_recv_calls = 0;
+	fake_recv_would_block = 1;
+	fake_slept = 0;
+	assert (receive (42, &first_byte, 1, 1) == 0 && first_byte == 0x57);
+	assert (fake_slept >= RECEIVE_STALL_US);
+
+	/* Once a frame has started, a stalled remainder is dropped after five seconds. */
+	incoming_length = 1;
+	incoming_used = 0;
+	fake_recv_release_after = 0;
+	fake_recv_calls = 0;
+	fake_slept = 0;
+	fake_recv_would_block = 1;
+	uint8_t partial_frame[2];
+	assert (receive (42, partial_frame, sizeof partial_frame, 0) == -1);
+	assert (fake_slept >= RECEIVE_STALL_US && fake_slept <= RECEIVE_STALL_US + POLL_US);
+
+	/* A valid reconnect header replaces the idle client and is consumed exactly once. */
+	incoming_length = incoming_used = 0;
+	fake_recv_calls = 0;
+	fake_recv_would_block = 1;
+	fake_accept_result = 43;
+	candidate_used = 0;
+	candidate_length = HEADER_SIZE;
+	put_u16 (candidate_input, FRAME_MAGIC);
+	candidate_input[2] = PROTOCOL_VERSION;
+	candidate_input[3] = REQUEST_HELLO;
+	put_u32 (candidate_input + 4, 0);
+	replacement_client = -1;
+	replacement_ready = 0;
+	uint8_t old_header[HEADER_SIZE];
+	assert (receive (42, old_header, sizeof old_header, 1) == -1);
+	assert (replacement_ready && replacement_client == 43);
+	used = 0;
+	fake_recv_would_block = 0;
+	assert (serve (43) == 0);
+	assert (output[3] == REPLY_HELLO);
+	/* A failed nonblocking option closes the candidate instead of serving it. */
+	replacement_client = -1;
+	replacement_ready = 0;
+	fake_accept_result = 43;
+	fake_option_error = -1;
+	fake_recv_would_block = 0;
+	fake_recv_release_after = 1;
+	fake_recv_calls = 0;
+	candidate_used = candidate_length = 0;
+	int closes_before = fake_close_calls;
+	assert (receive (42, old_header, sizeof old_header, 1) == -1);
+	assert (replacement_client == -1 && fake_close_calls == closes_before + 1);
+	fake_option_error = 0;
+	fake_recv_would_block = 0;
+	fake_recv_release_after = 0;
+	fake_recv_calls = 0;
+
 	check_cpu_times ();
 	check_write_memory ();
 	check_find_threads ();
 	check_splash_write ();
 	check_sd_changes ();
+	check_agent_config_failure_safety ();
 	uint8_t bsp_payload[8];
 	put_u32 (bsp_payload, BSP_BOARD_REVISION);
 	used = 0;
@@ -768,10 +1011,33 @@ int main (void)
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 1) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	used = 0;
+	crash_number = 1;
 	fail_send = 1;
 	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == -1);
 	fail_send = 0;
 	assert (used == 0 && !shutdown_request && fake_shutdowns == 0);
+	/* Healthy requests must report MCP refusal and never arm either hard fallback. */
+	crash_number = 0;
+	for (uint32_t reboot = 0; reboot < 2; reboot++) {
+		uint8_t type = reboot ? REQUEST_RESTART : REQUEST_POWER_OFF;
+		power_status = -22;
+		used = requested_power = 0;
+		assert (handle_request (42, type, 0, 0) == 0);
+		assert (requested_power == 1 + reboot && output[3] == EVENT_ERROR);
+		assert (get_u32 (output + HEADER_SIZE) == ERROR_POWER_REFUSED && !shutdown_request && !fake_shutdowns);
+		power_status = 0;
+		used = requested_power = 0;
+		assert (handle_request (42, type, 0, 0) == -1);
+		assert (requested_power == 1 + reboot && output[3] == (reboot ? REPLY_RESTART : REPLY_POWERING_OFF));
+		assert (!shutdown_request && !fake_shutdowns);
+	}
+	crash_number = 1;
+	/* An already selected button must not get a contradictory acknowledgement. */
+	shutdown_request = 2;
+	used = 0;
+	assert (handle_request (42, REQUEST_POWER_OFF, 0, 0) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_POWER_REFUSED);
+	assert (shutdown_request == 2 && !fake_shutdowns);
 	/* The screen thread gets the time for a clean end before IOS_Shutdown */
 	for (uint32_t reboot = 0; reboot < 2; reboot++) {
 		used = fake_shutdowns = fake_slept = shutdown_request = 0;
@@ -1020,7 +1286,7 @@ int main (void)
 	assert (handle_list_sd (42, list_request, SD_LIST_HEADER - 1) == 0);
 	assert (get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
 	puts ("SD path confinement and refusal replies passed");
-	puts ("power operation validates payloads and requires a delivered acknowledgment");
+	puts ("power requests: clean refusal, acceptance and crash watchdog passed");
 	puts ("memory writes are confined to the application area and read back");
 	puts ("thread scans stay inside one plain-load range, stop at the count and yield");
 	puts ("CPU idle times are read only from tagged contexts inside the application area");

@@ -171,7 +171,7 @@ fn run(console: &str, command: Command) -> Result<(), String> {
 fn regions(client: &mut Client) -> Result<(), String> {
     let regions = client.memory_regions().map_err(|error| match error {
         protocol::Error::Agent(protocol::ErrorCode::UnknownType) => {
-            "memory regions: this agent needs an updated toolkit MochaPayload".to_string()
+            "memory regions: update the Cafe Debug agent".to_string()
         }
         error => format!("memory regions: {error}"),
     })?;
@@ -195,7 +195,7 @@ fn regions(client: &mut Client) -> Result<(), String> {
 fn led(client: &mut Client) -> Result<(), String> {
     let status = client.led_status().map_err(|error| match error {
         protocol::Error::Agent(protocol::ErrorCode::UnknownType) => {
-            "LED status: this agent needs an updated toolkit MochaPayload".to_string()
+            "LED status: update the Cafe Debug agent".to_string()
         }
         error => format!("LED status: {error}"),
     })?;

@@ -1,4 +1,4 @@
-# Style for Cafe Debug's own console C code. console/mochapayload keeps its upstream style.
+# Style for Cafe Debug's own console C code.
 BasedOnStyle: LLVM
 UseTab: ForContinuationAndIndentation
 IndentWidth: 8

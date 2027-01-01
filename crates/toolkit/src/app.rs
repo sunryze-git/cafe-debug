@@ -236,7 +236,7 @@ impl Confirmation {
                 "This needs Aroma's network loader and a TV that the console has detected. It uploads a small launcher that starts the vWii System Menu and interrupts any running software. The agent does not run in Wii Mode, so the connection stays closed. To leave Wii Mode, open the Wii U Menu channel in the vWii menu. The console then reboots."
             }
             Self::UpdateAgent => {
-                "The installer interrupts running software and replaces the Aroma setup module on the SD card. It backs up the old module and checks both the backup and the new copy. Do not power off during installation. When the installer reports success, the console is reset to start the new agent. Aroma's network loader must be available."
+                "Save your work first. Aroma's network loader starts the installer, which backs up and replaces 9cafe.ipx on the SD card. Keep the Wii U on until the installer finishes. The console then restarts."
             }
         }
     }
@@ -1542,7 +1542,7 @@ impl Toolkit {
                     Some(runner::Stage::Waiting) => "Installing the update…",
                     _ => "Preparing the installer…",
                 },
-                "The installer replaces the Aroma setup module and checks the new copy. Do not power off your Wii U.",
+                "The installer checks the Stroopwafel plugin on the SD card. Keep your Wii U on.",
             ),
             Some(Activity::AwaitingReset) => (
                 "Updating the agent",
@@ -2503,13 +2503,6 @@ impl Toolkit {
                     "Only the IOSU fault screen can trigger the LED while the handler is off."
                 },
                 settings.led,
-            ),
-            (
-                Feature::Loading,
-                "agent-loading",
-                "Verbose loading screens",
-                "Show the system log while switching programs.",
-                settings.loading,
             ),
         ];
         panel

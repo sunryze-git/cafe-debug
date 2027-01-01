@@ -4,8 +4,8 @@ The repository has two halves that build with different toolchains:
 
 - The PC side, a Cargo workspace in `crates/`: the `cafe-debug` command line, the `cafe-debug-toolkit`
   desktop app and the `cafe-debug-mcp` server. It builds on Linux x86_64 and Windows x86_64.
-- The console side in `console/`: the IOSU agent, the MochaPayload fork that installs it, and small Wii
-  U programs. It builds on Linux with devkitPro.
+- The console side in `console/`: the Stroopwafel agent, Aroma plugins and small Wii U programs. It
+  builds on Linux with devkitPro.
 
 Build outputs go to `target/` (Cargo) and `build/` (everything else). Both are ignored by Git.
 
@@ -32,12 +32,11 @@ The rest of this page covers the console side, which needs devkitPro.
 |---|---|
 | Rust stable, with Cargo | The PC side |
 | Rust stable from rustup, with the `rust-src` component | The agent's `no_std` Rust part (`console/agent/rust`), built with `-Zbuild-std` |
-| devkitPro devkitPPC and wut, with `powerpc-eabi-cmake` | MochaPayload and every Wii U program |
-| devkitPro devkitARM (`arm-none-eabi-gcc`) | The agent |
+| devkitPro devkitPPC and wut, with `powerpc-eabi-cmake` | Wii U programs and packages |
+| devkitPro devkitARM (`arm-none-eabi-gcc`) | Stroopwafel agent IPX files |
 | CMake, Ninja, GNU Make | The console builds |
 | Python 3 | Build ID, font conversion and packaging scripts |
-| Git, rsync | Fetching pinned dependencies, staging the MochaPayload build |
-| bubblewrap (`bwrap`), or a writable `/project` folder | The MochaPayload build (see below) |
+| Git | Fetching pinned build dependencies |
 | A host C compiler (`gcc`) | The agent's host tests and the crash screen preview |
 
 On Linux the desktop app also needs the development files for ALSA, fontconfig, FreeType, Vulkan,
@@ -56,7 +55,7 @@ For the agent's Rust part, install a stable toolchain with `rust-src`:
 rustup toolchain install stable --component rust-src
 ```
 
-`scripts/build-mochapayload.sh` uses `~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu` unless
+`scripts/build-agent.sh` uses `~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu` unless
 `RUST_TOOLCHAIN` names another toolchain folder. It builds with `RUSTC_BOOTSTRAP=1`, so a stable
 compiler accepts the unstable `-Zbuild-std` flags. CI pins the agent toolchain to a fixed stable
 version.
@@ -95,54 +94,45 @@ export DEVKITPRO=/opt/devkitpro
 bash scripts/build-console.sh
 ```
 
-`scripts/build-console.sh` builds every console package the release ships and prints their SHA-256
-sums:
+`scripts/build-console.sh` builds the console release packages and prints their SHA-256 sums:
 
 | Output | What it is |
 |---|---|
-| `build/mochapayload/00_mocha.rpx` | The MochaPayload fork with the agent, the Aroma setup module that goes on the SD card |
+| `build/agent/9cafe.ipx` | The Cafe Debug Stroopwafel agent |
+| `build/agent/9smoke.ipx` | The small smoke-test agent IPX |
 | `build/agent-update/toolkit-install.wuhb`, `manifest.json` | The update package the desktop app installs |
+| `build/agent-installer/agent-installer.wuhb` | The standalone SD installer for the latest stable release |
 | `build/vwii-launch/vwii-launch.wuhb` | The Wii Mode launcher |
 | `build/cpu-flusher/cpu-flusher.wps` | The optional Aroma plugin for current CPU readings |
 | `build/remote-control/remote-control.wps` | The optional Aroma plugin for screenshots and GamePad input |
 
 It runs the scripts below, which can also be run on their own.
 
-### scripts/build-mochapayload.sh
+### scripts/build-agent.sh
 
-Fetches the pinned libmocha, libstroopwafel and Spleen sources into `build/deps`, builds the two
-libraries, then builds the agent:
-
-1. The Rust part as a static library for the big-endian ARM926 target in
-   `console/agent/rust/armebv5te-mcp.json`.
-2. The Spleen font converted by `console/agent/font.py` into `build/agent/font.bin`.
-3. The C sources linked by `console/agent/agent.ld` into `build/agent/agent.elf`, then a raw
-   `agent.bin`, embedded as `agent_blob.h` with its entry points in `agent_layout.h`.
-
-It then copies `console/mochapayload` into `build/mochapayload`, adds the two headers and runs the fork's
-Makefile. The upstream build runs in `/project`, and that path ends up in assert messages and shifts
-every address, so the script builds there too: in a `bwrap` sandbox when `bwrap` is available, otherwise
-in an existing writable `/project` (as in the devkitPro container). Finally it writes the agent's build ID
-to `build/agent/build-id.txt`, unless the sources changed during the build.
+Builds two big-endian ARM926 Stroopwafel agent IPX files in `build/agent`. `9smoke.ipx` is a compact
+startup and logging diagnostic. `9cafe.ipx` includes the Cafe Debug agent, its Rust core and the
+converted Spleen font. Both are checked by `scripts/check-ipx.py`. The full build records the source
+fingerprint in `build/agent/build-id.txt` if the sources stayed unchanged. Use `--smoke-only` to build
+just `9smoke.ipx` without Rust or font dependencies.
 
 ### scripts/agent-build-id.py
 
-Prints the agent's build ID: a SHA-256 over the paths and contents of every file in `console/agent` and
-`console/mochapayload`. The agent reports it in its Hello name, and the desktop app compares it with the
-update package.
+Prints the agent's build ID, a SHA-256 over the paths and contents of files in `console/agent`. The
+agent reports it in its Hello name, and the desktop app compares it with the update package.
 
 ### scripts/build-agent-update.sh
 
-Runs `build-mochapayload.sh`, checks that the build ID still matches the sources, builds the
-`toolkit-install` target of `console/toolkit-maintenance` with the new `00_mocha.rpx` embedded, and writes
+Runs `build-agent.sh`, checks that the build ID still matches the sources, builds the
+`toolkit-install` target of `console/toolkit-maintenance` with `9cafe.ipx` embedded, and writes
 `build/agent-update/toolkit-install.wuhb` and `manifest.json`:
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "build_id": "<64 hex digits>",
   "installer_sha256": "<64 hex digits>",
-  "module_sha256": "<64 hex digits>"
+  "plugin_sha256": "<64 hex digits>"
 }
 ```
 
@@ -158,7 +148,11 @@ builds `console/cpu-flusher` and `console/remote-control` into `build/<plugin>/<
 ### Other console programs
 
 Each program is a CMake project for wut. `powerpc-eabi-cmake` is in `$DEVKITPRO/portlibs/wiiu/bin`.
-From the repository root, after `build-mochapayload.sh` has fetched libmocha:
+Optional PPC tests and the LED diagnostic need libmocha for development. Fetch and pin it with
+`git clone https://github.com/wiiu-env/libmocha.git build/deps/libmocha` followed by
+`git -C build/deps/libmocha checkout 50fefdf8307a875c63bdbdcf6c973779d4ddac92`.
+
+From the repository root, configure each program in its own build directory:
 
 ```sh
 powerpc-eabi-cmake -S console/vwii-launch -B build/vwii-launch -G Ninja
@@ -175,6 +169,10 @@ powerpc-eabi-cmake -S console/test-apps/cafe-crash -B build/cafe-crash -G Ninja 
     -DLIBMOCHA_DIR="$PWD/build/deps/libmocha"
 cmake --build build/cafe-crash
 
+powerpc-eabi-cmake -S console/toolkit-maintenance -B build/led-diagnostic -G Ninja \
+    -DLIBMOCHA_DIR="$PWD/build/deps/libmocha" -DMODULE_FILE="$PWD/build/agent/9cafe.ipx"
+cmake --build build/led-diagnostic --target toolkit-maintenance_wuhb
+
 powerpc-eabi-cmake -S console/plugin-install -B build/plugin-install -G Ninja \
     -DPLUGIN_FILE="$PWD/build/cpu-flusher/cpu-flusher.wps"
 cmake --build build/plugin-install
@@ -182,9 +180,9 @@ cmake --build build/plugin-install
 
 | Program | Does |
 |---|---|
-| `console/agent-installer` | Downloads `00_mocha.rpx` from the latest stable GitHub release, checks it against `SHA256SUMS`, backs up and replaces the SD card's module, and restarts the console. Needs `wiiu-curl` and `CA_BUNDLE`, a PEM file of trusted root certificates (`scripts/build-console.sh` uses the system's) |
+| `console/agent-installer` | Downloads the agent IPX from the latest stable GitHub release, checks its SHA-256, backs up and replaces the SD card's module, and restarts the console. Needs `wiiu-curl` and `CA_BUNDLE`, a PEM file of trusted root certificates (`scripts/build-console.sh` uses the system's) |
 | `console/vwii-launch` | Asks the system to start the vWii System Menu; used by Start Wii Mode |
-| `console/toolkit-maintenance` | `toolkit-install.wuhb` installs the embedded `00_mocha.rpx` into `SD:/wiiu/environments/aroma/modules/setup/` after a verified backup. `toolkit-maintenance.wuhb` runs a short notification LED test and restores the original byte. Neither reboots the console |
+| `console/toolkit-maintenance` | `toolkit-install.wuhb` installs the embedded `9cafe.ipx` into the Stroopwafel agent location after a verified backup. `toolkit-maintenance.wuhb` runs a short notification LED test and restores the original byte. Neither reboots the console |
 | `console/plugin-install` | Copies an embedded plugin (`PLUGIN_FILE`) into `SD:/wiiu/environments/aroma/plugins/`, keeping a backup of an existing file |
 | `console/test-apps/runner-target` | Exits cleanly after a log line; a target for `cafe-debug run` |
 | `console/test-apps/memory-target` | Publishes a buffer with a known pattern for `scripts/test-memory-target.py` |
@@ -193,66 +191,27 @@ cmake --build build/plugin-install
 The maintenance and installer programs embed their payload at build time instead of taking program
 arguments, which did not arrive through WIILOAD and Aroma when tested.
 
-## Host tests of the agent
+## Console host tests
 
-The agent's C code has host tests that compile the code under test with stubbed IOSU calls. Build them
-with function and data sections and linker garbage collection, so unused IOSU-only code drops out:
+Run `bash scripts/build-console.sh` followed by `bash scripts/test-console.sh`. The test script runs
+the native C host suite for the agent, installers, remote-control plugin and vWii launcher. It needs
+the generated agent font and plugin headers from the build. These tests
+do not access a console.
 
-```sh
-agent=console/agent
-out=build/host-tests
-flags=(-std=gnu11 -O2 -Wall -Wextra -Wno-int-to-pointer-cast
-    -ffunction-sections -fdata-sections -Wl,--gc-sections)
-mkdir -p "$out"
-gcc "${flags[@]}" "$agent/server-test.c" -o "$out/server-test"
-gcc "${flags[@]}" "$agent/bsp-test.c" -o "$out/bsp-test"
-gcc "${flags[@]}" "$agent/led-test.c" -o "$out/led-test"
-gcc "${flags[@]}" -Ibuild/agent "$agent/screen-test.c" -o "$out/screen-test"
-gcc "${flags[@]}" -Ibuild/agent "$agent/fault-test.c" -o "$out/fault-test"
-gcc "${flags[@]}" "$agent/render-test.c" "$agent/render.c" "$agent/truetype.c" "$agent/demangle.c" -o "$out/render-test"
-gcc "${flags[@]}" "$agent/demangle-test.c" "$agent/demangle.c" -o "$out/demangle-test"
-gcc "${flags[@]}" "$agent/config-test.c" -o "$out/config-test"
-gcc "${flags[@]}" "$agent/truetype-test.c" "$agent/truetype.c" -o "$out/truetype-test"
-for test in server bsp led screen fault render demangle config truetype; do "$out/$test-test"; done
-```
-
-`screen-test.c` and `fault-test.c` include `screen.c`, which needs `build/agent/font_blob.h`, so run
-`scripts/build-mochapayload.sh` first. `render-test` also accepts a saved system log as its argument and
-checks it as an invalid memory access report.
+The optional IPX execution checks use Unicorn 2.1.4. Install it with `python3 -m pip install
+Unicorn==2.1.4`, then run `python3 scripts/test-ipx.py` after building the agent. `check-ipx.py` runs
+automatically for each output of `build-agent.sh`.
 
 | Test | Checks |
 |---|---|
-| `server-test.c` | The readable and writable range tables, reply frames, memory writes, thread scans and storage requests, with memory mapped at its physical address |
-| `bsp-test.c` | The fixed BSP read allowlist, the DRH reset and fan writes and the shared-buffer layout |
-| `led-test.c` | The named-attribute requests, crash LED error handling and LED previews |
-| `screen-test.c` | POWER and EJECT handling after a crash |
-| `fault-test.c` | `iosu_fault_screen` against a fake IOSU kernel: the setting off, faults in one or several threads, IOS-FS and IOS-BSP, calls of `IOS_Panic`, and a kernel that does not look as expected |
-| `render-test.c` | Crash cause classification, the log screen, and that the IOSU fault screen shows every value |
-| `demangle-test.c` | The C demangler |
-| `truetype-test.c` | Reading letters from a TrueType font, with a made-up font and damaged copies of it. Also accepts a real font as its argument |
-| `config-test.c` | Parsing `agent.cfg`, defaults without it, and the retries of `/dev/fsa` |
+| Agent tests | Server requests, network parsing, BSP, LED, crash screen, IOSU faults, config, rendering, demangling and TrueType parsing |
+| Installer tests | File transactions and installation of the built agent IPX into a temporary SD card tree |
+| Remote-control tests | Input merging, the socket server and capture behavior |
+| vWii test | The launcher request and error paths |
 
 `scripts/test-memory-target.py` is a test against a real console: it uploads `memory-target.wuhb` with
 the external `wiiload` tool, then compares agent reads with the known pattern. It needs a console and is
 not part of the host tests.
-
-## Host tests of the remote-control plugin
-
-These need the headers of WUPS and wut, so run `scripts/build-plugins.sh` first:
-
-```sh
-plugin=console/remote-control
-headers=(-Ibuild/deps/prefix/wups/include -idirafter "$DEVKITPRO/wut/include")
-gcc -std=gnu11 -O2 -Wall -Wextra "${headers[@]}" "$plugin/input-test.c" -o build/host-tests/input-test
-gcc -std=gnu99 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -Wl,--gc-sections "${headers[@]}" \
-    "$plugin/server-test.c" "$plugin/src/input.c" -pthread -o build/host-tests/remote-server-test
-build/host-tests/input-test
-build/host-tests/remote-server-test
-```
-
-`input-test.c` checks the limits of input steps and how they merge into GamePad samples.
-`server-test.c` checks the replies over a socket, and that input ends when the client disconnects. Taking
-a frame (`capture.c`) can only be tested on a console.
 
 ## Previewing the crash screen
 
@@ -263,7 +222,7 @@ bash scripts/preview-crash-screen.sh saved-syslog.txt
 The script runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host,
 and renders the crash screen for each saved system log text file into
 `build/preview/<name>-1080.png`, `-720.png` and `-480.png`. It needs `build/agent/font.bin` from
-`scripts/build-mochapayload.sh`. Like the agent, the preview parses only the last 12 KiB of the
+`scripts/build-agent.sh`. Like the agent, the preview parses only the last 12 KiB of the
 text. With `--fault` or `--panic` in place of the files, it renders the screen of a made-up IOSU
 fault or panic into `build/preview/iosu-fault-*.png` or `iosu-panic-*.png`. These are host renders,
 not captures of the console. Set `WIIU_FONT` to a copy of the console's `CafeStd.ttf` to draw with

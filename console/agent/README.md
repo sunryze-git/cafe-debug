@@ -4,18 +4,22 @@ The agent is the toolkit's code on the console's ARM processor (Starbuck). It ru
 IOS-MCP, so it keeps running when the PowerPC crashes. After a crash it draws a crash report on the TV
 and the GamePad, and the whole time it serves the [agent protocol](../../docs/protocol.md) on TCP port 7970.
 
-The MochaPayload fork installs it at every boot (`console/mochapayload/source/toolkit.cpp`, see
-[TOOLKIT.md](../mochapayload/TOOLKIT.md)): it writes the agent into the toolkit's code region, starts it as
-an IOSU thread at `run` and waits for the thread to start. The agent checks and patches MCP's panic
-calls only after reading its settings, so the boot module never waits for the SD card.
-`scripts/build-mochapayload.sh` builds the agent and embeds it in the fork
-([building.md](../../docs/building.md)).
+[Build](../../docs/building.md) with `bash scripts/build-agent.sh`. minute loads `9cafe.ipx` from
+`SD:/wiiu/ios_plugins/`. Stroopwafel calls `kern_entry` before IOSU starts and `mcp_entry` before
+MCP's main thread. Both return without waiting on a device. The separate `9smoke.ipx` only starts
+a thread that waits up to 30 seconds for the log ring and prints one line. It installs no handlers.
 
 ## Constraints
 
-- **MCP's address space.** The agent is linked by `agent.ld` at `0x05120000`, the toolkit's region of
-  `0x20000` bytes past MochaPayload's own MCP code (`TOOLKIT_TEXT_START` and `TOOLKIT_TEXT_LENGTH` in the
-  fork). The link fails if it does not fit. Code, data and the three thread stacks all live there.
+- **Plugin memory.** The ELF is position independent. The file offsets in its single load segment
+  match the virtual addresses. The kernel entry clears BSS, applies relative relocations and keeps
+  minute's next-plugin pointer intact. The build checks the entry vectors, segments, dynamic symbols
+  and each relocation. No function depends on the plugin landing within short-branch range.
+- **Firmware.** Addresses assume 5.5.x IOSU. At boot the agent checks the 0x81 dispatch slot and
+  original stub before taking private commands. If either differs, it leaves the slot alone and
+  starts no agent. Other commands still reach the original target, which stock MochaPayload
+  replaces later. Hardware writes use aligned words. Private commands require MCP and check
+  addresses and replacement instructions. Do not install alongside the old Cafe Debug RPX.
 - **No libc.** The C code is built with `-ffreestanding -fno-builtin -nostdlib -nostartfiles` and links
   nothing. Everything goes through MCP's own functions and IOSU system call stubs (`mcp.h`). GCC can still
   emit calls to helpers such as `__aeabi_idiv` for some divisions; the link then fails, so divide by
@@ -38,7 +42,9 @@ calls only after reading its settings, so the boot module never waits for the SD
 
 | File | Does |
 |---|---|
-| `agent.ld` | Links the agent at `0x05120000` and reserves its stacks: 8 KiB for the screen thread, 8 KiB for the server thread, 4 KiB for the LED thread |
+| `agent.ld`, `entry.S` | ELF layout, entry vectors and relocation |
+| `plugin.c` | Starts the screen worker (8 KiB stack) or the standalone smoke worker (4 KiB) |
+| `kernel.c`, `kernel.h` | Checked register access and kernel command dispatch |
 | `mcp.h` | MCP's functions and IOSU system call stubs used by the agent (threads, shared heap, device calls, cache maintenance, shutdown, kernel commands) |
 | `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER and EJECT after a crash. Starts the server and LED threads |
 | `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, makes `IOS_Panic` respect it, finds the threads that a fault or panic stopped in the kernel's thread table and reads their registers |
@@ -54,29 +60,28 @@ calls only after reading its settings, so the boot module never waits for the SD
 | `fsa.c`, `fsa.h` | Files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
 | `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp`, and the DRH reset and fan writes |
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
-| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash handler, crash screen, crash LED and title switch log are off, and whether the IOSU fault screen is on |
+| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash handler, crash screen and crash LED are off, and whether the IOSU fault screen is on |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |
 | `bin2h.cmake` | Turns a binary file into a C array, for the font and for embedding the agent |
 | `preview.c`, `png.py` | Host tool that renders the crash screen for saved log text (`scripts/preview-crash-screen.sh`) |
-| `*-test.c` | Host tests ([building.md](../../docs/building.md#host-tests-of-the-agent)) |
+| `*-test.c` | Host tests ([building.md](../../docs/building.md#console-host-tests)) |
 
 ## Settings
 
-The screen thread reads `/wiiu/cafe-debug/agent.cfg` from the SD card once, before it starts the server
-and LED threads ([install.md](../../docs/install.md#agent-settings)). It retries `/dev/fsa` for up to 10 s in
-case it is not up yet, and mounts the card as for file requests. A missing file, key or value leaves
-the feature at its default: on, except for `iosu_fault_screen`. The result is `config_changed`, the set of
-features that differ from their default. It is in `.bss`, so it starts as every default, as the link has no
-initialized data.
+The screen thread starts the server and LED threads before loading
+[`agent.cfg`](../../docs/install.md#agent-settings). It retries FSA and the SD volume for about
+30 seconds and checks `agent.cfg.bak` if the file is absent after an interrupted save. Missing
+settings keep their defaults. The server waits for sockets independently. Without a usable log
+ring, the screen thread sleeps and leaves the panic calls untouched.
 
 - `crash_handler = off`: leave MCP's panic calls in place and ignore PowerPC crashes. No report,
   audio reset, button handling, crash screen or LED pattern starts for those crashes. The independent
-  IOSU fault screen and title switch log still follow their own settings.
+  IOSU fault screen still follows its own setting.
 - `crash_screen = off`: the screen thread still copies and parses the crash text for the PC, silences the
   audio outputs and handles POWER and EJECT, but draws nothing.
 - `crash_led = off`: the LED thread reports state 4 (disabled) after a crash and leaves the LED alone.
   Previews before a crash still work.
-- `title_switch_log = off`: the screen thread ignores title switches.
+- `title_switch_log = off`: obsolete and ignored. The title switch overlay has been removed.
 - `iosu_fault_screen = on`: see [IOSU faults](#iosu-faults).
 
 ## Threads
@@ -89,8 +94,10 @@ compiler barriers and revision counters; there are no locks.
 The screen thread polls MCP's system log ring. When MCP logs "COS encountered unrecoverable error", the
 thread copies the text before the marker, holds the TV's I2S5 and the GamePad's I2S3 audio outputs in
 reset (otherwise both keep repeating their last few milliseconds of sound), parses the report and draws
-it. The display controllers are reached through Latte's indirect GPU register access with MochaPayload's
-kernel commands. It then increments `crash_number`, which the server and LED threads watch.
+it only if the PowerPC is held in reset. The kernel checks the reset bits again before every
+indirect display transaction and keeps the selector and data access together. It never polls GPU
+registers during a title switch. A register read during the bus reset could explain the freezes,
+but that cause is unproven. The server and LED threads watch `crash_number`.
 
 ### Turning the console off
 
@@ -125,9 +132,9 @@ the hardware to MCP.
 The request is made on a fourth thread, started for it, since MCP's functions wait without a limit for a lock and for room in
 the worker's queue.
 
-The `Restart` and `PowerOff` requests of the PC take the same way, also without a crash: the server thread sets
-`shutdown_request`, and the screen thread acts on it at its next poll. Should that thread be stuck, the server calls
-`IOS_Shutdown` after 40 seconds.
+During normal operation the server asks MCP directly. It leaves transition holds in place and
+reports a refusal to the PC. A hard shutdown is reserved for crash recovery. In recovery the server
+also has a 40-second fallback if the screen thread is stuck.
 
 `ForceRestart` skips all of this: the server thread answers and calls `IOS_Shutdown(1)` itself, so it works while
 MCP or the screen thread is stuck. IOS-FS gets no chance to write what it still holds.
@@ -147,7 +154,9 @@ Stroopwafel overwrites the first three instructions of the first three handlers,
 panic at `0x08129aa0`, with a jump to its own code (`wafel_core/source/main.c`). That prints to a debug port
 and loops forever in the kernel, before the mask is read, so a fault or panic freezes all of IOSU. The screen
 thread first puts the kernel's instructions back. It accepts only those or that jump; with anything else there,
-the setting has no effect. A panic of the kernel itself then restarts the console, as `SetPanicBehavior(1)` asks.
+the setting has no effect. The worker
+requests reset on kernel panic with `SetPanicBehavior(1)`. MCP can change that mode on later
+service transitions. Without the fault screen, Stroopwafel's own panic hook takes precedence.
 
 `IOS_Panic` (system call `0x73`, `0x08129ce0`) never reads the mask: it copies the message to the thread's kernel
 stack and calls the kernel's panic. Before it clears the mask bits, the screen thread replaces the six
@@ -156,8 +165,7 @@ the thread's context, and go on at `0x0812de58`, where the kernel handles a bad 
 the thread goes to state 6 and the mask decides. If its bit is set, the kernel panics, but with its message
 about a bad stack. These instructions too must be the kernel's own, or the setting has no effect.
 
-It then looks through the kernel's 180 thread contexts for state 6 every 50 ms, and also during a title
-switch's log screen. On the first one it:
+It then looks through the kernel's 180 thread contexts for state 6 every 50 ms. On the first one it:
 
 1. ends MCP's heartbeat thread, which would store the logs through IOS-FS about 5 s after the PowerPC stops;
 2. halts the PowerPC by clearing bits `0x210` of `HW_RSTCTRL`, the same write IOS-BSP makes for MCP, but
@@ -196,12 +204,10 @@ The server thread serves one client at a time on port 7970 and keeps answering a
 announces each new crash to the connected client. Requests that wait on the file system block only this
 thread. See [protocol.md](../../docs/protocol.md).
 
-On each title switch (a `KiPrepareTitleAsync` line in the system log), the screen thread draws the
-system log's newest lines over root's splash, on each of the TV and the GamePad that shows it, until the
-new title takes the screen. It draws only into a linear buffer that lies wholly inside root's splash
-buffers (`0x17500000..0x17a64000`), checks the display controllers every 20 ms for up to 15 s, redraws
-at most every 100 ms when there is new text, and stops at a crash so the crash screen follows. The chime
-still plays: it is root's transition audio.
+A client waiting for events has no idle deadline. A second connection can take over between
+requests once it sends a valid header. An incomplete request times out after five seconds without
+progress. SD writes receive the entire frame before opening a file. Multi-frame uploads use a
+sibling file, with verification and rollback managed by the PC client.
 
 `CpuTimes` reads the idle contexts that Cafe OS keeps in coreinit's data for each PowerPC core, three in
 a row tagged `iDlEcNtX`. The agent looks at the address they have in the coreinit it was developed
@@ -210,7 +216,8 @@ through the application-area range and writes nothing.
 
 ### LED
 
-The LED thread leaves the notification LED alone until `crash_number` changes from zero. It then
+A late BSP service gets ten open attempts. A known stopped BSP process is skipped, including
+when a preview is cancelled. The LED thread leaves the notification LED alone until `crash_number` changes from zero. It then
 alternates blue and red every 500 ms through BSP's `SMC/NotificationLED`, reading back each write before
 it counts the transition. A BSP error or a readback mismatch (`-1001`) makes one attempt to restore the
 saved original byte and stops further writes. `LedStatus` reports the state.
@@ -222,4 +229,4 @@ restores the original afterwards. A crash cancels a preview.
 ## Fonts
 
 The crash screen uses Spleen, Copyright (c) 2018-2026 Frederic Cambus, under the BSD 2-clause license.
-`scripts/build-mochapayload.sh` fetches it at a pinned revision.
+`scripts/build-agent.sh` fetches it at a pinned revision.

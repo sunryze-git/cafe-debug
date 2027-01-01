@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Run Cafe Debug's own ARM code in Unicorn with synthetic memory and IOSU stubs."""
+from pathlib import Path
+from struct import pack, unpack_from
+
+from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, UC_MODE_BIG_ENDIAN
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
+                               UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_CPU_ARM_926)
+
+OUT = Path(__file__).resolve().parents[1] / "build/agent"
+SLOT, ORIGINAL = 0x08141BF4, 0x0812CD2C
+STUBS, LOG, SLEEP = 0x050567EC, 0x0503DCF8, 0x050564E4
+ARGS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+
+
+def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
+    data = (OUT / f"{name}.ipx").read_bytes()
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM | UC_MODE_BIG_ENDIAN)
+    cpu.ctl_set_cpu_model(UC_CPU_ARM_926)
+    for address, size in ((0, 0x1000), (base, 0x40000), (0x05000000, 0x100000), (0x08100000, 0x100000),
+                          (0x0D800000, 0x1000), (0x30000000, 0x10000)):
+        cpu.mem_map(address, size)
+    cpu.mem_write(base, b"\xa5" * 0x40000)
+    cpu.mem_write(base, data)
+
+    def put(address, value):
+        cpu.mem_write(address, pack(">I", value))
+
+    def read(address):
+        return int.from_bytes(cpu.mem_read(address, 4), "big")
+
+    put(base + 0x210, 0x12345000)
+    put(SLOT, ORIGINAL if known else 0x1234)
+    put(ORIGINAL, 0xE3A00000)
+    put(ORIGINAL + 4, 0xE12FFF1E)
+    events = []
+    workers = []
+
+    def hook(uc, pc, size, _):
+        args = [uc.reg_read(r) for r in ARGS]
+        result = 0
+        if pc == STUBS:
+            worker, arg, top, length = args
+            assert base < worker < base + len(data) and arg == 0
+            assert base < top - length < top <= base + 0x40000 and top % 8 == 0
+            assert not any(uc.mem_read(top - length, length))
+            events.append("create")
+            if create_ok:
+                workers.append(worker)
+            else:
+                result = 0xFFFFFFFF
+        elif pc == STUBS + 7 * 8:
+            assert args[0] == 0
+            events.append("start")
+            result = 0 if start_ok else 0xFFFFFFFF
+        elif pc == STUBS + 2 * 8:
+            assert args[:2] == [0, 0]
+            events.append("cancel")
+        elif pc == STUBS + 0x28 * 8:
+            events.append("alloc-failed")
+        elif pc == SLEEP:
+            events.append("sleep")
+            if name == "9cafe" and events.count("sleep") == 32:
+                uc.emu_stop()
+            if name == "9smoke" and log_ready and events.count("sleep") == 3:
+                put(0x05095ECC, 0x050A0000)
+                put(0x050A0008, 0x40000)
+                put(0x050A000C, 0x050A0010)
+        elif pc == LOG:
+            assert bytes(uc.mem_read(args[0], 64)).split(b"\0", 1)[0] == b"cafe-debug: smoke MCP thread started\n"
+            events.append("log")
+        elif pc == ORIGINAL:
+            assert args == [2, 3, 4, 5]
+            events.append("stock")
+            result = 17
+        uc.reg_write(UC_ARM_REG_R0, result)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    for address in (STUBS, STUBS + 56, STUBS + 16, STUBS + 0x28 * 8, SLEEP, LOG, ORIGINAL,
+                    0x0812E778, 0x0812E78C):
+        cpu.hook_add(UC_HOOK_CODE, hook, begin=address, end=address)
+
+    def call(address, *args):
+        for reg, value in zip(ARGS, args):
+            cpu.reg_write(reg, value)
+        cpu.reg_write(UC_ARM_REG_SP, 0x3000F000)
+        cpu.reg_write(UC_ARM_REG_LR, 0x30000000)
+        cpu.emu_start(address, 0x30000000, count=500000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == 0x30000000
+        assert cpu.reg_read(UC_ARM_REG_SP) == 0x3000F000
+        return cpu.reg_read(UC_ARM_REG_R0)
+
+    call(base + 0x200)
+    assert read(base + 0x210) == 0x12345000 and read(base + 0x214) == 1
+    assert read(base + 0x218) == base and not events
+    dynamic = unpack_from(">I", data, 52 + 32 + 4)[0]
+    tags = {}
+    while read(base + dynamic):
+        tags[read(base + dynamic)] = read(base + dynamic + 4)
+        dynamic += 8
+    for offset in range(0, tags.get(18, 0), 8):
+        target = read(base + tags[17] + offset)
+        assert read(base + target) == base + unpack_from(">I", data, target)[0]
+    call(base + 0x204)
+    if not known:
+        assert read(SLOT) == 0x1234 and not events
+        return
+    if not create_ok:
+        assert events == ["create"] and not workers
+        return
+    assert events == (["create", "start"] if start_ok else ["create", "start", "cancel"])
+    if name == "9smoke":
+        assert read(SLOT) == ORIGINAL
+        if start_ok:
+            call(workers[0])
+            assert events[2:] == (["sleep"] * 3 + ["log"] if log_ready else ["sleep"] * 300)
+        return
+    if start_ok:
+        # No shared heap and no syslog. Both other workers must have started before
+        # the screen worker retries FSA and then sleeps waiting for the ring.
+        cpu.reg_write(UC_ARM_REG_LR, 0x30000000)
+        cpu.emu_start(workers[0], 0x30000000, count=500000)
+        assert events[:6] == ["create", "start"] * 3
+        assert events.count("alloc-failed") == 30 and events.count("sleep") == 32
+        assert "log" not in events
+    dispatch = read(SLOT)
+    assert base < dispatch < base + len(data)
+    assert call(dispatch, 2, 3, 4, 5) == 17 and events[-1] == "stock"
+    put(0x08173BA0, 0x08160000)
+    put(0x08160054, 1)
+    put(0, 0x12345678)
+    assert call(dispatch, 0x43444601, 0, 0, 0) == 0x12345678
+    assert call(dispatch, 0x43444601, 0x2000000, 0, 0) == 0
+    put(0x0D800194, 0x210)
+    put(0x0D800624, 0x42)
+    assert call(dispatch, 0x43444603, 0x6100, 0, 0) == 0
+    assert read(0x0D800620) == 0
+    put(0x0D800194, 0)
+    assert call(dispatch, 0x43444603, 0x6100, 0, 0) == 0x42
+    assert read(0x0D800620) == 0xC0006100
+    put(0x08160054, 2)
+    call(dispatch, 0x43444604, 0x6100, 1, 0)
+    assert read(0x0D800624) == 0x42
+
+
+for plugin in ("9smoke", "9cafe"):
+    run(plugin, 0x27F62000)
+    run(plugin, 0x27E09000, create_ok=False)
+    run(plugin, 0x27E09000, start_ok=False)
+run("9smoke", 0x27F62000, log_ready=False)
+run("9cafe", 0x27F62000, known=False)
+print("IPX startup, relocations, smoke log, stock forwarding and display guards passed")

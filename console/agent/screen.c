@@ -2,13 +2,8 @@
  * MCP's syslog ring for MCP's "COS encountered unrecoverable error", copies the text before it, and
  * for the TV (D1) and GamePad (D2) display controllers draws the screen as linear pixels into the
  * scan buffer the crashed program left them on, then switches them to linear. GPU registers go
- * through Latte's indirect access with MochaPayload's kernel commands, whose write is a 32-bit store.
- * After a crash, a press of POWER turns the console off and a press of EJECT restarts it, since Cafe OS is
- * no longer there to do it.
- * With iosu_fault_screen on, it also finds IOSU threads stopped by a fault (fault.c), halts the PowerPC and
- * shows them the same way.
- * Built for MCP's address space: big-endian ARM926, linked by agent.ld into the toolkit's code region
- * and started there by the fork's toolkit.cpp, which starts only `run`; `run` starts the server thread. */
+ * through the plugin's kernel command, only with the PowerPC held in reset. */
+#include "kernel.h"
 #include "bsp.h"
 #include "config.h"
 #include "fault.h"
@@ -16,10 +11,6 @@
 #include "mcp.h"
 #include "server.h"
 #include "led.h"
-
-#define LT_GPUINDADDR 0x0d800620
-#define LT_GPUINDDATA 0x0d800624
-#define GPU_REGISTER_SPACE 0xc0000000
 
 /* R6xx display controller registers, D1 at 0x6100 and D2 0x800 above */
 #define D2_OFFSET 0x800
@@ -38,26 +29,7 @@ enum {
 /* 32 bits per pixel, linear aligned */
 #define GRPH_CONTROL_LINEAR 0x00100002
 
-/* Active low; held in reset, the TV's (I2S5) and the GamePad's (I2S3) outputs stop replaying their last
- * 6 ms of sound. HW_RSTCTRL also holds the PowerPC's and other blocks' resets, so only bit 14 changes. */
-#define LT_RSTCTRL 0x0d8005e0
-#define RSTB_AI_I2S5 0x8
-#define HW_RSTCTRL 0x0d800194
-#define RSTB_AI_I2S3 0x4000
-/* The PowerPC's hard and soft resets. IOS-BSP clears the same two bits when MCP halts the PowerPC with
- * bspWrite("PPC", 0, "Exe", 1, 2), but may be the process that stopped. */
-#define RSTB_CPU 0x210
-
-/* MochaPayload's syslogserver.h */
-typedef struct {
-	uint32_t write_offset, read_offset, capacity;
-	char *data;
-} SyslogRing;
-#define ACTIVE_SYSLOG ((SyslogRing *volatile *) 0x05095ecc)
-
 static const char crash_marker[] = "COS encountered unrecoverable";
-/* The PowerPC kernel's line at the start of every title switch */
-static const char switch_marker[] = "KiPrepareTitleAsync";
 static const char crash_count[] = "MCP: life time number of fatal errors - ";
 static const char power_pressed[] = "MCP: Power button pressed";
 static const char eject_pressed[] = "MCP: Eject button pressed";
@@ -78,39 +50,40 @@ static const char logs_stored[] = "MCP: Finished storing current logs";
 /* More than Cafe OS ever disables power transitions */
 #define MOST_TRANSITION_HOLDS 16
 
-/* The priority and flag of the toolkit's other thread (toolkit.cpp) */
-/* Root's splash buffers, the TV's at 0x17500000 and the GamePad's at 0x178c0000, measured during a title
- * switch; the server's write table holds the same range */
-#define SPLASH_START 0x17500000
-#define SPLASH_END 0x17a64000
-/* The memory between the two, where a crash screen puts what it reads from the console's font: the PowerPC has
+/* Memory between the two splash buffers, where a crash screen puts what it reads from the console's font: the PowerPC has
  * stopped by then */
 #define SPARE_START 0x17884000
 #define SPARE_END 0x178c0000
-/* The transition screen checks the heads every 20 ms for up to 15 s and redraws at most every 100 ms */
-#define TRANSITION_STEP_US 20000
-#define TRANSITION_STEPS 750
-#define REDRAW_STEPS 5
-#define LOG_TEXT 0x1800
 #define SERVER_PRIORITY 0x78
 #define SERVER_FLAGS 1
 
+int display_register (uint32_t offset, int writing, uint32_t value)
+{
+	switch (offset & ~D2_OFFSET) {
+	case GRPH_CONTROL: return !writing || value == GRPH_CONTROL_LINEAR;
+	case GRPH_ENABLE: return !writing || value <= 1;
+	case GRPH_UPDATE: return writing && (!value || value == GRPH_UPDATE_LOCK);
+	case GRPH_PRIMARY_SURFACE_ADDRESS:
+	case GRPH_PITCH:
+	case GRPH_X_END:
+	case GRPH_Y_END: return !writing;
+	default: return 0;
+	}
+}
+
 static uint32_t gpu_read (uint32_t offset)
 {
-	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
-	return kernel_command (KERNEL_READ32, LT_GPUINDDATA, 0, 0);
+	return kernel_command (KERNEL_GPU_READ, offset, 0, 0);
 }
 
 static void gpu_write (uint32_t offset, uint32_t value)
 {
-	kernel_command (KERNEL_WRITE32, LT_GPUINDADDR, GPU_REGISTER_SPACE | offset, 0);
-	kernel_command (KERNEL_WRITE32, LT_GPUINDDATA, value, 0);
+	kernel_command (KERNEL_GPU_WRITE, offset, value, 0);
 }
 
 static void hold_in_reset (uint32_t address, uint32_t bit)
 {
-	uint32_t reset = kernel_command (KERNEL_READ32, address, 0, 0);
-	kernel_command (KERNEL_WRITE32, address, reset & ~bit, 0);
+	kernel_command (KERNEL_HOLD_RESET, address, bit, 0);
 }
 
 static void silence_audio (void)
@@ -123,12 +96,7 @@ Block block;
 volatile uint32_t crash_number;
 volatile uint32_t text_revision;
 volatile uint32_t shutdown_request;
-/* Only the screen thread uses these: the transition screen's text is done with before a crash is parsed */
-static union {
-	CrashReport report;
-	char log_text[LOG_TEXT];
-} scratch;
-uint32_t agent_ready;
+static CrashReport report;
 
 /* Reads the buffer a head shows into canvas and returns its address, or 0 when the head is off or has no
  * usable buffer */
@@ -144,11 +112,20 @@ static uint32_t head_canvas (uint32_t offset, Canvas *canvas)
 	return surface;
 }
 
-/* Shows an IOSU fault, or the PowerPC crash in scratch when fault is 0, on both displays, and stores the addresses
+/* A syslog marker alone does not establish ownership of the display or its memory. */
+static int powerpc_stopped (void)
+{
+	return !(kernel_command (KERNEL_READ32, HW_RSTCTRL, 0, 0) & RSTB_CPU);
+}
+
+/* Shows an IOSU fault, or the PowerPC crash report when fault is 0, on both displays, and stores the addresses
  * of the buffers it drew into, 0 for a display that shows none. The buffers are the program's, which are tiled
  * unless it has no graphics of its own, so the displays are black while linear pixels go into them. */
 static void show (const FaultReport *fault, uint32_t surfaces[2])
 {
+	surfaces[0] = surfaces[1] = 0;
+	if (!powerpc_stopped ())
+		return;
 	TrueType *font = (TrueType *) SPARE_START, *outlines = 0;
 	if (truetype_open_shared (font, mcp_shared_data, SHARED_DATA_SIZE))
 		outlines = font;
@@ -168,7 +145,7 @@ static void show (const FaultReport *fault, uint32_t surfaces[2])
 		if (fault)
 			draw_fault_screen (canvas, (const Font *) font_blob, outlines, fault);
 		else
-			draw_crash_screen (canvas, (const Font *) font_blob, outlines, &scratch.report);
+			draw_crash_screen (canvas, (const Font *) font_blob, outlines, &report);
 		flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
 	}
 	for (uint32_t head = 0; head < 2; head++) {
@@ -188,7 +165,7 @@ static char ring_at (const volatile SyslogRing *ring, uint32_t position)
 	return ring->data[position >= ring->capacity ? position - ring->capacity : position];
 }
 
-/* Whether text starts between from and to, ring positions with to possibly wrapped below from */
+/* Distance from the first match to the end of the interval, or zero if absent. */
 static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_t to, const char *text,
 			 uint32_t length)
 {
@@ -199,12 +176,12 @@ static int text_between (const volatile SyslogRing *ring, uint32_t from, uint32_
 		while (i < length && ring_at (ring, p + i) == text[i])
 			i++;
 		if (i == length)
-			return 1;
+			return to - p;
 	}
 	return 0;
 }
 
-/* Whether text that ends after seen appears in what was written up to now, which may cut it in two */
+/* Include matches split across polls, but only if they end after seen. */
 static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_t now, const char *text,
 			 uint32_t length)
 {
@@ -214,10 +191,8 @@ static int text_written (const volatile SyslogRing *ring, uint32_t seen, uint32_
 	return text_between (ring, from, from + back + written, text, length);
 }
 
-/* What happened since the last crash: the ring position read up to, the time waited, the first press
- * (0 for POWER, 1 for EJECT), and MCP having stored its logs */
-#define NO_PRESS 0xffffffff
-static uint32_t buttons_seen, since_crash_us, press;
+/* Ring cursor and wait for MCP to finish storing the crash logs. */
+static uint32_t buttons_seen, since_crash_us;
 static int stored;
 
 /* SMC SystemEventFlag, unless IOS-BSP is stopped and would never answer */
@@ -231,7 +206,6 @@ static void watch_buttons (uint32_t shown)
 {
 	buttons_seen = shown;
 	since_crash_us = 0;
-	press = NO_PRESS;
 	stored = 0;
 	uint8_t events;
 	read_events (&events);
@@ -239,8 +213,8 @@ static void watch_buttons (uint32_t shown)
 
 static void pressed (uint32_t reboot)
 {
-	if (press == NO_PRESS)
-		press = reboot;
+	if (!shutdown_request)
+		shutdown_request = 1 + reboot;
 }
 
 /* MCP's event poller reads SMC SystemEventFlag on every other event and logs the press, which clears
@@ -249,10 +223,10 @@ static void read_buttons (const volatile SyslogRing *ring)
 {
 	uint32_t now = ring->write_offset;
 	if (now != buttons_seen) {
-		if (text_written (ring, buttons_seen, now, power_pressed, sizeof power_pressed - 1))
-			pressed (0);
-		if (text_written (ring, buttons_seen, now, eject_pressed, sizeof eject_pressed - 1))
-			pressed (1);
+		int power = text_written (ring, buttons_seen, now, power_pressed, sizeof power_pressed - 1);
+		int eject = text_written (ring, buttons_seen, now, eject_pressed, sizeof eject_pressed - 1);
+		if (power || eject)
+			pressed (eject > power);
 		stored |= text_written (ring, buttons_seen, now, logs_stored, sizeof logs_stored - 1);
 		buttons_seen = now;
 	}
@@ -284,8 +258,13 @@ static void wait_poll (void)
 }
 
 /* Asks MCP to suspend IOSU's services and then turn the console off or restart it. Returns 0 when it will try. */
-static int request_shutdown (uint32_t reboot)
+int request_shutdown (uint32_t reboot)
 {
+	if (!crash_number || !mcp_powerpc_crashed) {
+		if (!mcp_transitions_enabled)
+			return -1;
+		return reboot ? mcp_request_restart () : mcp_request_power_off (0, MCP_FULL_POWER_OFF);
+	}
 	if (reboot)
 		return mcp_request_restart ();
 	/* Cafe OS disables transitions while a program must not be interrupted, and now cannot enable them */
@@ -341,16 +320,11 @@ static void shut_down (uint32_t reboot)
 static void poll (const volatile SyslogRing *ring)
 {
 	wait_poll ();
-	uint32_t asked = shutdown_request;
-	if (asked && !crash_number)
-		shut_down (asked - 1);
 	if (!crash_number)
 		return;
-	if (asked)
-		pressed (asked - 1);
 	read_buttons (ring);
-	if (press != NO_PRESS && (stored || since_crash_us >= STORE_WAIT_US))
-		shut_down (press);
+	if (shutdown_request && (stored || since_crash_us >= STORE_WAIT_US))
+		shut_down (shutdown_request - 1);
 }
 
 /* Copies the last text written before end. MCP zeroes the ring whenever it starts logging, so the ring's last
@@ -381,7 +355,7 @@ static uint32_t publish_text (const volatile SyslogRing *ring)
 static uint32_t show_report (const volatile SyslogRing *ring)
 {
 	uint32_t end = publish_text (ring);
-	parse_report (block.text, block.text_length, &scratch.report);
+	parse_report (block.text, block.text_length, &report);
 	if (config_enabled (CONFIG_CRASH_SCREEN)) {
 		uint32_t surfaces[2];
 		show (0, surfaces);
@@ -406,85 +380,28 @@ static void wait_for_count (const volatile SyslogRing *ring, uint32_t seen)
 	}
 }
 
-/* Whether a title switch began in what was written since seen */
-static int switch_started (const volatile SyslogRing *ring, uint32_t seen, uint32_t now)
-{
-	return text_written (ring, seen, now, switch_marker, sizeof switch_marker - 1);
-}
-
-/* The canvas of a head that shows a linear buffer lying wholly inside root's splash buffers */
-static int splash_canvas (uint32_t offset, Canvas *canvas)
-{
-	if (gpu_read (GRPH_CONTROL + offset) != GRPH_CONTROL_LINEAR)
-		return 0;
-	uint32_t surface = head_canvas (offset, canvas);
-	return surface >= SPLASH_START && surface < SPLASH_END
-	       && canvas->pitch * canvas->height * 4 <= SPLASH_END - surface;
-}
-
-/* Draws the syslog's newest lines over root's splash on each head that shows it, at most every
- * REDRAW_STEPS steps and only when something changed, until no head shows it after one did, a crash
- * or an IOSU fault starts, the PC asks to end IOSU, or TRANSITION_STEPS pass. Returns the ring position read up to, kept before a crash's marker. */
-static uint32_t show_transition (const volatile SyslogRing *ring, uint32_t seen)
-{
-	uint32_t drawn_heads = 0, drawn_at = 0, since_draw = REDRAW_STEPS;
-	for (uint32_t step = 0; step < TRANSITION_STEPS; step++, since_draw++) {
-		Canvas canvases[2];
-		uint32_t heads = splash_canvas (0, &canvases[0]) | splash_canvas (D2_OFFSET, &canvases[1]) << 1;
-		if ((drawn_heads && !heads) || shutdown_request || fault_seen ())
-			break;
-		uint32_t now = ring->write_offset;
-		if (now != seen) {
-			if (text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1))
-				break;
-			seen = now;
-		}
-		if (heads && since_draw >= REDRAW_STEPS && (heads != drawn_heads || now != drawn_at)) {
-			uint32_t length = copy_text (ring, now, scratch.log_text, LOG_TEXT);
-			for (uint32_t head = 0; head < 2; head++)
-				if (heads & (1 << head)) {
-					const Canvas *canvas = &canvases[head];
-					draw_log_screen (canvas, (const Font *) font_blob, scratch.log_text, length);
-					flush_dcache (canvas->pixels, canvas->pitch * canvas->height * 4);
-				}
-			drawn_heads = heads;
-			drawn_at = now;
-			since_draw = 0;
-		}
-		mcp_usleep (TRANSITION_STEP_US);
-	}
-	return seen;
-}
-
-extern uint32_t __bss_start[], __bss_end[];
-extern char __server_stack_start[], __server_stack_end[];
-extern char __led_stack_start[], __led_stack_end[];
-
-/* The agent's own threads, to name them after a fault */
 static int server_thread, led_thread;
 
-static void start_server (void)
+static int start_worker (int (*work) (void *), uint8_t *stack, uint32_t size)
 {
-	int thread = server_thread = create_thread (server_run, 0, __server_stack_end, __server_stack_end - __server_stack_start,
-						    SERVER_PRIORITY, SERVER_FLAGS);
-	if (thread >= 0)
-		start_thread (thread);
-}
-
-static void start_led (void)
-{
-	int thread = led_thread = create_thread (led_run, 0, __led_stack_end, __led_stack_end - __led_stack_start,
-						 SERVER_PRIORITY, SERVER_FLAGS);
-	int result = thread < 0 ? thread : start_thread (thread);
-	if (result < 0) {
-		led_last_error = result;
-		led_state = LED_FAILED;
+	int result = -1;
+	for (unsigned attempt = 0; attempt < 10; attempt++) {
+		int thread = create_thread (work, 0, stack + size, size, SERVER_PRIORITY, SERVER_FLAGS);
+		result = thread < 0 ? thread : start_thread (thread);
+		if (result >= 0)
+			return thread;
+		if (thread >= 0 && cancel_thread (thread, 0) < 0)
+			break;
+		mcp_usleep (100000);
 	}
+	return result;
 }
 
 /* Whether a head shows another buffer since show: the GPU may still finish flips the program queued */
 static int screen_replaced (const uint32_t surfaces[2])
 {
+	if (!powerpc_stopped ())
+		return 0;
 	for (uint32_t head = 0; head < 2; head++) {
 		Canvas canvas;
 		uint32_t surface = head_canvas (head * D2_OFFSET, &canvas);
@@ -560,6 +477,14 @@ static const struct {
 };
 #define PANIC_CALLS (sizeof panic_calls / sizeof panic_calls[0])
 
+int panic_word_allowed (uint32_t address, int writing, uint32_t value)
+{
+	for (uint32_t i = 0; i < PANIC_CALLS; i++)
+		if (address == panic_calls[i].address)
+			return !writing || value == panic_calls[i].patched;
+	return 0;
+}
+
 static void install_crash_handler (void)
 {
 	if (!config_enabled (CONFIG_CRASH_HANDLER))
@@ -585,18 +510,24 @@ static void install_crash_handler (void)
 
 static void watch (const volatile SyslogRing *ring, uint32_t seen);
 
-__attribute__ ((section (".text.entry"))) int run (void)
+int run (void *unused)
 {
-	for (uint32_t *word = __bss_start; word < __bss_end; word++)
-		*word = 0;
-	const volatile SyslogRing *ring = *ACTIVE_SYSLOG;
-	uint32_t seen = ring->write_offset;
-	/* Let MochaPayload continue booting while /dev/fsa comes up. */
-	agent_ready = 1;
-	flush_dcache (&agent_ready, sizeof agent_ready);
+	(void) unused;
+	static uint8_t server_stack[8192] __attribute__ ((aligned (8)));
+	static uint8_t led_stack[4096] __attribute__ ((aligned (8)));
+	server_thread = start_worker (server_run, server_stack, sizeof server_stack);
+	led_thread = start_worker (led_run, led_stack, sizeof led_stack);
+	if (led_thread < 0) {
+		led_last_error = led_thread;
+		led_state = LED_FAILED;
+	}
 	config_load ();
-	start_server ();
-	start_led ();
+	const volatile SyslogRing *ring;
+	while (!(ring = active_syslog ()))
+		mcp_usleep (POLL_US);
+	uint32_t seen = ring->write_offset;
+	mcp_printf ("cafe-debug: MCP worker threads: server %d, LED %d\n", server_thread, led_thread);
+	set_panic_behavior (1);
 	install_crash_handler ();
 	watch (ring, seen);
 	return 0;
@@ -613,12 +544,8 @@ static void watch (const volatile SyslogRing *ring, uint32_t seen)
 		if (now == seen)
 			continue;
 		int crashed = text_written (ring, seen, now, crash_marker, sizeof crash_marker - 1);
-		if (!crashed && config_enabled (CONFIG_TITLE_SWITCH_LOG) && switch_started (ring, seen, now)) {
-			seen = show_transition (ring, now);
-			continue;
-		}
 		seen = now;
-		if (!crashed || !config_enabled (CONFIG_CRASH_HANDLER))
+		if (!crashed || !config_enabled (CONFIG_CRASH_HANDLER) || (!mcp_powerpc_crashed && !powerpc_stopped ()))
 			continue;
 		silence_audio ();
 		mcp_usleep (SETTLE_US);

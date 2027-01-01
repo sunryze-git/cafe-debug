@@ -40,7 +40,7 @@ Numbers can be decimal or `0x` hex. `cafe-debug help` prints the usage.
 | [`led`](#led) | Crash LED status |
 | [`restart`](#restart) | Restart the console |
 
-If a command fails with "this agent needs an updated toolkit MochaPayload", the agent on the console
+If a command fails with "update the Cafe Debug agent", the agent on the console
 is too old. [Update it](install.md#updating-the-agent).
 
 ### info
@@ -211,7 +211,7 @@ and `pull` work on other storage roots too ([protocol.md](protocol.md#storage)).
   not reported.
 
 `put`, `rm`, `mv` and `mkdir` work only below `/vol/external01`; the other roots are read-only. `put`
-replaces an existing file and reads it back to check it. `rm` removes a file or an empty folder, `mv`
+reads the staged upload back before replacing an existing file. `rm` removes a file or an empty folder, `mv`
 fails if the target exists, and `mkdir` needs the parent to exist. Older agents fail with "the
 console's agent is too old for SD writes. Update it".
 

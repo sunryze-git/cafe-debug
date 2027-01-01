@@ -57,7 +57,7 @@ jobs:
       - run: pipx install clang-format==21.1.8
       - name: Check C and C++ formatting
         run: |
-          git ls-files 'console/*.c' 'console/*.h' 'console/*.cpp' ':!console/mochapayload' \
+          git ls-files 'console/*.c' 'console/*.h' 'console/*.cpp' \
             | xargs clang-format --dry-run --Werror
 
   console:

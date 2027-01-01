@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print a stable SHA-256 fingerprint for the agent and Mocha payload sources."""
+"""Print a stable SHA-256 fingerprint for the Stroopwafel agent sources."""
 
 import hashlib
 import os
@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_DIRS = ("console/agent", "console/mochapayload")
+SOURCE_DIRS = ("console/agent",)
 GENERATED_DIRS = {".git", "build", "__pycache__"}
 
 

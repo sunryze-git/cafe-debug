@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds every console artifact into build/: the agent update package with 00_mocha.rpx,
+# Builds every console artifact into build/: the agent update package with 9cafe.ipx,
 # agent-installer.wuhb, vwii-launch.wuhb and the plugins cpu-flusher.wps and remote-control.wps. CA_BUNDLE is the PEM file of root
 # certificates the installer trusts, by default the system's.
 set -euo pipefail
@@ -28,11 +28,11 @@ cmake --build "$root/build/vwii-launch"
 
 bash "$root/scripts/build-plugins.sh"
 
-for output in mochapayload/00_mocha.rpx agent-update/toolkit-install.wuhb agent-update/manifest.json \
+for output in agent/9cafe.ipx agent/9smoke.ipx agent-update/toolkit-install.wuhb agent-update/manifest.json \
     agent-installer/agent-installer.wuhb vwii-launch/vwii-launch.wuhb cpu-flusher/cpu-flusher.wps \
     remote-control/remote-control.wps; do
     require "$root/build/$output"
 done
-sha256sum "$root/build/mochapayload/00_mocha.rpx" "$root/build/agent-update/toolkit-install.wuhb" \
+sha256sum "$root/build/agent/9cafe.ipx" "$root/build/agent/9smoke.ipx" "$root/build/agent-update/toolkit-install.wuhb" \
     "$root/build/agent-installer/agent-installer.wuhb" "$root/build/vwii-launch/vwii-launch.wuhb" "$root/build/cpu-flusher/cpu-flusher.wps" \
     "$root/build/remote-control/remote-control.wps"

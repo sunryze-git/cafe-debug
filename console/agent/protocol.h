@@ -98,6 +98,7 @@ enum {
 	ERROR_UNKNOWN_TYPE = 1,
 	ERROR_BAD_LENGTH = 2,
 	ERROR_BAD_HEADER = 3,
+	ERROR_POWER_REFUSED = 4,
 };
 
 static inline uint32_t get_u16 (const uint8_t *bytes)

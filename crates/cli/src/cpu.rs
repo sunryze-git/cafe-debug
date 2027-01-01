@@ -11,7 +11,7 @@ pub fn run(client: &mut Client, seconds: u32) -> Result<(), String> {
     for step in 0..=seconds {
         let times = client.cpu_times().map_err(|error| match error {
             protocol::Error::Agent(ErrorCode::UnknownType) => {
-                "cpu: this agent needs an updated toolkit MochaPayload".to_string()
+                "cpu: update the Cafe Debug agent".to_string()
             }
             error => format!("cpu: {error}"),
         })?;

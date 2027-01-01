@@ -10,9 +10,7 @@ Cafe Debug is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
-Third-party components keep their own licenses. In particular, the files that
-come from MochaPayload under console/mochapayload keep the terms they have
-upstream. THIRD_PARTY_NOTICES.md lists every component shipped in the release
+Third-party components keep their own licenses. THIRD_PARTY_NOTICES.md lists every component shipped in the release
 assets and the terms under which each binary is conveyed. Some binaries combine
 Cafe Debug with code that is only compatible with version 3 of the GNU General
 Public License, and are conveyed under that version, which the "or (at your

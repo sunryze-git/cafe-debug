@@ -37,7 +37,7 @@ static uint32_t free_count;
 static uint32_t close_count;
 static uint32_t phase_count;
 static uint32_t read_count;
-static int open_status;
+static int open_status, late_opens, bsp_stopped, stop_on_sleep;
 static int read_status;
 static int fail_read_at;
 static int mismatch_read_at;
@@ -72,6 +72,11 @@ int led_test_open (const char *path, int mode)
 {
 	assert (strcmp (path, "/dev/bsp") == 0);
 	assert (mode == 0);
+	assert (!bsp_stopped);
+	if (late_opens) {
+		late_opens--;
+		return -9;
+	}
 	return open_status;
 }
 
@@ -128,6 +133,11 @@ int led_test_ioctl (int device, uint32_t command, const void *input, uint32_t in
 /* The LED thread checks the screen thread before each of its sleeps */
 static int screen_checked;
 
+FaultScan fault_scan (void)
+{
+	return (FaultScan) { .processes = bsp_stopped ? 1 << PID_BSP : 0 };
+}
+
 void fault_check_screen_thread (void)
 {
 	screen_checked = 1;
@@ -137,6 +147,8 @@ void led_test_usleep (uint32_t duration)
 {
 	assert (screen_checked || duration == STATUS_RETRY_US);
 	screen_checked = 0;
+	if (duration == 100000)
+		return;
 	if (finish_publication && duration == STATUS_RETRY_US) {
 		finish_publication = 0;
 		pulse_revision++;
@@ -155,8 +167,10 @@ void led_test_usleep (uint32_t duration)
 		assert (led_pulse_restore (pulse_status.ticket + 1) == LED_PULSE_INVALID);
 		pulse_sleeps++;
 		pulse_sleep_us += duration;
-		if (pulse_sleeps == crash_after_pulse_sleep)
+		if (pulse_sleeps == crash_after_pulse_sleep) {
 			crash_number = 1;
+			bsp_stopped = stop_on_sleep;
+		}
 		if (pulse_sleeps == restore_after_pulse_sleep)
 			assert (led_pulse_restore (pulse_status.ticket) == 0);
 		return;
@@ -174,7 +188,7 @@ static void reset (void)
 	memset (registers, 0, sizeof registers);
 	memset (writes, 0, sizeof writes);
 	write_count = alloc_count = free_count = close_count = phase_count = read_count = 0;
-	open_status = 0;
+	open_status = late_opens = bsp_stopped = stop_on_sleep = 0;
 	read_status = fail_read_at = mismatch_read_at = fail_write_at = fail_restore = in_crash_test = 0;
 	in_manual_test = fail_allocation = crash_on_read = finish_publication = 0;
 	pulse_sleeps = pulse_sleep_us = crash_after_pulse_sleep = 0;
@@ -424,6 +438,28 @@ static void manual_checks (void)
 
 int main (void)
 {
+	reset ();
+	crash_number = bsp_stopped = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (led_state == LED_FAILED && !alloc_count && !write_count);
+
+	reset ();
+	uint32_t ticket;
+	assert (led_pulse (LED_BLUE, 1000, &ticket) == 0);
+	in_manual_test = stop_on_sleep = crash_after_pulse_sleep = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (led_state == LED_FAILED && write_count == 1 && !close_count && alloc_count == free_count);
+
+	reset ();
+	late_opens = 2;
+	fail_write_at = 2;
+	crash_number = 1;
+	if (setjmp (stopped) == 0)
+		led_run (0);
+	assert (!late_opens && led_transitions == 1 && alloc_count == free_count);
+
 	reset ();
 	registers[0x44] = 0xa5;
 	Led led = { -1, 0 };

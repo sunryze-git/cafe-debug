@@ -1,7 +1,4 @@
-/* Installs the agent from the latest stable Cafe Debug release on GitHub: downloads the release's
- * 00_mocha.rpx, checks it against the release's SHA256SUMS, backs up the SD card's module, writes the
- * new one and restarts the console. */
-#include <errno.h>
+/* Download the latest release IPX, check SHA256SUMS and install on SD only. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,9 +20,9 @@
 #include <whb/sdcard.h>
 
 #include "ca_blob.h"
+#include "../installer-common/agent-install.h"
 
-#define MODULE_SUFFIX "-00_mocha.rpx"
-#define MODULE_PATH "/wiiu/environments/aroma/modules/setup/00_mocha.rpx"
+#define MODULE_SUFFIX "-9cafe.ipx"
 #define MAX_JSON (512 * 1024)
 #define MAX_MODULE (2 * 1024 * 1024)
 #define HASH_SIZE 32
@@ -108,11 +105,19 @@ static int fetch (const char *url, size_t limit, Buffer *buffer)
 static const char *string_field (const char *from, const char *key, char *out, size_t size)
 {
 	char pattern[64];
-	snprintf (pattern, sizeof pattern, "\"%s\":\"", key);
+	snprintf (pattern, sizeof pattern, "\"%s\"", key);
 	const char *at = strstr (from, pattern);
 	if (!at)
 		return NULL;
 	at += strlen (pattern);
+	while (*at == ' ' || *at == '\t' || *at == '\r' || *at == '\n')
+		++at;
+	if (*at++ != ':')
+		return NULL;
+	while (*at == ' ' || *at == '\t' || *at == '\r' || *at == '\n')
+		++at;
+	if (*at++ != '"')
+		return NULL;
 	const char *end = strchr (at, '"');
 	if (!end || (size_t) (end - at) >= size)
 		return NULL;
@@ -136,7 +141,10 @@ static int parse_release (const char *json, Release *release)
 	for (const char *at = json; (at = string_field (at, "browser_download_url", url, sizeof url));) {
 		if (ends_with (url, MODULE_SUFFIX)) {
 			strcpy (release->module_url, url);
-			strncpy (release->module_name, strrchr (url, '/') + 1, sizeof release->module_name - 1);
+			const char *base = strrchr (url, '/');
+			if (!base || strlen (base + 1) >= sizeof release->module_name)
+				return 0;
+			strcpy (release->module_name, base + 1);
 		} else if (ends_with (url, "/SHA256SUMS"))
 			strcpy (release->sums_url, url);
 	}
@@ -168,65 +176,6 @@ static int expected_hash (const char *sums, const char *name, uint8_t hash[HASH_
 	return 0;
 }
 
-static void sha256 (const Buffer *buffer, uint8_t hash[HASH_SIZE])
-{
-	mbedtls_sha256_ret (buffer->data, buffer->length, hash, 0);
-}
-
-static int read_file (const char *path, Buffer *buffer)
-{
-	*buffer = (Buffer) { .limit = MAX_MODULE };
-	FILE *file = fopen (path, "rb");
-	if (!file)
-		return 0;
-	uint8_t chunk[0x4000];
-	size_t got;
-	int ok = 1;
-	while (ok && (got = fread (chunk, 1, sizeof chunk, file)) > 0)
-		ok = append ((char *) chunk, 1, got, buffer) == got;
-	ok = ok && !ferror (file);
-	if (fclose (file) != 0 || !ok) {
-		free (buffer->data);
-		buffer->data = NULL;
-		return 0;
-	}
-	return 1;
-}
-
-static int write_file (const char *path, const Buffer *buffer)
-{
-	FILE *file = fopen (path, "wb");
-	if (!file)
-		return 0;
-	int ok = fwrite (buffer->data, 1, buffer->length, file) == buffer->length;
-	return fclose (file) == 0 && ok;
-}
-
-/* Writes BUFFER to PATH and reads it back */
-static int write_verified (const char *path, const Buffer *buffer)
-{
-	Buffer back;
-	int ok = write_file (path, buffer) && read_file (path, &back);
-	ok = ok && back.length == buffer->length && memcmp (back.data, buffer->data, back.length) == 0;
-	if (ok)
-		free (back.data);
-	return ok;
-}
-
-static int exists (const char *path)
-{
-	struct stat info;
-	return stat (path, &info) == 0 || errno != ENOENT;
-}
-
-static int is_elf (const Buffer *buffer)
-{
-	return buffer->length >= 4 && memcmp (buffer->data, "\x7f"
-							    "ELF",
-					      4)
-					      == 0;
-}
-
 /* Waits for A (1) or B or HOME (0) */
 static int confirm (void)
 {
@@ -244,51 +193,6 @@ static int confirm (void)
 	return 0;
 }
 
-/* Replaces the module at TARGET with REPLACEMENT after backing up CURRENT */
-static int install (const char *target, const Buffer *current, const Buffer *replacement)
-{
-	uint8_t hash[HASH_SIZE];
-	sha256 (current, hash);
-	char backup[256], temporary[256]; /* room for TARGET, at most 200 bytes, and a suffix */
-	snprintf (backup, sizeof backup, "%s.%02x%02x%02x%02x.bak", target, hash[0], hash[1], hash[2], hash[3]);
-	snprintf (temporary, sizeof temporary, "%s.new", target);
-
-	if (exists (backup)) {
-		Buffer prior;
-		int same = read_file (backup, &prior) && prior.length == current->length
-			   && memcmp (prior.data, current->data, prior.length) == 0;
-		free (prior.data);
-		if (!same) {
-			say ("A different backup already exists at %s; not replacing it.", backup);
-			return 0;
-		}
-	} else if (!write_verified (backup, current)) {
-		say ("Could not write the backup %s.", backup);
-		return 0;
-	}
-	say ("Backed up the current module to %s", strrchr (backup, '/') + 1);
-
-	if (!write_verified (temporary, replacement)) {
-		remove (temporary);
-		say ("Could not write the new module. The installed one is unchanged.");
-		return 0;
-	}
-	/* rename () is not guaranteed to replace an existing file here, so the old one goes first; the backup covers the gap */
-	if (remove (target) != 0 || rename (temporary, target) != 0) {
-		say ("Could not move the new module into place; restoring the backup.");
-		if (!write_verified (target, current))
-			say ("Restoring failed. Copy %s back to 00_mocha.rpx by hand.", strrchr (backup, '/') + 1);
-		return 0;
-	}
-	Buffer check;
-	int ok = read_file (target, &check) && check.length == replacement->length
-		 && memcmp (check.data, replacement->data, check.length) == 0;
-	free (check.data);
-	if (!ok)
-		say ("The installed module does not read back correctly. Copy %s back by hand.", strrchr (backup, '/') + 1);
-	return ok;
-}
-
 /* Returns 1 when the console should restart */
 static int run (void)
 {
@@ -298,64 +202,70 @@ static int run (void)
 		say ("Could not mount the SD card.");
 		return 0;
 	}
-	char target[200];
-	snprintf (target, sizeof target, "%s" MODULE_PATH, WHBGetSdCardMountPath ());
-	Buffer current;
-	if (!read_file (target, &current) || !is_elf (&current)) {
-		say ("No readable 00_mocha.rpx on the SD card. Is Aroma installed?");
-		free (current.data);
-		return 0;
+	int ok = 0;
+	AgentTarget target = { 0 };
+	const char *error = prepare_target (WHBGetSdCardMountPath (), &target);
+	if (error) {
+		say ("%s", error);
+		goto done;
 	}
 
 	say ("Looking up the latest release...");
-	Buffer json, sums;
+	Buffer json = { 0 }, sums = { 0 }, module = { 0 };
 	Release release;
 	if (!fetch (RELEASE_API, MAX_JSON, &json))
-		return 0;
+		goto release_done;
 	int found = parse_release ((char *) json.data, &release);
 	free (json.data);
+	json.data = NULL;
 	if (!found) {
 		say ("The latest release has no %s or SHA256SUMS.", MODULE_SUFFIX + 1);
-		return 0;
+		goto release_done;
 	}
 	uint8_t expected[HASH_SIZE], actual[HASH_SIZE];
 	if (!fetch (release.sums_url, 64 * 1024, &sums))
-		return 0;
+		goto release_done;
 	found = expected_hash ((char *) sums.data, release.module_name, expected);
 	free (sums.data);
+	sums.data = NULL;
 	if (!found) {
 		say ("SHA256SUMS does not list %s.", release.module_name);
-		return 0;
+		goto release_done;
 	}
-
-	sha256 (&current, actual);
-	if (memcmp (actual, expected, HASH_SIZE) == 0) {
+	if (target.previous && !memcmp (target.hash, expected, HASH_SIZE)) {
 		say ("The agent from %s is already installed.", release.tag);
-		return 0;
+		goto release_done;
 	}
 	say ("Latest release: %s", release.tag);
-	say ("");
 	say ("Press A to install it and restart the console, or B to cancel.");
 	if (!confirm ()) {
 		say ("Cancelled.");
-		return 0;
+		goto release_done;
 	}
-
 	say ("Downloading %s...", release.module_name);
-	Buffer module;
 	if (!fetch (release.module_url, MAX_MODULE, &module))
-		return 0;
-	sha256 (&module, actual);
-	int ok = memcmp (actual, expected, HASH_SIZE) == 0 && is_elf (&module);
-	if (!ok)
+		goto release_done;
+	if (mbedtls_sha256_ret (module.data, module.length, actual, 0) || memcmp (actual, expected, HASH_SIZE)) {
 		say ("The download does not match SHA256SUMS. Nothing was changed.");
-	ok = ok && install (target, &current, &module);
-	free (module.data);
-	free (current.data);
-	if (!WHBUnmountSdCard ())
-		ok = 0;
+		goto release_done;
+	}
+	ok = install_agent (&target, module.data, module.length);
+	if (!ok)
+		say ("Install failed. Check 9cafe.ipx and its backup on a PC.");
+	if (ok == 2)
+		say ("The previous plugin remains at 9cafe.ipx.rollback.");
 	if (ok)
 		say ("Installed %s. Restarting...", release.tag);
+release_done:
+	free (json.data);
+	free (sums.data);
+	free (module.data);
+done:
+	free (target.previous);
+	if (!WHBUnmountSdCard ()) {
+		say ("Could not unmount the SD card.");
+		ok = 0;
+	}
 	return ok;
 }
 

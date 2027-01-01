@@ -8,10 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- The desktop app's **Settings** page saves the crash handler, crash screen, crash LED and verbose
-  loading screen choices on the console's SD card. They take effect on the next boot.
+- `9smoke.ipx` starts an MCP thread and writes one log line so you can check plugin loading
+  before installing the full agent.
+- The desktop app's **Settings** page saves the crash handler, crash screen and crash LED
+  choices on the console's SD card. They take effect on the next boot.
 - `crash_handler = off` in `wiiu/cafe-debug/agent.cfg` leaves PowerPC crashes to the console.
-  The agent still serves the PC and can show the log during title switches.
+  The agent still serves the PC.
 - MCP tools that let an agent see and use the running program: `screenshot` returns the TV or GamePad image,
   and `press_buttons`, `move_stick`, `touch` and `input_sequence` send GamePad input. They need the new
   optional `remote-control` Aroma plugin, which is off until it is turned on in Aroma's plugin menu.
@@ -21,8 +23,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Force restart** in the desktop app and `cafe-debug restart --force` reset the console at once,
   without waiting for MCP (`ForceRestart` request). Writes to storage that have not finished are lost.
 
+### Changed
+
+- Cafe Debug now starts from `SD:/wiiu/ios_plugins/9cafe.ipx` at boot. It requires Stroopwafel.
+  Restore stock Aroma on a PC before migrating from the old `00_mocha.rpx`. Both installers
+  check the stock module before installing the IPX. Without Stroopwafel, stay on v0.5.0.
+- Removed the title switch log and its setting. Reading display registers during a GPU reset
+  may have frozen the console. Crash screens now check that the PowerPC is stopped before drawing.
+
 ### Fixed
 
+- The agent installer checks the boot files again after downloading the update, in case
+  the stock module or the set of plugins changed while waiting for confirmation.
+- If another writer changes a plugin during installation, the installer now preserves the
+  displaced file and stops. A failed final read leaves the unverified copy for recovery.
+- After a crash, POWER and EJECT pressed within one poll now follow the order in the
+  system log. The agent refuses a conflicting PC request once a button has been selected.
+- If Wii Mode cannot start, the launcher now asks to return to the Wii U Menu.
+- The LED worker retries a late BSP service and skips LED requests when the IOSU
+  fault monitor has seen BSP stop, so it can keep checking the screen thread.
+- The agent receives a complete write request before opening a file. Settings saves now
+  stage the replacement and recover the previous settings after an interrupted rename.
+  The CLI and desktop app verify uploads on the card before replacing existing files.
+- A PC that vanished without closing its socket no longer blocks reconnects. The agent
+  still lets an idle client wait for crash events and drops a stalled partial request after five seconds.
+- The agent can close sockets even when the shared heap is full. Opening the socket
+  service with handle zero now works.
+- A screenshot that the graphics thread has started can no longer keep the remote control
+  server waiting indefinitely as a program exits.
+- The optional Aroma plugin installer stops on a read error. It stages and checks the new
+  file before moving the old one and keeps a verified backup for recovery.
+- Restart and Power off now report a refusal from a running console. They leave active
+  programs’ power holds in place and only force shutdown during crash recovery.
 - The crash screen now shows the source of an `OSPanic` even when the previous log entry ran
   straight into the panic's timestamp, as happened on a Wii U Menu assertion.
 - Crash reports no longer use nearby system messages such as `ProcUI:` as the panic message.

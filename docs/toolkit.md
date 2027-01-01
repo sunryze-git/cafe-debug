@@ -35,7 +35,8 @@ The Dashboard shows the connection, the agent's version and crash count, and whe
 The console controls are **Reset console**, **Force restart**, **Power off**, **Start Wii Mode** and **Update agent**. Each one
 asks you to confirm first. Reset and Power off let IOSU finish writing to storage, but do not ask the
 running program to save. Force restart resets the console at once, so writes to storage that have not
-finished are lost. See [install.md](install.md#updating-the-agent) for how agent updates work.
+finished are lost. The current SD agent port requires Stroopwafel and 5.5.x firmware. See
+[install.md](install.md#updating-the-agent) for update and recovery steps.
 
 ## Launch
 
@@ -93,9 +94,9 @@ Addresses are physical IOSU addresses. `cafe-debug regions` lists what's readabl
 
 Browse the SD card, internal storage, USB and system storage, and download files. On the SD card you
 can also upload files, create folders, and rename or delete entries; the other locations are
-read-only. Delete asks first and removes a file or an empty folder. Cancelling an upload leaves the
-part already written on the card. Older agents answer that they are too old; update them from
-Dashboard.
+read-only. Delete asks first and removes a file or an empty folder. Uploads are checked on the card before they replace an existing file.
+Cancellation or disconnect can leave a sibling file named `.cafe-debug-upload-*.tmp`. If the
+connection drops during replacement, the previous file may have the matching `.bak` name.
 
 ## History
 
@@ -117,12 +118,11 @@ animations on or off, and pick the folders for run results.
 Settings also opens before you connect: click **Settings** on the console picker, or press Ctrl+,.
 **Back** or Esc returns to the picker.
 
-When connected, **Agent** lets you turn the crash handler, crash screen, crash LED and verbose
-loading screens on or off. Each switch saves to [`agent.cfg` on the SD card](install.md#agent-settings).
-Restart the console to apply changes. Turning off the handler keeps the crash screen choice for later.
-Older agents ignore `crash_handler`, so update the agent from Dashboard before using that switch.
-An interrupted SD write can leave an incomplete file. If a save fails, reload the settings and
-check any entries you added by hand.
+When connected, **Agent** lets you change the crash handler, crash screen, crash LED and IOSU fault
+screen. Each switch saves to [`agent.cfg` on the SD card](install.md#agent-settings). Restart the
+console to apply changes. Turning off the handler keeps the crash screen choice for later. This
+agent ignores the old `title_switch_log` setting. If a save fails, reload the settings and inspect
+the config and its `.new` and `.bak` recovery files on the SD card before editing by hand.
 
 The app uses the Geist font and generated tones. If you have the console's own font (`CafeStd.ttf`)
 or menu sounds (`SE_CMN_*.wav`, `SE_MEN_*.wav`), **Import font and sounds** uses them instead. Nothing

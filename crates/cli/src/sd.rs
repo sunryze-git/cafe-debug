@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Seek, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 
 use protocol::{
@@ -293,7 +293,22 @@ pub fn put(client: &mut Client, local: &Path, remote: &str) -> Result<(), String
         .len();
     let size =
         u32::try_from(size).map_err(|_| format!("{}: larger than 4 GiB", local.display()))?;
-    let what = format!("put {remote}");
+    let upload = protocol::SdUpload::begin(client, remote)?;
+    put_to_path(client, &mut input, size, upload.temporary(), remote)?;
+    upload.verify(client, &mut input, size, || false)?;
+    upload.commit(client)?;
+    eprintln!("wrote {size} bytes to {remote}");
+    Ok(())
+}
+
+fn put_to_path(
+    client: &mut Client,
+    input: &mut File,
+    size: u32,
+    remote: &str,
+    display_remote: &str,
+) -> Result<(), String> {
+    let what = format!("put {display_remote}");
     let mut buffer = vec![0; MAX_SD_WRITE as usize];
     let mut offset = 0u32;
     loop {
@@ -301,7 +316,7 @@ pub fn put(client: &mut Client, local: &Path, remote: &str) -> Result<(), String
         let chunk = &mut buffer[..length as usize];
         input
             .read_exact(chunk)
-            .map_err(|error| format!("{}: {error}", local.display()))?;
+            .map_err(|error| format!("{display_remote}: {error}"))?;
         match client
             .write_sd(remote, offset, chunk)
             .map_err(|error| write_error(&what, error))?
@@ -323,56 +338,7 @@ pub fn put(client: &mut Client, local: &Path, remote: &str) -> Result<(), String
             break;
         }
     }
-    verify(client, remote, &mut input, size)?;
-    eprintln!("wrote {size} bytes to {remote}");
     Ok(())
-}
-
-/// Reads the uploaded file back and compares it with the local file
-fn verify(client: &mut Client, remote: &str, input: &mut File, size: u32) -> Result<(), String> {
-    input
-        .rewind()
-        .map_err(|error| format!("rewind local file: {error}"))?;
-    let mut expected = vec![0; MAX_READ as usize];
-    let mut offset = 0u32;
-    loop {
-        let length = (size - offset).min(MAX_READ);
-        let expected = &mut expected[..length as usize];
-        input
-            .read_exact(expected)
-            .map_err(|error| format!("read local file: {error}"))?;
-        match client
-            .read_sd(remote, offset, length)
-            .map_err(|error| format!("verify {remote}: {error}"))?
-        {
-            SdRead::Data {
-                size: remote_size,
-                bytes,
-            } if remote_size == size && bytes == expected => {}
-            SdRead::Data {
-                size: remote_size, ..
-            } if remote_size != size => {
-                return Err(format!(
-                    "verify {remote}: the file on the console is {remote_size} bytes, not {size}"
-                ));
-            }
-            SdRead::Data { .. } => {
-                return Err(format!(
-                    "verify {remote}: the file on the console differs from the local file in the {length} bytes at offset {offset:#x}"
-                ));
-            }
-            SdRead::Refused => return Err(format!("the agent refused SD path `{remote}`")),
-            SdRead::Failed(status) => {
-                return Err(format!(
-                    "verify {remote}: the console file system returned {status:#010x}"
-                ));
-            }
-        }
-        offset += length;
-        if offset == size {
-            return Ok(());
-        }
-    }
 }
 
 pub fn remove(client: &mut Client, path: &str) -> Result<(), String> {

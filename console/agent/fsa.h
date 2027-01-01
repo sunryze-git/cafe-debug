@@ -12,6 +12,7 @@
 #define FSA_STAT_TIME_SIZE 8
 #define FSA_FLAG_DIRECTORY 0x80000000u
 /* IOSU FSA status returned by ReadDir after the final entry. */
+#define FSA_NOT_FOUND (-0x30017)
 #define FSA_STATUS_END_OF_DIRECTORY (-0x30004)
 
 typedef struct {

@@ -2,10 +2,10 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-build_script=$root/scripts/build-mochapayload.sh
+build_script=$root/scripts/build-agent.sh
 fingerprint_script=$root/scripts/agent-build-id.py
 agent_work=$root/build/agent
-module_file=$root/build/mochapayload/00_mocha.rpx
+module_file=$root/build/agent/9cafe.ipx
 package_build=$root/build/agent-update/installer-build
 package_dir=$root/build/agent-update
 
@@ -18,12 +18,11 @@ if [[ "$build_id" != "$recorded_id" ]]; then
     exit 1
 fi
 if [[ ! -s "$module_file" ]]; then
-    echo "Mocha RPX was not produced: $module_file" >&2
+    echo "Agent IPX was not produced: $module_file" >&2
     exit 1
 fi
 
 powerpc-eabi-cmake -S "$root/console/toolkit-maintenance" -B "$package_build" -G Ninja \
-    -DLIBMOCHA_DIR="$root/build/deps/libmocha" \
     -DMODULE_FILE="$module_file" \
     -DTOOLKIT_INSTALL_BUILD_ID="$build_id"
 cmake --build "$package_build" --target toolkit-install_wuhb
@@ -35,7 +34,7 @@ if [[ ! -s "$installer" ]]; then
 fi
 
 mkdir -p "$package_dir"
-cp "$installer" "$package_dir/toolkit-install.wuhb"
+install -m 644 "$installer" "$package_dir/toolkit-install.wuhb"
 python3 -I - "$fingerprint_script" "$agent_work/build-id.txt" "$module_file" \
     "$package_dir/toolkit-install.wuhb" "$package_dir/manifest.json" <<'PY'
 import hashlib
@@ -56,10 +55,10 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 manifest = {
-    "schema": 1,
+    "schema": 2,
     "build_id": build_id,
     "installer_sha256": sha256(installer_file),
-    "module_sha256": sha256(module_file),
+    "plugin_sha256": sha256(module_file),
 }
 manifest_file.write_text(json.dumps(manifest, indent=2) + "\n", encoding="ascii")
 PY

@@ -11,8 +11,6 @@ enum {
 	CONFIG_CRASH_SCREEN = 1,
 	/* Alternate the notification LED blue and red after a crash */
 	CONFIG_CRASH_LED = 2,
-	/* Draw the system log over root's splash during title switches */
-	CONFIG_TITLE_SWITCH_LOG = 4,
 	/* Keep IOSU running after a fault or panic in one of its processes and draw it on the TV and the GamePad */
 	CONFIG_IOSU_FAULT_SCREEN = 8,
 	/* Keep IOSU running and capture the report after a PowerPC crash */
@@ -22,7 +20,7 @@ enum {
 /* Every other feature is on by default */
 #define CONFIG_OFF_BY_DEFAULT CONFIG_IOSU_FAULT_SCREEN
 
-/* The features set against their default. It lives in .bss, which run() zeroes, so all start at it. */
+/* The features set against their default. It lives in .bss, which the kernel entry zeroes, so all start at it. */
 extern volatile uint32_t config_changed;
 
 static inline int config_enabled (uint32_t feature)

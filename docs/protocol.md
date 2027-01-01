@@ -4,6 +4,10 @@ The IOSU agent listens on TCP port 7970 of the console and serves one client at 
 of the protocol is `crates/protocol` (`frame.rs`, `message.rs`, `client.rs`); the agent side is
 `console/agent/protocol.h` and `console/agent/server.c`. This page describes protocol version 1.
 
+An idle connection may wait indefinitely for events. A new connection takes its place only
+after sending a valid frame header while the old client is between requests. An incomplete
+request times out after five seconds without progress.
+
 The console's log output does not use this connection. The PC sends a beacon to UDP 4445 of the
 console, the console connects back to TCP 7965 with its system log, and programs send their own log to
 UDP 4405 on the PC (see [install.md](install.md#ports)).
@@ -34,7 +38,7 @@ length followed by that many bytes, with no terminator.
 | `0x01` Hello | none | `0x81` | `u16` protocol version, `u16` 0, then the agent's name in ASCII |
 | `0x02` ReadMemory | `u32` address, `u32` length (at most `0x10000`) | `0x82` | `u32` status (0 read, 1 refused), then on status 0 exactly `length` bytes |
 | `0x03` CrashReport | none | `0x83` | `u32` crash number since the agent started (0: none yet), then the system log text the agent saved for it (at most 12 KiB) |
-| `0x04` Restart | none | `0x84` | none. The agent then closes the connection and restarts the console: MCP suspends IOSU's services first, and `IOS_Shutdown(1)` ends it if that has not worked after 15 seconds |
+| `0x04` Restart | none | `0x84` | none. MCP accepted a clean restart. Only crash recovery can force a restart if MCP fails |
 | `0x05` ListSystemLogs | none | `0x85` | `u32` status, `u32` count, then per file: `u32` size, the 8-byte created and 8-byte modified words of the directory entry, and the name. At most 256 files |
 | `0x06` ReadSystemLog | `u32` offset, `u32` length (at most `0x10000`), name | `0x86` | `u32` status, then on status 0 the bytes read, fewer than asked at the end of the file |
 | `0x07` MemoryRegions | none | `0x87` | `u32` count, then per range: `u32` start, `u32` end (exclusive), `u32` read method (0 kernel read32, 1 MCP loads) |
@@ -70,6 +74,10 @@ A `Crash` event reaches only the client that is connected when the crash screen 
 a client connects, the agent treats the current crash number as already announced, so a client that
 connects later reads `CrashReport` instead.
 
+During recovery, the first logged POWER or EJECT press decides. A PC request that conflicts
+with an already selected action gets error 4. If the button flags arrive together without
+a log to order them, POWER wins.
+
 ## Status codes
 
 | Reply | Status |
@@ -83,7 +91,7 @@ connects later reads `CrashReport` instead.
 | ResetDrh, SetFanMode | 0 success, `-1004` refused value, other nonzero values are the BSP service's errors |
 | LedStatus last error | `-1001` means a readback did not match the written byte; other values are BSP errors |
 | CpuTimes, per core | 0 ok, 1 idle contexts not found, 2 unreadable, 3 bad tag, 4 unstable. Ticks are 0 unless the status is 0 |
-| Error code | 1 unknown type, 2 bad length, 3 bad magic or version |
+| Error code | 1 unknown type, 2 bad length, 3 bad magic or version, 4 power request refused |
 
 BspLedStatus states: 0 idle, 1 queued, 2 active, 3 restored, 4 failed, 5 cancelled. The original byte
 is valid once the LED worker has read it, so a preview cancelled or restored before it started can
@@ -191,7 +199,14 @@ replaced or created. Every other root is answered with status 1.
   data; a length of 0 creates an empty file. At an offset above 0 the file must exist and its size must
   equal the offset (append only), otherwise the answer is status 1 and nothing is written. An upload
   sends consecutive chunks at offsets 0, then each chunk's end. The agent closes the file after each
-  request, and the reply's size is the file's size after the write.
+  request, and the reply's size is the file's size after the write. The agent receives the entire
+  frame before opening the destination. The CLI and app upload to an unused sibling, verify
+  its bytes, then rename the previous destination to a backup before publishing the new file.
+  FSA cannot replace an existing name in one rename. A lost connection between renames can
+  leave the original under the backup name.
+- The settings editor writes `/wiiu/cafe-debug/agent.cfg` in one frame at offset zero, up to
+  1024 bytes. The agent stages it at `agent.cfg.new`. It moves the old version to `agent.cfg.bak`
+  until the new one is in place and reads the backup at boot if the live file is missing.
 - `RemoveSd` removes a file or an empty folder.
 - `RenameSd` renames or moves a file or folder within the card; it fails if the target exists.
 - `MakeSdDirectory` creates one folder whose parent must exist.
@@ -349,9 +364,8 @@ but every bad header, also one with too long a payload, gets `Error` code 3 and 
 ## Compatibility
 
 Requests were added over time. An agent that predates a request answers it with `Error` code 1 (unknown
-type) and keeps the connection, so clients can probe optional features. The CLI reports this as "this
-agent needs an updated toolkit MochaPayload".
+type) and keeps the connection, so clients can probe optional features. The CLI asks for an agent update.
 
-The Hello name has the form `cafe-debug iosu agent build:<build id>`, where the build ID is the SHA-256
-fingerprint of the `console/agent` and `console/mochapayload` sources (`scripts/agent-build-id.py`). It
+The Hello name has the form `cafe-debug iosu agent ipx build:<build id>`, where the build ID is the SHA-256
+fingerprint of the `console/agent` sources (`scripts/agent-build-id.py`). It
 does not change with the protocol version, and it does not order builds.

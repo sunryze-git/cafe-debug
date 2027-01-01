@@ -1,6 +1,6 @@
 /* Host checks of the screen thread's POWER and EJECT handling after a crash: MCP's logged press, the SMC
  * flag, the wait for MCP to store the crash's logs, nothing before a crash, and a line split by the ring's wrap.
- * Also the transition screen: drawn only over root's splash, redrawn on new text, ended by the title or a crash. */
+ */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -82,16 +82,8 @@ static void *hold_suspend;
 static uint32_t replies;
 static int (*thread_entry) (void *);
 static void *thread_argument;
-/* A fake GPU: the register selected through LT_GPUINDADDR reads as its offset */
-static uint32_t gpu_selected, sleeps;
-/* Heads (bit 0 TV, bit 1 GamePad) that show root's splash until splash_until_sleeps, and a surface to
- * report instead of the splash's when nonzero */
-static uint32_t splash_heads, splash_until_sleeps, splash_surface;
-static uint32_t log_draws, log_heights[8];
-/* Text appended to the ring at the given sleep, as the screen waits */
-static const char *append_text;
-static uint32_t append_at_sleep;
-static void append (const char *text);
+static uint32_t sleeps;
+static uint32_t splash_heads, splash_until_sleeps;
 static uint8_t flag;
 static int bsp_status;
 
@@ -101,8 +93,6 @@ void screen_test_usleep (uint32_t microseconds)
 	sleeps++;
 	if (thread_delay && !--thread_delay)
 		thread_entry (thread_argument);
-	if (append_text && sleeps == append_at_sleep)
-		append (append_text);
 }
 
 int screen_test_create_thread (int (*entry) (void *), void *argument, void *stack, uint32_t size,
@@ -132,18 +122,17 @@ void screen_test_flush (const volatile void *address, uint32_t length)
 uint32_t screen_test_kernel_command (uint32_t command, uint32_t a, uint32_t b, uint32_t c)
 {
 	(void) c;
-	if (command == KERNEL_WRITE32 && a == LT_GPUINDADDR)
-		gpu_selected = b & ~GPU_REGISTER_SPACE;
-	if (command != KERNEL_READ32 || a != LT_GPUINDDATA)
+	(void) b;
+	if (command != KERNEL_GPU_READ)
 		return 0;
+	uint32_t gpu_selected = a;
 	uint32_t head = gpu_selected >= 0x6100 + D2_OFFSET ? 1 : 0;
 	uint32_t base = gpu_selected - head * D2_OFFSET;
 	if ((splash_heads & (1 << head)) && sleeps < splash_until_sleeps) {
 		switch (base) {
 		case GRPH_ENABLE: return 1;
 		case GRPH_CONTROL: return GRPH_CONTROL_LINEAR;
-		case GRPH_PRIMARY_SURFACE_ADDRESS: return splash_surface ? splash_surface : head ? 0x178c0000
-												 : SPLASH_START;
+		case GRPH_PRIMARY_SURFACE_ADDRESS: return head ? 0x178c0000 : 0x17500000;
 		case GRPH_PITCH: return head ? 896 : 1280;
 		case GRPH_X_END: return head ? 854 : 1280;
 		case GRPH_Y_END: return head ? 480 : 720;
@@ -227,14 +216,6 @@ void parse_report (const char *text, uint32_t length, CrashReport *report)
 	(void) report;
 }
 
-void draw_log_screen (const Canvas *canvas, const Font *font, const char *text, uint32_t length)
-{
-	(void) font, (void) text, (void) length;
-	if (log_draws < 8)
-		log_heights[log_draws] = canvas->height;
-	log_draws++;
-}
-
 /* iosu_fault_screen is off here; fault-test.c covers it */
 int fault_watch (void)
 {
@@ -267,7 +248,6 @@ uint32_t write_fault_text (const FaultReport *report, char *out)
 
 void draw_crash_screen (const Canvas *canvas, const Font *font, TrueType *outlines, const CrashReport *report)
 {
-	(void) outlines;
 	(void) outlines;
 	(void) canvas;
 	(void) font;
@@ -331,10 +311,15 @@ static void asked_by_the_pc (void)
 		crash_number = 0;
 		polls (4);
 		assert (!requests[0] && !shutdowns);
-		shutdown_request = 1 + reboot;
-		poll (&ring);
-		assert (!strcmp (requests, reboot ? "R" : "O"));
-		assert (shutdowns == 1 && shutdown_type == reboot && shutdown_at - requested_at == 15000000);
+		powerpc_crashed = 0;
+		transitions_enabled = 0;
+		transition_holds = 3;
+		assert (request_shutdown (reboot) < 0);
+		assert (!enable_calls && !requests[0] && !shutdowns);
+		transitions_enabled = 1;
+		request_result = -22;
+		assert (request_shutdown (reboot) == -22);
+		assert (!strcmp (requests, reboot ? "R" : "O") && !shutdowns);
 
 		/* MCP stores a crash's logs first, as for the buttons */
 		crash ();
@@ -345,15 +330,6 @@ static void asked_by_the_pc (void)
 		poll (&ring);
 		assert (!strcmp (requests, reboot ? "R" : "O") && shutdowns == 1 && shutdown_type == reboot);
 	}
-
-	/* A title switch's log screen does not hold it up */
-	reset ();
-	crash_number = 0;
-	shutdown_request = 1;
-	sleeps = 0;
-	show_transition (&ring, ring.write_offset);
-	assert (!sleeps);
-	shutdown_request = 0;
 }
 
 static void clean_shutdowns (void)
@@ -531,6 +507,21 @@ int main (void)
 	poll (&ring);
 	assert (shutdowns == 1 && shutdown_type == 1);
 
+	/* Both orders of two presses in a single poll, including a wrapped first line. */
+	for (int restart = 0; restart <= 1; restart++) {
+		ring.write_offset = CAPACITY - 8;
+		crash ();
+		append (restart ? eject_pressed : power_pressed);
+		append ("\n");
+		append (restart ? power_pressed : eject_pressed);
+		append ("\n");
+		poll (&ring);
+		assert (!shutdowns && shutdown_request == (uint32_t) (1 + restart));
+		append (logs_stored);
+		poll (&ring);
+		assert (shutdowns == 1 && shutdown_type == (uint32_t) restart);
+	}
+
 	/* The first press decides */
 	crash ();
 	append ("MCP: Power button pressed\n");
@@ -564,64 +555,10 @@ int main (void)
 	assert (copy_text (&ring, ring.write_offset, copied, CAPACITY) == CAPACITY && copied[0] == 'r');
 	assert (!memcmp (copied + CAPACITY - 8, "..older\n", 8));
 
-	/* A switch is seen in the new text only */
-	crash_number = 0;
-	uint32_t from = ring.write_offset;
-	append ("DIAG:Issued KiPrepareTitleAsync(0x0005)\n");
-	assert (switch_started (&ring, from, ring.write_offset));
-	assert (!switch_started (&ring, ring.write_offset, ring.write_offset));
-
-	puts ("POWER and EJECT after a crash: stored-log wait, logged and flagged presses, first press, pre-crash "
-	      "events and ring wrap checks passed");
-	/* Nothing is drawn while neither head shows root's splash, for the whole wait */
-	sleeps = log_draws = 0;
-	show_transition (&ring, ring.write_offset);
-	assert (log_draws == 0 && sleeps == TRANSITION_STEPS);
-
-	/* Both heads over the splash: one draw of each, then the title's buffers end it */
-	sleeps = log_draws = 0;
-	splash_heads = 3;
-	splash_until_sleeps = 40;
-	show_transition (&ring, ring.write_offset);
-	assert (log_draws == 2 && log_heights[0] == 720 && log_heights[1] == 480);
-	assert (sleeps == splash_until_sleeps);
-
-	/* New text is drawn again, but no sooner than REDRAW_STEPS after the last draw */
-	sleeps = log_draws = 0;
-	splash_heads = 1;
-	append_text = "MCP: Preparing cabinet-U.rpx\n";
-	append_at_sleep = 2;
-	show_transition (&ring, ring.write_offset);
-	assert (log_draws == 2 && sleeps == splash_until_sleeps);
-	append_text = 0;
-
-	/* A linear buffer outside root's splash, or one that runs past its end, is left alone */
-	sleeps = log_draws = 0;
-	splash_surface = 0x52dea000;
-	splash_until_sleeps = 3;
-	show_transition (&ring, ring.write_offset);
-	assert (log_draws == 0 && sleeps == TRANSITION_STEPS);
-	sleeps = 0;
-	splash_surface = SPLASH_END - 1280 * 720 * 4 + 4;
-	show_transition (&ring, ring.write_offset);
-	assert (log_draws == 0);
-	splash_surface = 0;
-
-	/* A crash ends it and the position stays before the marker */
-	sleeps = log_draws = 0;
-	splash_until_sleeps = TRANSITION_STEPS;
-	append_text = "COS encountered unrecoverable error\n";
-	append_at_sleep = 7;
-	uint32_t before_crash = ring.write_offset;
-	uint32_t at = show_transition (&ring, before_crash);
-	assert (sleeps == append_at_sleep && log_draws == 1);
-	assert (text_written (&ring, at, ring.write_offset, crash_marker, sizeof crash_marker - 1));
-	append_text = 0;
-	splash_heads = 0;
-
 	/* With crash_screen off the report is still copied for the PC, but nothing is drawn */
-	crash_draws = 0;
+	crash_draws = sleeps = 0;
 	splash_heads = 3;
+	splash_until_sleeps = 5;
 	uint32_t revision_before = text_revision;
 	show_report (&ring);
 	assert (crash_draws == 2 && text_revision == revision_before + 2);
@@ -631,6 +568,6 @@ int main (void)
 	config_changed = 0;
 	splash_heads = 0;
 
-	puts ("transition screen: splash-only drawing, redraws, title and crash endings passed");
+	puts ("screen: power, ring wrap and crash display checks passed");
 	return 0;
 }

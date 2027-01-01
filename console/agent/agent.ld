@@ -1,40 +1,30 @@
-/* The toolkit's code region in IOS-MCP (TOOLKIT_TEXT_START and TOOLKIT_TEXT_LENGTH in the fork's
- * instant_patches_common.h), mapped read/write and executable */
+/* minute reserves the largest segment end. wafel_core scans the dynamic
+ * symbols up to the start of the string table. */
 OUTPUT_ARCH(arm)
-ENTRY(run)
-SECTIONS
-{
-	. = 0x05120000;
-	.text : {
-		*(.text.entry)
-		*(.text*)
-	}
-	.rodata : { *(.rodata*) }
-	. = ALIGN(64);
-	.bss : {
-		__bss_start = .;
-		*(.bss*) *(COMMON)
-		. = ALIGN(4);
-		__bss_end = .;
-	}
-	.stack (NOLOAD) : {
-		. = ALIGN(8);
-		__stack_start = .;
-		. += 0x2000;
-		__stack_end = .;
-	}
-	.server_stack (NOLOAD) : {
-		. = ALIGN(8);
-		__server_stack_start = .;
-		. += 0x2000;
-		__server_stack_end = .;
-	}
-	.led_stack (NOLOAD) : {
-		. = ALIGN(8);
-		__led_stack_start = .;
-		. += 0x1000;
-		__led_stack_end = .;
-	}
-	/DISCARD/ : { *(*) }
+ENTRY(kern_entry)
+PHDRS {
+	image PT_LOAD FILEHDR PHDRS FLAGS(7);
+	metadata PT_DYNAMIC FLAGS(6);
 }
-ASSERT(. <= 0x05140000, "the agent does not fit the toolkit's region")
+SECTIONS {
+	. = 0x200;
+	.text : { KEEP(*(.ipx)) *(.text .text.*) } :image
+	.rodata : { *(.rodata .rodata.*) } :image
+	.dynsym : { *(.dynsym) } :image
+	.dynstr : { *(.dynstr) } :image
+	.hash : { *(.hash) } :image
+	.gnu.hash : { *(.gnu.hash) } :image
+	.dynamic : { *(.dynamic) } :image :metadata
+	.rel.dyn : { __rel_start = .; *(.rel.*) __rel_end = .; } :image
+	.got : { *(.got .got.*) } :image
+	.data : { *(.data .data.*) } :image
+	.bss (NOLOAD) : ALIGN(64) {
+		__bss_start = .;
+		*(.bss .bss.* COMMON)
+		. = ALIGN(8);
+		__bss_end = .;
+	} :image
+	/DISCARD/ : { *(.ARM.exidx* .ARM.extab* .comment .note.* .eh_frame*) }
+}
+ASSERT(kern_entry == 0x200 && mcp_entry == 0x204, "bad IPX entry vector")
+ASSERT(ADDR(.dynstr) == ADDR(.dynsym) + SIZEOF(.dynsym), "IPX symbol table padding")

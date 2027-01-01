@@ -1,4 +1,5 @@
 //! `sd pull`, `put`, `rm`, `mv` and `mkdir` against a mock agent on a loopback port
+use std::collections::HashMap;
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -32,13 +33,14 @@ fn serve(mut reply: impl FnMut(&Request) -> Message + Send + 'static) -> Mock {
 
 /// One file on the card. Reads return it with `damage` applied
 fn card(
-    contents: Arc<Mutex<Vec<u8>>>,
+    contents: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     damage: bool,
 ) -> impl FnMut(&Request) -> Message + Send + 'static {
     move |request| {
-        let mut file = contents.lock().unwrap();
+        let mut files = contents.lock().unwrap();
         match request {
-            Request::WriteSd { offset, data, .. } => {
+            Request::WriteSd { path, offset, data } => {
+                let file = files.entry(path.clone()).or_default();
                 if *offset == 0 {
                     file.clear();
                 } else if *offset as usize != file.len() {
@@ -49,7 +51,14 @@ fn card(
                     size: file.len() as u32,
                 })
             }
-            Request::ReadSd { offset, length, .. } => {
+            Request::ReadSd {
+                path,
+                offset,
+                length,
+            } => {
+                let Some(file) = files.get(path) else {
+                    return Message::SdRead(SdRead::Failed(0xfffc_ffe9));
+                };
                 let start = (*offset as usize).min(file.len());
                 let end = (start + *length as usize).min(file.len());
                 let mut bytes = file[start..end].to_vec();
@@ -60,6 +69,25 @@ fn card(
                     size: file.len() as u32,
                     bytes,
                 })
+            }
+            Request::RenameSd { from, to } => {
+                if files.contains_key(to) {
+                    return Message::SdRename(SdStatus::Failed(0xfffc_ffeau32));
+                }
+                match files.remove(from) {
+                    Some(file) => {
+                        files.insert(to.clone(), file);
+                        Message::SdRename(SdStatus::Done)
+                    }
+                    None => Message::SdRename(SdStatus::Failed(0xfffc_ffe9)),
+                }
+            }
+            Request::RemoveSd { path } => {
+                if files.remove(path).is_some() {
+                    Message::SdRemove(SdStatus::Done)
+                } else {
+                    Message::SdRemove(SdStatus::Failed(0xfffc_ffe9))
+                }
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -115,7 +143,7 @@ fn put_uploads_in_consecutive_chunks_and_reads_the_file_back() {
     );
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(text(&output.stderr).contains("wrote 150000 bytes"));
-    assert_eq!(*contents.lock().unwrap(), data);
+    assert_eq!(contents.lock().unwrap()["/vol/external01/apps/a.bin"], data);
     let requests = mock.thread.join().unwrap();
     let writes: Vec<(u32, usize)> = requests
         .iter()
@@ -134,13 +162,40 @@ fn put_uploads_in_consecutive_chunks_and_reads_the_file_back() {
             (0x20000, 18_928)
         ]
     );
-    assert!(matches!(
-        requests.last(),
-        Some(Request::ReadSd {
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        Request::ReadSd {
             offset: 0x20000,
             ..
-        })
-    ));
+        }
+    )));
+    assert!(
+        matches!(requests.last(), Some(Request::RenameSd { to, .. }) if to == "/vol/external01/apps/a.bin")
+    );
+}
+
+#[test]
+fn a_failed_publish_restores_the_previous_file() {
+    let destination = "/vol/external01/apps/keep.bin";
+    let local = TempFile::new("rollback", b"replacement");
+    let contents = Arc::new(Mutex::new(HashMap::from([(
+        destination.into(),
+        b"original".to_vec(),
+    )])));
+    let mut answer = card(Arc::clone(&contents), false);
+    let mock = serve(move |request| match request {
+        Request::RenameSd { from, to } if from.ends_with(".tmp") && to == destination => {
+            Message::SdRename(SdStatus::Failed(0xfffc_ffe0))
+        }
+        _ => answer(request),
+    });
+    let output = wiiu_debug(&mock.address, &["sd", "put", local.path(), destination]);
+    assert!(!output.status.success());
+    let requests = mock.thread.join().unwrap();
+    assert!(
+        matches!(requests.last(), Some(Request::RenameSd { from, to }) if from.ends_with(".bak") && to == destination)
+    );
+    assert_eq!(contents.lock().unwrap()[destination], b"original");
 }
 
 #[test]
@@ -153,13 +208,13 @@ fn put_of_an_empty_file_creates_it() {
         &["sd", "put", local.path(), "/vol/external01/empty"],
     );
     assert!(output.status.success(), "{}", text(&output.stderr));
+    let requests = mock.thread.join().unwrap();
+    assert!(requests.iter().any(
+        |request| matches!(request, Request::RenameSd { to, .. } if to == "/vol/external01/empty")
+    ));
     assert_eq!(
-        mock.thread.join().unwrap()[0],
-        Request::WriteSd {
-            path: "/vol/external01/empty".into(),
-            offset: 0,
-            data: Vec::new()
-        }
+        contents.lock().unwrap()["/vol/external01/empty"],
+        Vec::<u8>::new()
     );
 }
 
@@ -179,7 +234,12 @@ fn put_fails_when_the_read_back_differs() {
 #[test]
 fn put_fails_when_the_agent_refuses_or_the_file_system_fails() {
     let local = TempFile::new("refused", b"data");
-    let mock = serve(|_| Message::SdWrite(SdWrite::Refused));
+    let mock = serve(|request| match request {
+        Request::ReadSd { .. } => Message::SdRead(SdRead::Failed(0xfffc_ffe9)),
+        Request::WriteSd { .. } => Message::SdWrite(SdWrite::Refused),
+        Request::RemoveSd { .. } => Message::SdRemove(SdStatus::Done),
+        other => panic!("unexpected {other:?}"),
+    });
     let output = wiiu_debug(
         &mock.address,
         &["sd", "put", local.path(), "/vol/external01/a.bin"],
@@ -188,7 +248,12 @@ fn put_fails_when_the_agent_refuses_or_the_file_system_fails() {
     assert!(text(&output.stderr).contains("refused"));
     mock.thread.join().unwrap();
 
-    let mock = serve(|_| Message::SdWrite(SdWrite::Failed(0xffff_fff0)));
+    let mock = serve(|request| match request {
+        Request::ReadSd { .. } => Message::SdRead(SdRead::Failed(0xfffc_ffe9)),
+        Request::WriteSd { .. } => Message::SdWrite(SdWrite::Failed(0xffff_fff0)),
+        Request::RemoveSd { .. } => Message::SdRemove(SdStatus::Done),
+        other => panic!("unexpected {other:?}"),
+    });
     let output = wiiu_debug(
         &mock.address,
         &["sd", "put", local.path(), "/vol/external01/missing/a.bin"],
@@ -196,6 +261,35 @@ fn put_fails_when_the_agent_refuses_or_the_file_system_fails() {
     assert!(!output.status.success());
     assert!(text(&output.stderr).contains("0xfffffff0"));
     mock.thread.join().unwrap();
+}
+
+#[test]
+fn interrupted_put_never_writes_the_destination() {
+    let local = TempFile::new("preserve", b"replacement");
+    let destination = "/vol/external01/apps/keep.bin";
+    let mock = serve(move |request| match request {
+        Request::ReadSd { path, .. } if path == destination => Message::SdRead(SdRead::Data {
+            size: 8,
+            bytes: b"original".to_vec(),
+        }),
+        Request::ReadSd { .. } => Message::SdRead(SdRead::Failed(0xfffc_ffe9)),
+        Request::WriteSd { .. } => Message::SdWrite(SdWrite::Failed(0xffff_fff0)),
+        Request::RemoveSd { .. } => Message::SdRemove(SdStatus::Done),
+        other => panic!("unexpected {other:?}"),
+    });
+    let output = wiiu_debug(&mock.address, &["sd", "put", local.path(), destination]);
+    assert!(!output.status.success());
+    let requests = mock.thread.join().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request, Request::WriteSd { path, .. } if path != destination))
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, Request::WriteSd { path, .. } if path == destination))
+    );
 }
 
 #[test]
