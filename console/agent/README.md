@@ -164,6 +164,9 @@ During normal operation the server asks MCP directly. It leaves transition holds
 reports a refusal to the PC. A hard shutdown is reserved for crash recovery. In recovery the server
 also has a 40-second fallback if the screen thread is stuck.
 
+`ForceRestart` skips all of this: the server thread answers and calls `IOS_Shutdown(1)` itself, so it works while
+MCP or the screen thread is stuck. IOS-FS gets no chance to write what it still holds.
+
 ### IOSU faults
 
 The IOSU kernel's handlers for data aborts (`0x0812a1ac`), instruction fetch aborts (`0x0812a134`), illegal

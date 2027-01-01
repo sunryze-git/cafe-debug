@@ -1029,6 +1029,16 @@ fn restart() {
 }
 
 #[test]
+fn force_restart() {
+    let mock = script(vec![(
+        Request::ForceRestart,
+        vec![Message::ForceRestarting],
+    )]);
+    mock.client().force_restart().unwrap();
+    mock.finish();
+}
+
+#[test]
 fn power_off() {
     let mock = script(vec![(Request::PowerOff, vec![Message::PoweringOff])]);
     mock.client().power_off().unwrap();

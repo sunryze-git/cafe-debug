@@ -277,3 +277,11 @@ cafe-debug restart
 
 Restarts the console, including after a crash. IOSU finishes writing to storage first. If that takes
 more than 15 seconds, the console restarts anyway.
+
+```sh
+cafe-debug restart --force
+```
+
+Resets the console at once, without waiting for IOSU. Anything it has not written to storage yet is lost,
+and files that are being written can be damaged. The agent must still answer. An agent that is too old
+for `--force` refuses it, and the console keeps running.

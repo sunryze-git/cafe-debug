@@ -32,9 +32,10 @@ Esc goes back to Home, Ctrl+Tab switches between tabs, and Ctrl+, opens Settings
 
 The Dashboard shows the connection, the agent's version and crash count, and whether logs are arriving.
 
-The console controls are **Reset**, **Power off**, **Start Wii Mode** and **Update agent**. Each one
+The console controls are **Reset console**, **Force restart**, **Power off**, **Start Wii Mode** and **Update agent**. Each one
 asks you to confirm first. Reset and Power off let IOSU finish writing to storage, but do not ask the
-running program to save. The current SD agent port requires Stroopwafel and 5.5.x firmware. See
+running program to save. Force restart resets the console at once, so writes to storage that have not
+finished are lost. The current SD agent port requires Stroopwafel and 5.5.x firmware. See
 [install.md](install.md#updating-the-agent) for update and recovery steps.
 
 ## Launch
