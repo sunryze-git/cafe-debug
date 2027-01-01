@@ -72,12 +72,12 @@ int find_boot_displays (void)
 }
 
 /* No caller supplies a pointer: the pixels come from boot_pixels and go to a fixed buffer. */
-static void copy_line (const BootDisplay *display, uint32_t y)
+static void copy_line (const BootDisplay *display, uint32_t y, uint32_t alpha)
 {
 	uint32_t dest = display->address + y * display->pitch * 4;
 	volatile uint32_t *out = word (dest);
 	for (uint32_t x = 0; x < display->width; x++)
-		out[x] = boot_pixels[x];
+		out[x] = boot_pixels[x] | alpha;
 	clean_data (dest, display->width * 4);
 }
 
@@ -100,7 +100,7 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
 		const BootDisplay *display = &boot_displays[i];
 		if ((boot_heads & (1u << i)) && address == display->address && y < display->height) {
-			copy_line (display, y);
+			copy_line (display, y, 0);
 			return 1;
 		}
 	}
@@ -161,7 +161,8 @@ static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
 		return TITLE_LOG_GREW;
 	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
 		if (address == boot_displays[i].address && value < boot_displays[i].height) {
-			copy_line (&boot_displays[i], value);
+			/* A title can fade in over this picture, and would show through black without alpha */
+			copy_line (&boot_displays[i], value, 0xff);
 			return 1;
 		}
 	}

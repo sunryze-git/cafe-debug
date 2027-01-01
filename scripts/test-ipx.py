@@ -75,7 +75,10 @@ def check_title_lines(cpu, command, put, read, cleaned):
     cpu.mem_write(PAD + 479 * 3584, b"\xa5" * 3584)
     assert line(TV, 719) == 1 and line(PAD, 479) == 1
     assert cleaned == [[TV + 719 * 5120, 5120], [PAD + 479 * 3584, 854 * 4]]
-    assert not any(cpu.mem_read(TV + 719 * 5120, 5120)) and read(PAD + 479 * 3584 + 854 * 4) == 0xA5A5A5A5
+    # A title may fade in over this picture, so its black has to be opaque.
+    assert cpu.mem_read(TV + 719 * 5120, 5120) == b"\0\0\0\xff" * 1280
+    assert cpu.mem_read(PAD + 479 * 3584, 854 * 4) == b"\0\0\0\xff" * 854
+    assert read(PAD + 479 * 3584 + 854 * 4) == 0xA5A5A5A5
     cleaned.clear()
     for address, y in ((TV, 720), (PAD, 480), (TV + 4, 0), (0x17A80000, 0), (TV, 0xFFFFFFFF)):
         assert not line(address, y)

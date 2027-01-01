@@ -118,8 +118,8 @@ its own scan buffers, which the agent leaves alone.
 
 ### Title switch log
 
-With `title_switch_log = on`, a worker shows the system log while one title replaces another. When it
-stops was measured on a console. Drawing has only been tested on the host.
+With `title_switch_log = on`, a worker shows the system log while one title replaces another. It was
+tested on a console with programs started from the Menu and closed again. HOME opening over a game was not.
 
 The memory at `0x17500000` and `0x178c0000` is Cafe OS's saved-frame slot A. When a program releases
 the screen, GX2 copies its last picture there as linear pixels and points both displays at it. The
@@ -155,6 +155,12 @@ A build that measures and draws nothing read the count on a console in 11 change
 boot, and five programs started from the Menu and closed. It followed the table each time. The count also fell
 to 0 for 5 to 10 ms about 0.2 s before the second hold, and the worker usually stopped there. The last line it would have drawn
 came 307 ms to 2.5 s before `DIAG: SetFG`. The longest time between two looks at the count was 56 ms.
+
+On 2026-12-31 the same five programs were started and closed with the log drawn, without a crash. A recording of the TV
+shows it in all ten changes. Its newest line was printed 0.46 to 1.3 s before `DIAG: SetFG`.
+
+Some titles, such as Health and Safety Information, fade in over the picture in the slot. Its pixels therefore
+need full alpha, black ones too. In the boot log the same byte shows as red, so it has none.
 
 The kernel copies one line at a time with interrupts masked. Before each one it ends the change if the count is
 not 1, the PowerPC has crashed or is in reset, or 30 seconds have passed since the start. It also refuses if the
