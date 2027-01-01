@@ -34,6 +34,9 @@
  * if (0) was called once. */
 #define mcp_enable_transitions ((int (*) (int)) 0x0501f1fd)
 #define mcp_transitions_enabled (*(const volatile uint32_t *) 0x05086d1c)
+/* How many callers hold power transitions off, and the constant in mcp_enable_transitions that names its address */
+#define mcp_transition_holds (*(const volatile int32_t *) 0x050702c0)
+#define MCP_TRANSITION_HOLDS_LITERAL (*(const volatile uint32_t *) 0x0501f284)
 #define mcp_request_power_off ((int (*) (uint32_t, uint32_t)) 0x0501f2f5)
 #define mcp_request_restart ((int (*) (void)) 0x0501f11d)
 /* Off, not standby */
@@ -67,7 +70,8 @@ enum { KERNEL_READ32 = 0x43444601,
        KERNEL_GPU_READ,
        KERNEL_GPU_WRITE,
        KERNEL_HOLD_RESET,
-       KERNEL_BOOT_LINE };
+       KERNEL_BOOT_LINE,
+       KERNEL_TITLE_LINE };
 
 #define cancel_thread ((int (*) (int, int)) SYSCALL_STUB (0x02))
 #define set_panic_behavior ((int (*) (int)) SYSCALL_STUB (0x75))

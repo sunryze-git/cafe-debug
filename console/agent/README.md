@@ -47,6 +47,7 @@ a thread that waits up to 30 seconds for the log ring and prints one line. It in
 | `kernel.c`, `kernel.h`, `boot.h` | Checked register access, boot display buffers and kernel command dispatch |
 | `mcp.h` | MCP's functions and IOSU system call stubs used by the agent (threads, shared heap, device calls, cache maintenance, shutdown, kernel commands) |
 | `screen.c` | The entry point and the screen thread. Watches MCP's system log ring for "COS encountered unrecoverable error", copies the text before it into `block`, silences the TV and GamePad audio outputs, draws the crash screen into the scan buffers the crashed program left on the TV (D1) and GamePad (D2) display controllers, and handles POWER and EJECT after a crash. Starts the server and LED threads |
+| `title.c`, `title.h` | Follows a title change in the system log and says when saved-frame slot A may be drawn on |
 | `fault.c`, `fault.h` | `iosu_fault_screen`: clears the kernel's panic mask, makes `IOS_Panic` respect it, finds the threads that a fault or panic stopped in the kernel's thread table and reads their registers |
 | `block.h` | The crash text (up to 12 KiB) and parsed report shared by the screen and server threads |
 | `render.c`, `render.h` | Parse crash reports and render the crash, fault and boot screens. The same drawing code runs on the PC (`preview.c`) |
@@ -60,7 +61,7 @@ a thread that waits up to 30 seconds for the log ring and prints one line. It in
 | `fsa.c`, `fsa.h` | Files and directories through `/dev/fsa`, and the SD card mount at `/vol/storage_iosu_homebrew` |
 | `bsp.c`, `bsp.h` | The fixed list of BSP attributes the agent reads through `/dev/bsp`, and the DRH reset and fan writes |
 | `led.c`, `led.h` | The LED thread: the crash pattern and the notification LED previews |
-| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash handler, crash screen and crash LED are off, and whether the IOSU fault screen is on |
+| `config.c`, `config.h` | `agent.cfg` from the SD card: which of the crash handler, crash screen and crash LED are off, and whether the IOSU fault screen and the title switch log are on |
 | `shared.c`, `shared.h` | Allocations from the shared IOSU heap |
 | `bin2h.cmake` | Turns a binary file into a C array, for the font and for embedding the agent |
 | `preview.c`, `png.py` | Host tool that renders the crash screen for saved log text (`scripts/preview-crash-screen.sh`) |
@@ -81,12 +82,12 @@ ring, the screen thread sleeps and leaves the panic calls untouched.
   audio outputs and handles POWER and EJECT, but draws nothing.
 - `crash_led = off`: the LED thread reports state 4 (disabled) after a crash and leaves the LED alone.
   Previews before a crash still work.
-- `title_switch_log = off`: obsolete and ignored. The title switch overlay has been removed.
+- `title_switch_log = on`: see [Title switch log](#title-switch-log).
 - `iosu_fault_screen = on`: see [IOSU faults](#iosu-faults).
 
 ## Threads
 
-Three persistent threads share the one ARM core. They share state through `volatile` variables with
+Three persistent threads share the one ARM core, and a fourth when the title switch log is on. They share state through `volatile` variables with
 compiler barriers and revision counters; there are no locks.
 
 ### Early boot log
@@ -114,10 +115,65 @@ first handoff check and never restarts. The worker prepares a line in plugin RAM
 MCP's launch record at `0x050a2764` and the elapsed time before copying and cleaning each
 line with interrupts masked. MCP begins filling the record before loading the PowerPC kernel
 and asking BSP to release reset. The first sign of launch, crash display activity or a timeout
-of about ten seconds closes the window for the rest of the boot. Cafe OS reuses this memory
-for saved frames, so the agent never resumes the log when switching titles. Root draws its boot
-picture into its own scan buffers. When an application releases the foreground, GX2 can save its
-last frame into either of two slots. A log message cannot tell IOSU when it is safe to write.
+of about ten seconds closes the window for the rest of the boot. Root draws its boot picture into
+its own scan buffers, which the agent leaves alone.
+
+### Title switch log
+
+With `title_switch_log = on`, a worker shows the system log while one title replaces another. It was
+tested on a console with programs started from the Menu and closed again. HOME opening over a game was not.
+
+The memory at `0x17500000` and `0x178c0000` is Cafe OS's saved-frame slot A. When a program releases
+the screen, GX2 copies its last picture there as linear pixels and points both displays at it. The
+slot stays on screen until the next program draws. The kernel prints `PROCESS n LOST FOREGROUND`
+once the release callbacks have returned, so the copy is finished by then. This was read in the
+firmware for a normal release. It was not established for a program that is killed.
+
+| Log line | Effect |
+|---|---|
+| `Issued KiPrepareTitleAsync` or `Result PrepareTitle` with the whole ID of a game, demo or system application, or a kernel ID such as the Menu's, `PROCESS 5 LOST`, then `PROCESS 1 GAIN` | Start: HOME has handed over to root, and nobody reads the slot again |
+| `PROCESS 1 LOST`, `DIAG: SetFG`, any other foreground change, an applet's or unreadable preparation, or a crash | Stop, and wait for a whole new handoff |
+
+HOME opening over a game, closing again or starting an applet never starts the log, because HOME
+shows the paused game's picture from the same slot. HOME saves its picture as 1280 × 720 in every TV mode,
+so the layout is fixed and no display register is read.
+
+The log lines can come too late to stop: on a console, `DIAG: SetFG` was noticed up to 0.1 s after the
+PowerPC printed it, and a program's graphics driver was ready 145 ms after it. The stop in time comes from MCP
+itself. Cafe OS asks MCP to hold off power transitions (`/dev/pm` request `0xe4`), and MCP counts
+the requests at `0x050702c0`:
+
+| Count | When |
+|---|---|
+| 1 | Cafe OS prepares a title, and root has the screen |
+| 2 | The PowerPC starts to load the title's code |
+| 1 | The code is loaded, 0 to 2 ms before `DIAG: SetFG` |
+
+In 282 title changes in console logs, the count reached 2 at least 258 ms before it fell again. When a console starts its first
+program, it falls from 1 to 0 instead. If the constant in MCP's code that names the count's address differs, the
+log stays off.
+
+A build that measures and draws nothing read the count on a console in 11 changes on 2026-12-30: one at
+boot, and five programs started from the Menu and closed. It followed the table each time. The count also fell
+to 0 for 5 to 10 ms about 0.2 s before the second hold, and the worker usually stopped there. The last line it would have drawn
+came 307 ms to 2.5 s before `DIAG: SetFG`. The longest time between two looks at the count was 56 ms.
+
+On 2026-12-31 the same five programs were started and closed with the log drawn, without a crash. A recording of the TV
+shows it in all ten changes. Its newest line was printed 0.46 to 1.3 s before `DIAG: SetFG`.
+
+Some titles, such as Health and Safety Information, fade in over the picture in the slot. Its pixels therefore
+need full alpha, black ones too.
+
+The kernel copies one line at a time with interrupts masked. Before each one it ends the change if the count is
+not 1, the PowerPC has crashed or is in reset, or 30 seconds have passed since the start. It also refuses if the
+log has text the worker has not read or MCP has changed to another log ring.
+
+The count only helps if it is looked at often enough. The worker asks the kernel every 20 ms and for every line. A gap of
+0.2 s ends the change, since a second hold could have come and gone. After such a gap, and
+until 0.5 s after a second hold, whatever the log says about a new change is dropped, because it may be from before. A
+program that is closed within a few seconds of its start may therefore show no log: its own start still has a
+hold. This would have been so in 5 of 279 changes in console logs. The worker reads new
+text before it asks again, and does not draw while the last line is unfinished and could be a stop.
 
 ### Screen
 

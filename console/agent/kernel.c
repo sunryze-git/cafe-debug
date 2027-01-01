@@ -3,6 +3,7 @@
 #include "kernel.h"
 #include "boot.h"
 #include "mcp.h"
+#include "title.h"
 
 #define SVC81_SLOT 0x08141bf4
 #define SVC81_ORIGINAL 0x0812cd2c
@@ -23,8 +24,8 @@ static inline volatile uint32_t *word (uint32_t address)
 /* MCP starts filling this record before it loads the PowerPC kernel or asks BSP to release reset. */
 #define PPC_BOOT_RECORD 0x050a2764
 #define LT_TIMER 0x0d800010
-/* About ten seconds at 1.9 ticks per microsecond. */
-#define BOOT_LIMIT 19000000
+#define LT_TICKS_PER_SECOND 1900000u
+#define BOOT_LIMIT (10 * LT_TICKS_PER_SECOND)
 
 static uint32_t boot_started;
 static int boot_clock_set;
@@ -70,8 +71,20 @@ int find_boot_displays (void)
 	return heads && kernel_command (KERNEL_BOOT_LINE, 0, 0, 0);
 }
 
+/* No caller supplies a pointer: the pixels come from boot_pixels and go to a fixed buffer. */
+static void copy_line (const BootDisplay *display, uint32_t y, int booting)
+{
+	uint32_t dest = display->address + y * display->pitch * 4;
+	volatile uint32_t *out = word (dest);
+	/* Until Cafe OS sets up the displays, they read the lowest byte of a pixel as red. Later it is alpha: a title can
+	 * fade in over this picture, and would show through black without it. */
+	for (uint32_t x = 0; x < display->width; x++)
+		out[x] = booting ? __builtin_bswap32 (boot_pixels[x]) : boot_pixels[x] | 0xff;
+	clean_data (dest, display->width * 4);
+}
+
 /* The single ARM core cannot run MCP's launch code or BSP's reset sequence between the check and
- * the cache clean. Only this one scanline is copied with IRQs masked. No caller supplies a pointer. */
+ * the cache clean. Only this one scanline is copied with IRQs masked. */
 static uint32_t boot_line (uint32_t address, uint32_t y)
 {
 	if (!boot_heads)
@@ -88,15 +101,71 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 		return boot_heads;
 	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
 		const BootDisplay *display = &boot_displays[i];
-		if (!(boot_heads & (1u << i)) || address != display->address || y >= display->height)
-			continue;
-		uint32_t dest = address + y * display->pitch * 4;
-		volatile uint32_t *out = word (dest);
-		/* Until Cafe OS sets up the displays, they read the lowest byte of a pixel as red */
-		for (uint32_t x = 0; x < display->width; x++)
-			out[x] = __builtin_bswap32 (boot_pixels[x]);
-		clean_data (dest, display->width * 4);
-		return 1;
+		if ((boot_heads & (1u << i)) && address == display->address && y < display->height) {
+			copy_line (display, y, 1);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Only matters if both the log and MCP miss the end of a title change. The longest seen took 16 s. */
+#define TITLE_LIMIT (30 * LT_TICKS_PER_SECOND)
+
+/* Cafe OS holds power transitions off while it prepares a title, and once more while it loads the title's code. The
+ * second hold began at least 0.2 s before the title got the screen. When a console starts its first program there
+ * is no second hold, and the first ends instead. These requests come to MCP itself, not through the log. */
+#define TITLE_HOLDS 1
+
+/* The second hold lasted at least 0.25 s, so a shorter gap between two checks cannot hide it. After a longer one, or
+ * after a second hold, the log may still bring lines from before it. They do not count: a new change has to begin
+ * after TITLE_QUIET. */
+#define TITLE_GAP (LT_TICKS_PER_SECOND / 5)
+#define TITLE_QUIET (LT_TICKS_PER_SECOND / 2)
+
+static uint32_t title_state, title_since, title_checked, title_unsure;
+
+static void expire_title (void)
+{
+	if (!(*word (HW_RSTCTRL) & RSTB_CPU) || mcp_powerpc_crashed || mcp_transition_holds != TITLE_HOLDS
+	    || *word (LT_TIMER) - title_since >= TITLE_LIMIT)
+		title_state = TITLE_CLOSED;
+	uint32_t now = *word (LT_TIMER);
+	if (now - title_checked >= TITLE_GAP || mcp_transition_holds > TITLE_HOLDS) {
+		title_state = TITLE_CLOSED;
+		title_unsure = now;
+	}
+	if (now - title_unsure < TITLE_QUIET)
+		title_state = TITLE_CLOSED;
+	title_checked = now;
+}
+
+/* Address 0 sets the state the log has reached and returns the state in force. Otherwise copies one line into slot
+ * A, unless the active log does not end at seen: new text may say that a title now owns the memory. With IRQs
+ * masked, no IOSU thread can run between these checks and the cache clean, however long this one waited before. A
+ * log line may take 0.1 s to arrive, so MCP's holds are what ends a normal change in time. */
+static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
+{
+	if (!address && value == TITLE_OPEN) {
+		title_since = *word (LT_TIMER);
+		title_state = TITLE_OPEN;
+	}
+	expire_title ();
+	if (!address) {
+		if (value == TITLE_CLOSED)
+			title_state = TITLE_CLOSED;
+		return title_checked - title_unsure < TITLE_QUIET ? TITLE_UNSURE : title_state;
+	}
+	const volatile SyslogRing *ring = active_syslog ();
+	if (!title_state || !ring)
+		return 0;
+	if ((uint32_t) (uintptr_t) (ring->data + ring->write_offset) != seen)
+		return TITLE_LOG_GREW;
+	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
+		if (address == boot_displays[i].address && value < boot_displays[i].height) {
+			copy_line (&boot_displays[i], value, 0);
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -108,8 +177,10 @@ static uint32_t agent_command (uint32_t op, uint32_t address, uint32_t value, ui
 		return 0;
 	if (op == KERNEL_BOOT_LINE)
 		return boot_line (address, value);
+	if (op == KERNEL_TITLE_LINE)
+		return title_line (address, value, context);
 	if (op == KERNEL_GPU_READ || op == KERNEL_GPU_WRITE || op == KERNEL_HOLD_RESET)
-		boot_heads = 0;
+		boot_heads = title_state = 0;
 	if (op == KERNEL_GPU_READ || op == KERNEL_GPU_WRITE) {
 		if ((*word (HW_RSTCTRL) & RSTB_CPU) || !display_register (address, op == KERNEL_GPU_WRITE, value))
 			return 0;
@@ -140,7 +211,7 @@ static uint32_t agent_command (uint32_t op, uint32_t address, uint32_t value, ui
 
 static uint32_t dispatch (uint32_t op, uint32_t address, uint32_t value, uint32_t context)
 {
-	if (op < KERNEL_READ32 || op > KERNEL_BOOT_LINE)
+	if (op < KERNEL_READ32 || op > KERNEL_TITLE_LINE)
 		return ((Command) SVC81_ORIGINAL) (op, address, value, context);
 	int irq = disable_irqs ();
 	uint32_t domains;

@@ -32,9 +32,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Cafe Debug now starts from `SD:/wiiu/ios_plugins/9cafe.ipx` at boot. It requires Stroopwafel.
   Restore stock Aroma on a PC before migrating from the old `00_mocha.rpx`. Both installers
   check the stock module before installing the IPX. Without Stroopwafel, stay on v0.5.0.
-- Removed the title switch log and its setting. Reading display registers during a GPU reset
-  may have frozen the console. Cafe OS also reuses the boot buffers for saved frames during
-  title switches. Crash screens check that the PowerPC is stopped before drawing.
+- The title switch log is off by default and no longer reads display registers, which may have frozen
+  the console during a GPU reset. With `title_switch_log = on` in `agent.cfg`, it covers HOME's last
+  picture while a new title loads and stops before the title starts. Root's boot logo stays.
+  Crash screens check that the PowerPC is stopped before drawing.
 
 ### Fixed
 

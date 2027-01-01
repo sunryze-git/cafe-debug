@@ -15,10 +15,12 @@ enum {
 	CONFIG_IOSU_FAULT_SCREEN = 8,
 	/* Keep IOSU running and capture the report after a PowerPC crash */
 	CONFIG_CRASH_HANDLER = 16,
+	/* Show the system log on the TV and the GamePad while one title replaces another */
+	CONFIG_TITLE_SWITCH_LOG = 32,
 };
 
 /* Every other feature is on by default */
-#define CONFIG_OFF_BY_DEFAULT CONFIG_IOSU_FAULT_SCREEN
+#define CONFIG_OFF_BY_DEFAULT (CONFIG_IOSU_FAULT_SCREEN | CONFIG_TITLE_SWITCH_LOG)
 
 /* The features set against their default. It lives in .bss, which the kernel entry zeroes, so all start at it. */
 extern volatile uint32_t config_changed;

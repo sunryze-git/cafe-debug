@@ -17,7 +17,9 @@ test_program() {
 for name in server net bsp led screen fault config; do
     test_program "$name" -Ibuild/agent "$agent/$name-test.c"
 done
-test_program boot -Ibuild/agent "$agent/boot-test.c" "$agent/render.c" "$agent/truetype.c" "$agent/demangle.c"
+test_program boot -Ibuild/agent "$agent/boot-test.c" "$agent/title.c" "$agent/render.c" "$agent/truetype.c" \
+    "$agent/demangle.c"
+test_program title "$agent/title-test.c"
 test_program render "$agent/render-test.c" "$agent/render.c" "$agent/truetype.c" "$agent/demangle.c"
 test_program demangle "$agent/demangle-test.c" "$agent/demangle.c"
 test_program truetype "$agent/truetype-test.c" "$agent/truetype.c"

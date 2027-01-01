@@ -15,6 +15,10 @@ STUBS, LOG, SLEEP = 0x050567EC, 0x0503DCF8, 0x050564E4
 ARGS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 TV, PAD, RESET, TIMER = 0x17500000, 0x178C0000, 0x0D800194, 0x0D800010
 BOOT_LINE, BOOT_RECORD, CLEAN = 0x43444606, 0x050A2764, 0x08120160
+TITLE_LINE, CRASHED, RING = 0x43444607, 0x050A275C, 0x05095ECC
+SECOND = 1_900_000
+# MCP's count of callers that hold power transitions off
+HOLDS = 0x050702C0
 
 
 def minute_text(cpu, address, pitch, y):
@@ -29,6 +33,127 @@ def minute_text(cpu, address, pitch, y):
             for shift in range(7, -1, -1):
                 pixels.extend(b"\xff" * 4 if bits & (1 << shift) else bytes(4))
         cpu.mem_write(address + 4 * ((y + row) * pitch + 10), bytes(pixels))
+
+
+def check_title_lines(cpu, command, put, read, cleaned):
+    """The kernel's own limits on drawing into slot A, whatever the worker asks for."""
+    ring = 0x050A3000
+
+    def clock(ticks):
+        put(TIMER, ticks & 0xFFFFFFFF)
+
+    def watch(start, end):
+        # The worker looks at least this often while nothing holds it up.
+        for ticks in range(start, end, SECOND // 6):
+            clock(ticks)
+            command(TITLE_LINE, 0, 2, 0)
+        clock(end)
+
+    def opened(start=0xFFFF0000):
+        put(RESET, 0x210)
+        put(CRASHED, 0)
+        put(HOLDS, 1)
+        watch(start - SECOND, start)
+        command(TITLE_LINE, 0, 0, 0)
+        assert command(TITLE_LINE, 0, 1, 0) == 1
+        cleaned.clear()
+
+    def line(address=TV, y=0, seen=100, ring=ring):
+        return command(TITLE_LINE, address, y, ring + 16 + seen)
+
+    put(RING, ring)
+    put(ring, 100)
+    put(ring + 8, 0x40000)
+    put(ring + 12, ring + 16)
+    put(RESET, 0x210)
+    cleaned.clear()
+    put(HOLDS, 1)
+    # The first look says nothing about what came before it.
+    assert not line() and command(TITLE_LINE, 0, 2, 0) == 3 and command(TITLE_LINE, 0, 1, 0) == 3 and not line()
+    opened()
+    cpu.mem_write(TV + 719 * 5120, b"\xa5" * 5120)
+    cpu.mem_write(PAD + 479 * 3584, b"\xa5" * 3584)
+    assert line(TV, 719) == 1 and line(PAD, 479) == 1
+    assert cleaned == [[TV + 719 * 5120, 5120], [PAD + 479 * 3584, 854 * 4]]
+    # A title may fade in over this picture, so its black has to be opaque.
+    assert cpu.mem_read(TV + 719 * 5120, 5120) == b"\0\0\0\xff" * 1280
+    assert cpu.mem_read(PAD + 479 * 3584, 854 * 4) == b"\0\0\0\xff" * 854
+    assert read(PAD + 479 * 3584 + 854 * 4) == 0xA5A5A5A5
+    cleaned.clear()
+    for address, y in ((TV, 720), (PAD, 480), (TV + 4, 0), (0x17A80000, 0), (TV, 0xFFFFFFFF)):
+        assert not line(address, y)
+    # Text the worker has not read may say that a title owns the memory.
+    assert line(seen=99) == 2 and not cleaned and line() == 1
+    put(RING, 0)
+    assert not line()
+    # Another ring that ends at the same offset has not been read either.
+    other = ring + 0x100
+    put(other, 100)
+    put(other + 8, 0x40000)
+    put(other + 12, other + 16)
+    put(RING, other)
+    assert line() == 2 and line(ring=other) == 1
+    put(RING, ring)
+    # Cafe OS takes a second hold when it loads the title. Its first one may also end, and neither reopens the slot.
+    for holds, answer in ((2, 3), (0, 0), (3, 3), (0xFFFFFFFF, 0)):
+        opened()
+        assert line() == 1
+        put(HOLDS, holds)
+        assert not line()
+        put(HOLDS, 1)
+        assert not line() and command(TITLE_LINE, 0, 2, 0) == answer
+        put(HOLDS, holds)
+        assert command(TITLE_LINE, 0, 1, 0) == answer
+        put(HOLDS, 1)
+        assert not line()
+        opened()
+        put(HOLDS, holds)
+        assert command(TITLE_LINE, 0, 2, 0) == answer
+        put(HOLDS, 1)
+        assert not line()
+    # The time limit holds across the timer's wrap, and asking for the state does not move it.
+    opened()
+    watch(0xFFFF0000, 0xFFFF0000 + 30 * SECOND - 1)
+    assert command(TITLE_LINE, 0, 2, 0) == 1 and line() == 1
+    clock(0xFFFF0000 + 30 * SECOND)
+    assert not line()
+    assert command(TITLE_LINE, 0, 2, 0) == 0 and not line()
+    # A stall that could have hidden the second hold ends the change, in a frame and between two.
+    for ask, stalled in ((line, 0), (lambda: command(TITLE_LINE, 0, 2, 0), 3)):
+        opened()
+        clock(0xFFFF0000 + SECOND // 5 - 1)
+        assert ask() == 1
+        clock(0xFFFF0000 + 2 * (SECOND // 5) - 1)
+        assert ask() == stalled and not line()
+    # After a stall or a second hold, no handoff counts for half a second, and the worker is told to forget it.
+    for stall in (True, False):
+        opened()
+        start = 0xFFFF0000 + (SECOND if stall else 0)
+        clock(start)
+        put(HOLDS, 1 if stall else 2)
+        assert command(TITLE_LINE, 0, 2, 0) == 3
+        put(HOLDS, 1)
+        assert command(TITLE_LINE, 0, 1, 0) == 3 and not line()
+        watch(start, start + SECOND // 2 - 1)
+        assert command(TITLE_LINE, 0, 1, 0) == 3 and not line()
+        clock(start + SECOND // 2)
+        assert command(TITLE_LINE, 0, 2, 0) == 0 and not line()
+        assert command(TITLE_LINE, 0, 1, 0) == 1 and line() == 1
+    for address, value in ((CRASHED, 1), (RESET, 0)):
+        opened()
+        put(address, value)
+        assert not line()
+        put(CRASHED, 0)
+        put(RESET, 0x210)
+        assert not line()
+    opened()
+    assert command(TITLE_LINE, 0, 0, 0) == 0 and not line()
+    opened()
+    command(0x43444605, RESET, 0, 0)  # The crash screen's audio reset closes it too.
+    assert not line()
+    put(RESET, 0)
+    put(HOLDS, 0)
+    clock(0)
 
 
 def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, handoff=None):
@@ -143,7 +268,7 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     elif name == "9cafe" and known and create_ok:
         cpu.mem_map(TV, 0x384000)
         cpu.mem_map(PAD, 0x1A4000)
-        if handoff:
+        if handoff and handoff != "title":
             minute_text(cpu, TV, 1280, 40)
             minute_text(cpu, PAD, 896, 460)
             if handoff == "partial":
@@ -184,7 +309,7 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     if handoff == "during-scan":
         assert read(BOOT_RECORD) == 0x5726
         put(BOOT_RECORD, 0)
-    if handoff and handoff not in ("running", "launch-started", "during-scan"):
+    if handoff and handoff not in ("running", "launch-started", "during-scan", "title"):
         assert len(workers) == 4
         assert call(dispatch, BOOT_LINE, 0, 0, 0) == (2 if handoff == "partial" else 3)
         for address, row in ((TV, 720), (PAD, 480), (PAD + 4, 1), (TV, 0xFFFFFFFF)):
@@ -222,6 +347,8 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
     else:
         assert len(workers) == (3 if start_ok else 1)
         assert not call(dispatch, BOOT_LINE, 0, 0, 0)
+    if handoff == "title":
+        check_title_lines(cpu, lambda *args: call(dispatch, *args), put, read, cleaned)
     assert base < dispatch < base + len(data)
     assert call(dispatch, 2, 3, 4, 5) == 17 and events[-1] == "stock"
     put(0, 0x12345678)
@@ -247,6 +374,7 @@ run("9smoke", 0x27F62000, log_ready=False)
 run("9cafe", 0x27F62000, known=False)
 run("9cafe", 0x27F62000, handoff="running")
 run("9cafe", 0x27F62000, handoff="launch-started")
+run("9cafe", 0x27F62000, handoff="title")
 if len(sys.argv) > 1:
     for mode in ("launch", "partial", "reset", "late-reset", "during-scan", "timer-reset"):
         run("9cafe", 0x27F62000, handoff=mode)
