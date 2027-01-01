@@ -92,8 +92,9 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 			continue;
 		uint32_t dest = address + y * display->pitch * 4;
 		volatile uint32_t *out = word (dest);
+		/* Until Cafe OS sets up the displays, they read the lowest byte of a pixel as red */
 		for (uint32_t x = 0; x < display->width; x++)
-			out[x] = boot_pixels[x];
+			out[x] = __builtin_bswap32 (boot_pixels[x]);
 		clean_data (dest, display->width * 4);
 		return 1;
 	}

@@ -3,7 +3,7 @@
 from pathlib import Path
 import re
 import sys
-from struct import pack, unpack_from
+from struct import pack, unpack, unpack_from
 
 from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_MODE_ARM, UC_MODE_BIG_ENDIAN
 from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
@@ -85,7 +85,7 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
             events.append("alloc-failed")
         elif pc == CLEAN:
             cleaned.append(args[:2])
-            if handoff == "launch" and len(cleaned) == 3:
+            if handoff == "launch" and len(cleaned) == 60:
                 put(BOOT_RECORD, 0x5726)
         elif pc == SLEEP:
             events.append("sleep")
@@ -109,12 +109,12 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
                     0x0812E778, 0x0812E78C, CLEAN):
         cpu.hook_add(UC_HOOK_CODE, hook, begin=address, end=address)
 
-    def call(address, *args):
+    def call(address, *args, limit=500000):
         for reg, value in zip(ARGS, args):
             cpu.reg_write(reg, value)
         cpu.reg_write(UC_ARM_REG_SP, 0x3000F000)
         cpu.reg_write(UC_ARM_REG_LR, 0x30000000)
-        cpu.emu_start(address, 0x30000000, count=500000)
+        cpu.emu_start(address, 0x30000000, count=limit)
         assert cpu.reg_read(UC_ARM_REG_PC) == 0x30000000
         assert cpu.reg_read(UC_ARM_REG_SP) == 0x3000F000
         return cpu.reg_read(UC_ARM_REG_R0)
@@ -194,15 +194,18 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, h
             assert call(dispatch, BOOT_LINE, TV, 719, 0) == 1
             put(TIMER, 100_000 + 19_000_000)
         elif handoff == "launch":
-            cpu.mem_write(TV + 716 * 5120, b"\xa5" * (4 * 5120))
+            cpu.mem_write(TV + 659 * 5120, b"\xa5" * (61 * 5120))
             put(0x05095ECC, 0x050A0000)
             put(0x050A0008, 0x40000)
             put(0x050A000C, 0x050A0010)
-            put(0x050A0000, 18)
-            cpu.mem_write(0x050A0010, b"00;00;00;002: MCP:")
-            call(workers[3], 0)
-            assert cleaned == [[TV + y * 5120, 5120] for y in (719, 718, 717)]
-            assert read(TV + 719 * 5120) == 0x00000000 and read(TV + 716 * 5120) == 0xA5A5A5A5
+            put(0x050A0000, 24)
+            cpu.mem_write(0x050A0010, b"00;00;00;002: MCP: ready")
+            call(workers[3], 0, limit=10_000_000)
+            assert cleaned == [[TV + y * 5120, 5120] for y in range(719, 659, -1)]
+            assert read(TV + 719 * 5120) == 0x00000000 and read(TV + 659 * 5120) == 0xA5A5A5A5
+            # The displays read these buffers in the opposite byte order until Cafe OS sets them up.
+            drawn = bytes(cpu.mem_read(TV + 660 * 5120, 60 * 5120))
+            assert set(unpack(f"<{len(drawn) // 4}I", drawn)) == {0, 0x7C96A8FF, 0x72D8D2FF, 0xC9D1D4FF}
             put(BOOT_RECORD, 0)
         elif handoff == "partial":
             assert not call(dispatch, BOOT_LINE, TV, 0, 0)

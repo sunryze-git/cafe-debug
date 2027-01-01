@@ -105,7 +105,9 @@ fastboot buffer, a different handoff or a running PowerPC leaves the screen alon
 Before the screen thread waits for SD, it starts a temporary lower-priority worker if a
 buffer matched. The worker takes the latest 12 KiB as soon as MCP has a usable system log,
 then redraws only when the ring or its cursor changes. The built-in font needs no Cafe OS
-files. Rendering starts at the bottom so that the newest messages appear first.
+files. Rendering starts at the bottom so that the newest messages appear first. Until Cafe OS
+sets up the displays, they read the lowest byte of a pixel as red. The kernel swaps the bytes of
+each pixel as it copies a line.
 
 IOSU resets the hardware timer after kernel entry. The ten-second deadline starts on MCP's
 first handoff check and never restarts. The worker prepares a line in plugin RAM. The kernel checks the PowerPC and PI reset bits,
