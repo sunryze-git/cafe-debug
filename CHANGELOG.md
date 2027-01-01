@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The agent shows the raw IOSU log on a black background during early boot when it recognizes minute's
+  final text. It checks the buffers once IOSU has set up memory and reset the PowerPC.
+  Its timeout starts after IOSU resets the timer so the first frame can draw. It stops before
+  the PowerPC starts. Headless fastboot skips the screen.
 - `9smoke.ipx` starts an MCP thread and writes one log line so you can check plugin loading
   before installing the full agent.
 - The desktop app's **Settings** page saves the crash handler, crash screen and crash LED
@@ -29,10 +33,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Restore stock Aroma on a PC before migrating from the old `00_mocha.rpx`. Both installers
   check the stock module before installing the IPX. Without Stroopwafel, stay on v0.5.0.
 - Removed the title switch log and its setting. Reading display registers during a GPU reset
-  may have frozen the console. Crash screens now check that the PowerPC is stopped before drawing.
+  may have frozen the console. Cafe OS also reuses the boot buffers for saved frames during
+  title switches. Crash screens check that the PowerPC is stopped before drawing.
 
 ### Fixed
 
+- The log screen and its PC preview keep the newest text of entries longer than 255 characters.
 - The agent installer checks the boot files again after downloading the update, in case
   the stock module or the set of plugins changed while waiting for confirmation.
 - If another writer changes a plugin during installation, the installer now preserves the

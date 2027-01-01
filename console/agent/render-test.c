@@ -68,8 +68,10 @@ static int check_panic_messages (void)
 #define LOG_WIDTH 64
 #define LOG_HEIGHT 48
 #define LOG_PITCH 64
-#define LOG_BACKGROUND 0x0e1113ff
+#define LOG_BACKGROUND 0x00000000
 #define LOG_TEXT 0xc9d1d4ff
+#define LOG_TIME 0x7c96a8ff
+#define LOG_SOURCE 0x72d8d2ff
 
 static int check_log_screen (void)
 {
@@ -80,10 +82,10 @@ static int check_log_screen (void)
 		first[i] = second[i] = 0x12345678;
 	Canvas a = { first, LOG_PITCH, LOG_WIDTH, LOG_HEIGHT }, b = { second, LOG_PITCH, LOG_WIDTH, LOG_HEIGHT };
 	static const char text[] = "cut\nolder\nsecond line\n";
-	draw_log_screen (&a, &font, text, strlen (text));
+	draw_log_screen (&a, &font, text, strlen (text), 0);
 	static const char other[] = "\nsomething else entirely\n";
-	draw_log_screen (&b, &font, other, strlen (other));
-	draw_log_screen (&b, &font, text, strlen (text));
+	draw_log_screen (&b, &font, other, strlen (other), 0);
+	draw_log_screen (&b, &font, text, strlen (text), 0);
 	for (uint32_t i = 0; i < LOG_PITCH * LOG_HEIGHT; i++)
 		if (first[i] != LOG_BACKGROUND && first[i] != LOG_TEXT) {
 			fprintf (stderr, "log pixel %u not written: %08x\n", i, first[i]);
@@ -93,12 +95,74 @@ static int check_log_screen (void)
 		fprintf (stderr, "the log screen depends on the frame under it\n");
 		return 1;
 	}
-	/* One margin pixel; 7 columns and 2 rows at y 15 and 31: "second " above, "line" below, so x = 1 + 4 * 8
-	 * is empty */
-	uint32_t bottom = (LOG_HEIGHT - 2) * LOG_PITCH, top = 16 * LOG_PITCH;
-	if (first[bottom + 1] != LOG_TEXT || first[bottom + 1 + 4 * 8] != LOG_BACKGROUND
-	    || first[top + 1 + 6 * 8] != LOG_TEXT || first[0] != LOG_BACKGROUND) {
+	/* Two margin pixels and seven columns. "second " wraps to "line" on the bottom row. */
+	uint32_t bottom = 26 * LOG_PITCH, top = 6 * LOG_PITCH;
+	if (first[bottom + 2] != LOG_TEXT || first[bottom + 2 + 4 * 8] != LOG_BACKGROUND
+	    || first[top + 2 + 6 * 8] != LOG_TEXT || first[0] != LOG_BACKGROUND) {
 		fprintf (stderr, "the log screen's rows are not where expected\n");
+		return 1;
+	}
+	/* Forty full rows and a single Z. A 255-byte prefix would lose the newest text. */
+	char long_line[281];
+	memset (long_line, 'x', sizeof long_line);
+	long_line[280] = 'Z';
+	memset (font.glyphs, 0, sizeof font.glyphs);
+	memset (font.glyphs['Z' - 0x20], 0xff, GLYPH_HEIGHT);
+	draw_log_screen (&a, &font, long_line, sizeof long_line, 0);
+	if (first[bottom + 2] != LOG_TEXT || first[top + 2] != LOG_BACKGROUND) {
+		fprintf (stderr, "the tail of a long boot log entry was dropped\n");
+		return 1;
+	}
+	return 0;
+}
+
+/* Timestamp and a well formed bracketed source have distinct colors. Malformed source text stays ordinary
+ * message text, and scanline rendering never touches the pitch padding. */
+static int check_log_colors_and_padding (void)
+{
+	static Font font;
+	memset (font.glyphs, 0xff, sizeof font.glyphs);
+	enum { width = 320,
+	       pitch = 328,
+	       height = 96 };
+	uint32_t pixels[pitch * height];
+	for (uint32_t i = 0; i < pitch * height; i++)
+		pixels[i] = 0x12345678;
+	Canvas canvas = { pixels, pitch, width, height };
+	static const char text[] = "00:00:00:001: [FS] message\n00:00:00:002: [broken message\n";
+	draw_log_screen (&canvas, &font, text, sizeof text - 1, 0);
+	/* The newest row is the malformed one; its bracket remains message-colored. */
+	uint32_t y = height - 5 - 20;
+	if (pixels[y * pitch + 5] != LOG_TIME || pixels[y * pitch + 5 + 14 * 8] != LOG_TEXT) {
+		fprintf (stderr, "malformed log source was not rendered as message text\n");
+		return 1;
+	}
+	/* The older row is directly above it and has [FS] colored separately. */
+	y -= 20;
+	if (pixels[y * pitch + 5] != LOG_TIME || pixels[y * pitch + 5 + 14 * 8] != LOG_SOURCE
+	    || pixels[y * pitch + 5 + 18 * 8] != LOG_TEXT) {
+		fprintf (stderr, "log timestamp, source or message color is incorrect\n");
+		return 1;
+	}
+	for (uint32_t row = 0; row < height; row++)
+		for (uint32_t x = width; x < pitch; x++)
+			if (pixels[row * pitch + x] != 0x12345678) {
+				fprintf (stderr, "log renderer wrote into pitch padding\n");
+				return 1;
+			}
+	memset (pixels, 0x56, sizeof pixels);
+	static const char single[] = "00:00:00:003: [MCP] final message";
+	draw_log_screen (&canvas, &font, single, sizeof single - 1, 0);
+	y = height - 5 - 20;
+	if (pixels[y * pitch + 5 + 20 * 8] != LOG_TEXT) {
+		fprintf (stderr, "single unterminated log line was dropped\n");
+		return 1;
+	}
+	memset (pixels, 0x56, sizeof pixels);
+	static const char bare[] = "00:00:00:004: MCP: hello";
+	draw_log_screen (&canvas, &font, bare, sizeof bare - 1, 0);
+	if (pixels[y * pitch + 5 + 14 * 8] != LOG_SOURCE || pixels[y * pitch + 5 + 19 * 8] != LOG_TEXT) {
+		fprintf (stderr, "bare module prefix was not colored as the log source\n");
 		return 1;
 	}
 	return 0;
@@ -257,7 +321,8 @@ static int check_fault_screen (void)
 
 int main (int argc, char **argv)
 {
-	if (check_log_screen () || check_registers () || check_fault_screen () || check_panic_messages ())
+	if (check_log_screen () || check_log_colors_and_padding () || check_registers () || check_fault_screen ()
+	    || check_panic_messages ())
 		return 1;
 	char text[4096];
 	snprintf (text, sizeof text, "%s%s%s", memory_cause,

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run Cafe Debug's own ARM code in Unicorn with synthetic memory and IOSU stubs."""
 from pathlib import Path
-from struct import pack, unpack_from
+import re
+import sys
+from struct import pack, unpack, unpack_from
 
-from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, UC_MODE_BIG_ENDIAN
+from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_MODE_ARM, UC_MODE_BIG_ENDIAN
 from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
                                UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_CPU_ARM_926)
 
@@ -11,9 +13,25 @@ OUT = Path(__file__).resolve().parents[1] / "build/agent"
 SLOT, ORIGINAL = 0x08141BF4, 0x0812CD2C
 STUBS, LOG, SLEEP = 0x050567EC, 0x0503DCF8, 0x050564E4
 ARGS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+TV, PAD, RESET, TIMER = 0x17500000, 0x178C0000, 0x0D800194, 0x0D800010
+BOOT_LINE, BOOT_RECORD, CLEAN = 0x43444606, 0x050A2764, 0x08120160
 
 
-def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
+def minute_text(cpu, address, pitch, y):
+    # Use minute's own font as optional test input. No font data is bundled with the IPX or tests.
+    source = Path(sys.argv[1]).read_text()
+    source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    font = bytes.fromhex("".join(re.findall(r"\\x([0-9a-fA-F]{2})", source)))
+    for row in range(8):
+        pixels = bytearray()
+        for ch in b"Jumping to IOS... GO GO GO":
+            bits = font[8 * (ch - 32) + row]
+            for shift in range(7, -1, -1):
+                pixels.extend(b"\xff" * 4 if bits & (1 << shift) else bytes(4))
+        cpu.mem_write(address + 4 * ((y + row) * pitch + 10), bytes(pixels))
+
+
+def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True, handoff=None):
     data = (OUT / f"{name}.ipx").read_bytes()
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM | UC_MODE_BIG_ENDIAN)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_926)
@@ -33,7 +51,14 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
     put(SLOT, ORIGINAL if known else 0x1234)
     put(ORIGINAL, 0xE3A00000)
     put(ORIGINAL + 4, 0xE12FFF1E)
+    if handoff:
+        put(TIMER, 0xFFFF0000)
+    if handoff == "timer-reset":
+        put(TIMER, 5_000_000)
+    if handoff == "late-reset":
+        put(RESET, 0x210)
     events = []
+    cleaned = []
     workers = []
 
     def hook(uc, pc, size, _):
@@ -58,6 +83,10 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
             events.append("cancel")
         elif pc == STUBS + 0x28 * 8:
             events.append("alloc-failed")
+        elif pc == CLEAN:
+            cleaned.append(args[:2])
+            if handoff == "launch" and len(cleaned) == 60:
+                put(BOOT_RECORD, 0x5726)
         elif pc == SLEEP:
             events.append("sleep")
             if name == "9cafe" and events.count("sleep") == 32:
@@ -77,15 +106,15 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     for address in (STUBS, STUBS + 56, STUBS + 16, STUBS + 0x28 * 8, SLEEP, LOG, ORIGINAL,
-                    0x0812E778, 0x0812E78C):
+                    0x0812E778, 0x0812E78C, CLEAN):
         cpu.hook_add(UC_HOOK_CODE, hook, begin=address, end=address)
 
-    def call(address, *args):
+    def call(address, *args, limit=500000):
         for reg, value in zip(ARGS, args):
             cpu.reg_write(reg, value)
         cpu.reg_write(UC_ARM_REG_SP, 0x3000F000)
         cpu.reg_write(UC_ARM_REG_LR, 0x30000000)
-        cpu.emu_start(address, 0x30000000, count=500000)
+        cpu.emu_start(address, 0x30000000, count=limit)
         assert cpu.reg_read(UC_ARM_REG_PC) == 0x30000000
         assert cpu.reg_read(UC_ARM_REG_SP) == 0x3000F000
         return cpu.reg_read(UC_ARM_REG_R0)
@@ -101,6 +130,29 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
     for offset in range(0, tags.get(18, 0), 8):
         target = read(base + tags[17] + offset)
         assert read(base + target) == base + unpack_from(">I", data, target)[0]
+    # Only MCP can count on the buffers being mapped and BSP having initialized reset.
+    if handoff == "late-reset":
+        put(RESET, 0)
+    if handoff == "timer-reset":
+        # IOSU zeroes the timer between kern_entry and MCP startup.
+        put(TIMER, 100_000)
+    if handoff == "running":
+        put(RESET, 0x210)  # Even reading a pixel would fault here.
+    elif handoff == "launch-started":
+        put(BOOT_RECORD, 0x5726)
+    elif name == "9cafe" and known and create_ok:
+        cpu.mem_map(TV, 0x384000)
+        cpu.mem_map(PAD, 0x1A4000)
+        if handoff:
+            minute_text(cpu, TV, 1280, 40)
+            minute_text(cpu, PAD, 896, 460)
+            if handoff == "partial":
+                put(TV + 4 * (40 * 1280 + 12), 0)
+    if handoff == "during-scan":
+        def launch(*_):
+            put(BOOT_RECORD, 0x5726)
+        at = TV + 4 * (40 * 1280 + 12)
+        cpu.hook_add(UC_HOOK_MEM_READ, launch, begin=at, end=at)
     call(base + 0x204)
     if not known:
         assert read(SLOT) == 0x1234 and not events
@@ -115,6 +167,11 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
             call(workers[0])
             assert events[2:] == (["sleep"] * 3 + ["log"] if log_ready else ["sleep"] * 300)
         return
+    dispatch = read(SLOT)
+    put(0x08173BA0, 0x08160000)
+    put(0x08160054, 1)
+    put(STUBS + 0x81 * 8, 0xE51FF004)  # ldr pc, [pc, #-4], redirect SVC stub to the actual dispatch.
+    put(STUBS + 0x81 * 8 + 4, dispatch)
     if start_ok:
         # No shared heap and no syslog. Both other workers must have started before
         # the screen worker retries FSA and then sleeps waiting for the ring.
@@ -123,11 +180,50 @@ def run(name, base, known=True, create_ok=True, start_ok=True, log_ready=True):
         assert events[:6] == ["create", "start"] * 3
         assert events.count("alloc-failed") == 30 and events.count("sleep") == 32
         assert "log" not in events
-    dispatch = read(SLOT)
+    assert not cleaned and not read(0x0D800620)
+    if handoff == "during-scan":
+        assert read(BOOT_RECORD) == 0x5726
+        put(BOOT_RECORD, 0)
+    if handoff and handoff not in ("running", "launch-started", "during-scan"):
+        assert len(workers) == 4
+        assert call(dispatch, BOOT_LINE, 0, 0, 0) == (2 if handoff == "partial" else 3)
+        for address, row in ((TV, 720), (PAD, 480), (PAD + 4, 1), (TV, 0xFFFFFFFF)):
+            assert call(dispatch, BOOT_LINE, address, row, 0) == 0
+        assert not cleaned
+        if handoff == "timer-reset":
+            assert call(dispatch, BOOT_LINE, TV, 719, 0) == 1
+            put(TIMER, 100_000 + 19_000_000)
+        elif handoff == "launch":
+            cpu.mem_write(TV + 659 * 5120, b"\xa5" * (61 * 5120))
+            put(0x05095ECC, 0x050A0000)
+            put(0x050A0008, 0x40000)
+            put(0x050A000C, 0x050A0010)
+            put(0x050A0000, 24)
+            cpu.mem_write(0x050A0010, b"00;00;00;002: MCP: ready")
+            call(workers[3], 0, limit=10_000_000)
+            assert cleaned == [[TV + y * 5120, 5120] for y in range(719, 659, -1)]
+            assert read(TV + 719 * 5120) == 0x00000000 and read(TV + 659 * 5120) == 0xA5A5A5A5
+            # The displays read these buffers in the opposite byte order until Cafe OS sets them up.
+            drawn = bytes(cpu.mem_read(TV + 660 * 5120, 60 * 5120))
+            assert set(unpack(f"<{len(drawn) // 4}I", drawn)) == {0, 0x7C96A8FF, 0x72D8D2FF, 0xC9D1D4FF}
+            put(BOOT_RECORD, 0)
+        elif handoff == "partial":
+            assert not call(dispatch, BOOT_LINE, TV, 0, 0)
+            assert call(dispatch, BOOT_LINE, PAD, 479, 0) == 1
+            assert cleaned == [[PAD + 479 * 896 * 4, 854 * 4]]
+            put(TIMER, (0xFFFF0000 + 19000000) & 0xFFFFFFFF)
+        else:
+            put(RESET, 0x200)
+        assert not call(dispatch, BOOT_LINE, 0, 0, 0)
+        put(RESET, 0)
+        put(TIMER, 0)
+        assert not call(dispatch, BOOT_LINE, PAD, 0, 0)
+        assert not read(0x0D800620)
+    else:
+        assert len(workers) == (3 if start_ok else 1)
+        assert not call(dispatch, BOOT_LINE, 0, 0, 0)
     assert base < dispatch < base + len(data)
     assert call(dispatch, 2, 3, 4, 5) == 17 and events[-1] == "stock"
-    put(0x08173BA0, 0x08160000)
-    put(0x08160054, 1)
     put(0, 0x12345678)
     assert call(dispatch, 0x43444601, 0, 0, 0) == 0x12345678
     assert call(dispatch, 0x43444601, 0x2000000, 0, 0) == 0
@@ -149,4 +245,10 @@ for plugin in ("9smoke", "9cafe"):
     run(plugin, 0x27E09000, start_ok=False)
 run("9smoke", 0x27F62000, log_ready=False)
 run("9cafe", 0x27F62000, known=False)
+run("9cafe", 0x27F62000, handoff="running")
+run("9cafe", 0x27F62000, handoff="launch-started")
+if len(sys.argv) > 1:
+    for mode in ("launch", "partial", "reset", "late-reset", "during-scan", "timer-reset"):
+        run("9cafe", 0x27F62000, handoff=mode)
+    print("Boot log handoff, scanline bounds, mid-frame release and deadline passed")
 print("IPX startup, relocations, smoke log, stock forwarding and display guards passed")

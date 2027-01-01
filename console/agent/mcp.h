@@ -66,7 +66,8 @@ enum { KERNEL_READ32 = 0x43444601,
        KERNEL_WRITE32,
        KERNEL_GPU_READ,
        KERNEL_GPU_WRITE,
-       KERNEL_HOLD_RESET };
+       KERNEL_HOLD_RESET,
+       KERNEL_BOOT_LINE };
 
 #define cancel_thread ((int (*) (int, int)) SYSCALL_STUB (0x02))
 #define set_panic_behavior ((int (*) (int)) SYSCALL_STUB (0x75))

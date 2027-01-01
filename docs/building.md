@@ -202,9 +202,17 @@ The optional IPX execution checks use Unicorn 2.1.4. Install it with `python3 -m
 Unicorn==2.1.4`, then run `python3 scripts/test-ipx.py` after building the agent. `check-ipx.py` runs
 automatically for each output of `build-agent.sh`.
 
+For the extra boot display checks, pass the path to `source/font_data.c` in a local checkout of
+[minute b021630](https://github.com/StroopwafelCFW/minute_minute/tree/b021630). The emulator
+uses it to reproduce minute's final line in synthetic RAM. The build does not use that font.
+
+```sh
+python3 scripts/test-ipx.py /path/to/minute_minute/source/font_data.c
+```
+
 | Test | Checks |
 |---|---|
-| Agent tests | Server requests, network parsing, BSP, LED, crash screen, IOSU faults, config, rendering, demangling and TrueType parsing |
+| Agent tests | Server requests, network parsing, BSP, LED, boot log, crash screen, IOSU faults, config, rendering, demangling and TrueType parsing |
 | Installer tests | File transactions and installation of the built agent IPX into a temporary SD card tree |
 | Remote-control tests | Input merging, the socket server and capture behavior |
 | vWii test | The launcher request and error paths |
@@ -217,10 +225,11 @@ not part of the host tests.
 
 ```sh
 bash scripts/preview-crash-screen.sh saved-syslog.txt
+bash scripts/preview-crash-screen.sh --log saved-syslog.txt
 ```
 
 The script runs the demangler test, builds `console/agent/preview.c` with `render.c` for the host,
-and renders the crash screen for each saved system log text file into
+and renders the crash screen (or the boot log with `--log`) for each saved system log text file into
 `build/preview/<name>-1080.png`, `-720.png` and `-480.png`. It needs `build/agent/font.bin` from
 `scripts/build-agent.sh`. Like the agent, the preview parses only the last 12 KiB of the
 text. With `--fault` or `--panic` in place of the files, it renders the screen of a made-up IOSU
