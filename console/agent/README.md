@@ -129,6 +129,9 @@ The `Restart` and `PowerOff` requests of the PC take the same way, also without 
 `shutdown_request`, and the screen thread acts on it at its next poll. Should that thread be stuck, the server calls
 `IOS_Shutdown` after 40 seconds.
 
+`ForceRestart` skips all of this: the server thread answers and calls `IOS_Shutdown(1)` itself, so it works while
+MCP or the screen thread is stuck. IOS-FS gets no chance to write what it still holds.
+
 ### IOSU faults
 
 The IOSU kernel's handlers for data aborts (`0x0812a1ac`), instruction fetch aborts (`0x0812a134`), illegal

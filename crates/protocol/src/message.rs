@@ -40,6 +40,7 @@ pub mod kind {
     pub const MAKE_SD_DIRECTORY: u8 = 0x16;
     pub const RESET_DRH: u8 = 0x18;
     pub const SET_FAN_MODE: u8 = 0x19;
+    pub const FORCE_RESTART: u8 = 0x1e;
     pub const HELLO_REPLY: u8 = 0x81;
     pub const READ_MEMORY_REPLY: u8 = 0x82;
     pub const CRASH_REPORT_REPLY: u8 = 0x83;
@@ -64,6 +65,7 @@ pub mod kind {
     pub const MAKE_SD_DIRECTORY_REPLY: u8 = 0x96;
     pub const RESET_DRH_REPLY: u8 = 0x98;
     pub const SET_FAN_MODE_REPLY: u8 = 0x99;
+    pub const FORCE_RESTART_REPLY: u8 = 0x9e;
     pub const CRASH: u8 = 0xC1;
     pub const ERROR: u8 = 0xFF;
 }
@@ -394,6 +396,8 @@ pub enum Request {
     },
     CrashReport,
     Restart,
+    /// Resets the hardware at once; what IOSU has not written to storage yet is lost
+    ForceRestart,
     PowerOff,
     ListSystemLogs,
     /// Bytes of a file in the console's log archive; `name` is at most 255 bytes
@@ -573,6 +577,7 @@ pub enum Message {
     ReadMemory(MemoryRead),
     CrashReport { number: u32, text: String },
     Restarting,
+    ForceRestarting,
     PoweringOff,
     SystemLogs(LogList),
     SystemLog(LogRead),
@@ -798,6 +803,7 @@ impl Request {
             }
             Request::CrashReport => Frame::new(kind::CRASH_REPORT, Vec::new()),
             Request::Restart => Frame::new(kind::RESTART, Vec::new()),
+            Request::ForceRestart => Frame::new(kind::FORCE_RESTART, Vec::new()),
             Request::PowerOff => Frame::new(kind::POWER_OFF, Vec::new()),
             Request::ListSystemLogs => Frame::new(kind::LIST_SYSTEM_LOGS, Vec::new()),
             Request::ReadSystemLog {
@@ -895,6 +901,7 @@ impl Request {
             }),
             (kind::CRASH_REPORT, 0) => Ok(Request::CrashReport),
             (kind::RESTART, 0) => Ok(Request::Restart),
+            (kind::FORCE_RESTART, 0) => Ok(Request::ForceRestart),
             (kind::POWER_OFF, 0) => Ok(Request::PowerOff),
             (kind::LIST_SYSTEM_LOGS, 0) => Ok(Request::ListSystemLogs),
             (kind::READ_SYSTEM_LOG, length)
@@ -1006,6 +1013,7 @@ impl Request {
                 | kind::READ_SYSTEM_LOG
                 | kind::MEMORY_REGIONS
                 | kind::LED_STATUS
+                | kind::FORCE_RESTART
                 | kind::POWER_OFF
                 | kind::CPU_TIMES
                 | kind::WRITE_MEMORY
@@ -1051,6 +1059,7 @@ impl Message {
                 Frame::new(kind::CRASH_REPORT_REPLY, payload)
             }
             Message::Restarting => Frame::new(kind::RESTART_REPLY, Vec::new()),
+            Message::ForceRestarting => Frame::new(kind::FORCE_RESTART_REPLY, Vec::new()),
             Message::PoweringOff => Frame::new(kind::POWERING_OFF_REPLY, Vec::new()),
             Message::SystemLogs(list) => Frame::new(
                 kind::LIST_SYSTEM_LOGS_REPLY,
@@ -1253,6 +1262,7 @@ impl Message {
                 text: String::from_utf8_lossy(&payload[4..]).into_owned(),
             }),
             kind::RESTART_REPLY if payload.is_empty() => Ok(Message::Restarting),
+            kind::FORCE_RESTART_REPLY if payload.is_empty() => Ok(Message::ForceRestarting),
             kind::POWERING_OFF_REPLY if payload.is_empty() => Ok(Message::PoweringOff),
             kind::LIST_SYSTEM_LOGS_REPLY if payload.len() >= 8 => {
                 decode_log_list(payload).ok_or_else(|| bad_payload(frame))
@@ -1522,6 +1532,7 @@ impl Message {
             | kind::RESET_DRH_REPLY
             | kind::SET_FAN_MODE_REPLY
             | kind::BSP_LED_STATUS_REPLY
+            | kind::FORCE_RESTART_REPLY
             | kind::POWERING_OFF_REPLY
             | kind::CPU_TIMES_REPLY
             | kind::WRITE_MEMORY_REPLY
@@ -1592,6 +1603,7 @@ mod tests {
 
         request_round_trip(Request::MemoryRegions);
         request_round_trip(Request::LedStatus);
+        request_round_trip(Request::ForceRestart);
         request_round_trip(Request::PowerOff);
         request_round_trip(Request::ListSd {
             path: "/vol/external01".into(),
@@ -1946,6 +1958,7 @@ mod tests {
         });
 
         message_round_trip(Message::Restarting);
+        message_round_trip(Message::ForceRestarting);
         message_round_trip(Message::PoweringOff);
         message_round_trip(Message::SdList(SdList::Entries {
             next_offset: Some(16),
@@ -2200,6 +2213,7 @@ mod tests {
         assert_eq!(Request::Hello.to_frame().kind, 0x01);
         assert_eq!(Request::CrashReport.to_frame().kind, 0x03);
         assert_eq!(Request::Restart.to_frame().kind, 0x04);
+        assert_eq!(Request::ForceRestart.to_frame(), Frame::new(0x1e, vec![]));
         assert_eq!(Request::PowerOff.to_frame(), Frame::new(0x0e, vec![]));
         assert_eq!(
             Request::ListSd {
@@ -2338,6 +2352,10 @@ mod tests {
             Message::Error(ErrorCode::BadHeader).to_frame(),
             Frame::new(0xFF, vec![0, 0, 0, 3])
         );
+        assert_eq!(
+            Message::ForceRestarting.to_frame(),
+            Frame::new(0x9e, vec![])
+        );
         assert_eq!(Message::PoweringOff.to_frame(), Frame::new(0x8e, vec![]));
         assert_eq!(
             Message::SdList(SdList::Entries {
@@ -2379,6 +2397,7 @@ mod tests {
             Frame::new(kind::READ_MEMORY, vec![0; 9]),
             Frame::new(kind::CRASH_REPORT, vec![0]),
             Frame::new(kind::RESTART, vec![0, 0]),
+            Frame::new(kind::FORCE_RESTART, vec![0]),
             Frame::new(kind::POWER_OFF, vec![0]),
             Frame::new(kind::WRITE_SD, vec![0; 8]),
             Frame::new(kind::WRITE_SD, vec![0, 0, 0, 0, 0, 0, 0, 1, 1, b'a']),
