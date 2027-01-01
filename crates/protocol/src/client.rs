@@ -482,6 +482,15 @@ impl Client {
         }
     }
 
+    /// Restarts the console at once, without letting IOSU finish writing to storage. An agent that does not
+    /// know the request answers `ErrorCode::UnknownType` and does nothing.
+    pub fn force_restart(&mut self) -> Result<(), Error> {
+        match self.request(Request::ForceRestart)? {
+            Message::ForceRestarting => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Asks the console to power off after acknowledging the request.
     pub fn power_off(&mut self) -> Result<(), Error> {
         match self.request(Request::PowerOff)? {

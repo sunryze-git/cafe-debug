@@ -72,12 +72,14 @@ int find_boot_displays (void)
 }
 
 /* No caller supplies a pointer: the pixels come from boot_pixels and go to a fixed buffer. */
-static void copy_line (const BootDisplay *display, uint32_t y, uint32_t alpha)
+static void copy_line (const BootDisplay *display, uint32_t y, int booting)
 {
 	uint32_t dest = display->address + y * display->pitch * 4;
 	volatile uint32_t *out = word (dest);
+	/* Until Cafe OS sets up the displays, they read the lowest byte of a pixel as red. Later it is alpha: a title can
+	 * fade in over this picture, and would show through black without it. */
 	for (uint32_t x = 0; x < display->width; x++)
-		out[x] = boot_pixels[x] | alpha;
+		out[x] = booting ? __builtin_bswap32 (boot_pixels[x]) : boot_pixels[x] | 0xff;
 	clean_data (dest, display->width * 4);
 }
 
@@ -100,7 +102,7 @@ static uint32_t boot_line (uint32_t address, uint32_t y)
 	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
 		const BootDisplay *display = &boot_displays[i];
 		if ((boot_heads & (1u << i)) && address == display->address && y < display->height) {
-			copy_line (display, y, 0);
+			copy_line (display, y, 1);
 			return 1;
 		}
 	}
@@ -161,8 +163,7 @@ static uint32_t title_line (uint32_t address, uint32_t value, uint32_t seen)
 		return TITLE_LOG_GREW;
 	for (uint32_t i = 0; i < BOOT_DISPLAYS; i++) {
 		if (address == boot_displays[i].address && value < boot_displays[i].height) {
-			/* A title can fade in over this picture, and would show through black without alpha */
-			copy_line (&boot_displays[i], value, 0xff);
+			copy_line (&boot_displays[i], value, 0);
 			return 1;
 		}
 	}

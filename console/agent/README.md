@@ -106,7 +106,9 @@ fastboot buffer, a different handoff or a running PowerPC leaves the screen alon
 Before the screen thread waits for SD, it starts a temporary lower-priority worker if a
 buffer matched. The worker takes the latest 12 KiB as soon as MCP has a usable system log,
 then redraws only when the ring or its cursor changes. The built-in font needs no Cafe OS
-files. Rendering starts at the bottom so that the newest messages appear first.
+files. Rendering starts at the bottom so that the newest messages appear first. Until Cafe OS
+sets up the displays, they read the lowest byte of a pixel as red. The kernel swaps the bytes of
+each pixel as it copies a line.
 
 IOSU resets the hardware timer after kernel entry. The ten-second deadline starts on MCP's
 first handoff check and never restarts. The worker prepares a line in plugin RAM. The kernel checks the PowerPC and PI reset bits,
@@ -160,7 +162,7 @@ On 2026-12-31 the same five programs were started and closed with the log drawn,
 shows it in all ten changes. Its newest line was printed 0.46 to 1.3 s before `DIAG: SetFG`.
 
 Some titles, such as Health and Safety Information, fade in over the picture in the slot. Its pixels therefore
-need full alpha, black ones too. In the boot log the same byte shows as red, so it has none.
+need full alpha, black ones too.
 
 The kernel copies one line at a time with interrupts masked. Before each one it ends the change if the count is
 not 1, the PowerPC has crashed or is in reset, or 30 seconds have passed since the start. It also refuses if the
@@ -219,6 +221,9 @@ the worker's queue.
 During normal operation the server asks MCP directly. It leaves transition holds in place and
 reports a refusal to the PC. A hard shutdown is reserved for crash recovery. In recovery the server
 also has a 40-second fallback if the screen thread is stuck.
+
+`ForceRestart` skips all of this: the server thread answers and calls `IOS_Shutdown(1)` itself, so it works while
+MCP or the screen thread is stuck. IOS-FS gets no chance to write what it still holds.
 
 ### IOSU faults
 

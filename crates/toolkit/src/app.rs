@@ -185,6 +185,7 @@ impl Tab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirmation {
     Reset,
+    ForceRestart,
     PowerOff,
     UpdateAgent,
     WiiMode,
@@ -200,6 +201,7 @@ impl Confirmation {
     fn title(self) -> &'static str {
         match self {
             Self::Reset => "Reset the console?",
+            Self::ForceRestart => "Force the console to restart?",
             Self::PowerOff => "Power off the console?",
             Self::UpdateAgent => "Update the agent?",
             Self::WiiMode => "Start Wii Mode?",
@@ -209,6 +211,7 @@ impl Confirmation {
     fn button(self) -> &'static str {
         match self {
             Self::Reset => "Reset console",
+            Self::ForceRestart => "Force restart",
             Self::PowerOff => "Power off",
             Self::UpdateAgent => "Install agent update",
             Self::WiiMode => "Start Wii Mode",
@@ -219,6 +222,9 @@ impl Confirmation {
         match self {
             Self::Reset => {
                 "This resets the entire Wii U and interrupts running software. Save your work first."
+            }
+            Self::ForceRestart => {
+                "The console restarts at once and does not finish writing to storage. Unsaved work is lost, and files that are being written can be damaged."
             }
             Self::PowerOff => {
                 "The console finishes writing to storage, then turns off. The running program is interrupted, so save your work first. Afterwards, turn the console back on with its power button."
@@ -1337,6 +1343,11 @@ impl Toolkit {
                     self.notice = Some("Console restart requested".into());
                 }
             }
+            Update::ForceRestartUnsupported => {
+                self.activity = None;
+                self.notice =
+                    Some("Force restart needs a newer agent. Update it from the Dashboard.".into());
+            }
             Update::Regions(regions) => {
                 self.regions = Some(regions.clone());
                 self.memory
@@ -1738,6 +1749,13 @@ impl Toolkit {
                                                 update: false,
                                             });
                                             view.connection.send(Request::Restart)
+                                        }
+                                        Confirmation::ForceRestart => {
+                                            view.activity = Some(Activity::Resetting {
+                                                lost: false,
+                                                update: false,
+                                            });
+                                            view.connection.send(Request::ForceRestart)
                                         }
                                         Confirmation::PowerOff => {
                                             view.connection.send(Request::PowerOff)
@@ -2952,6 +2970,12 @@ impl Toolkit {
                 available,
             ),
             (
+                "dashboard-force-restart",
+                "Force restart",
+                Confirmation::ForceRestart,
+                available && identified,
+            ),
+            (
                 "dashboard-power-off",
                 "Power off",
                 Confirmation::PowerOff,
@@ -2969,7 +2993,7 @@ impl Toolkit {
                 dimmed(control).tooltip(crate::widgets::tooltip(if identified {
                     "Connect, and wait for the current operation to finish."
                 } else {
-                    "Power off needs a newer agent. Update it from this panel."
+                    "This needs a newer agent. Update it from this panel."
                 }))
             });
         }
