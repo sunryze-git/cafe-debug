@@ -1045,6 +1045,18 @@ int main (void)
 		assert (output[3] == (reboot ? REPLY_RESTART : REPLY_POWERING_OFF) && shutdown_request == 1 + reboot);
 		assert (fake_shutdowns == 1 && fake_shutdown_type == reboot && fake_slept >= 35000000);
 	}
+	used = fake_shutdowns = fake_slept = shutdown_request = 0;
+	assert (handle_request (42, REQUEST_FORCE_RESTART, 0, 1) == 0);
+	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_BAD_LENGTH);
+	used = 0;
+	fail_send = 1;
+	assert (handle_request (42, REQUEST_FORCE_RESTART, 0, 0) == -1);
+	fail_send = 0;
+	assert (used == 0 && fake_shutdowns == 0);
+	/* Neither the screen thread nor MCP is asked, and only the reply gets time to leave */
+	assert (handle_request (42, REQUEST_FORCE_RESTART, 0, 0) == -1);
+	assert (used == HEADER_SIZE && output[3] == REPLY_FORCE_RESTART && !shutdown_request);
+	assert (fake_shutdowns == 1 && fake_shutdown_type == 1 && fake_slept == RESTART_DELAY_US);
 	used = 0;
 	assert (handle_request (42, 0x13, 0, 0) == 0);
 	assert (output[3] == EVENT_ERROR && get_u32 (output + HEADER_SIZE) == ERROR_UNKNOWN_TYPE);

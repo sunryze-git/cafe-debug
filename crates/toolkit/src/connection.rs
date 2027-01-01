@@ -83,6 +83,7 @@ pub enum Request {
     Disconnect,
     Reconnect,
     Restart,
+    ForceRestart,
     PowerOff,
     /// Copy the console's fatal log archive into `directory`
     FetchArchive {
@@ -172,6 +173,8 @@ pub enum Update {
         result: Result<[protocol::CpuCoreTime; protocol::CPU_CORES], String>,
     },
     Restarting,
+    /// The agent does not know the request, and the console keeps running
+    ForceRestartUnsupported,
     PoweringOff,
     Archive(ArchiveUpdate),
 }
@@ -458,7 +461,11 @@ impl Worker {
                     result: Err("The console is not connected".into()),
                 }),
                 Ok(Envelope {
-                    request: Request::Restart | Request::PowerOff | Request::RefreshDiagnostics,
+                    request:
+                        Request::Restart
+                        | Request::ForceRestart
+                        | Request::PowerOff
+                        | Request::RefreshDiagnostics,
                     ..
                 }) => {}
                 Err(RecvTimeoutError::Timeout) => {}
@@ -561,7 +568,11 @@ impl Worker {
                     result: Err("The console is not connected".into()),
                 }),
                 Ok(Envelope {
-                    request: Request::Restart | Request::PowerOff | Request::RefreshDiagnostics,
+                    request:
+                        Request::Restart
+                        | Request::ForceRestart
+                        | Request::PowerOff
+                        | Request::RefreshDiagnostics,
                     ..
                 }) => {}
                 Ok(Envelope {
@@ -914,6 +925,17 @@ impl Worker {
                 self.generation = generation;
                 self.send(Update::Restarting);
             }
+            Request::ForceRestart => {
+                let result = client.force_restart();
+                self.generation = generation;
+                match result {
+                    Ok(()) => self.send(Update::Restarting),
+                    Err(Error::Agent(protocol::ErrorCode::UnknownType)) => {
+                        self.send(Update::ForceRestartUnsupported)
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
             Request::FetchArchive { directory } => self.fetch_archive(client, &directory)?,
             Request::SetAddress(_)
             | Request::RefreshDiagnostics
@@ -1189,6 +1211,10 @@ mod tests {
                 | Wire::RenameSd { .. }
                 | Wire::MakeSdDirectory { .. } => Message::Error(protocol::ErrorCode::UnknownType),
                 Wire::Restart => Message::Restarting,
+                Wire::ForceRestart if unsupported => {
+                    Message::Error(protocol::ErrorCode::UnknownType)
+                }
+                Wire::ForceRestart => Message::ForceRestarting,
                 Wire::PowerOff => Message::PoweringOff,
                 Wire::MemoryRegions if unsupported => {
                     Message::Error(protocol::ErrorCode::UnknownType)
@@ -1306,6 +1332,25 @@ mod tests {
                 text: "crash text".into()
             }
         );
+    }
+
+    #[test]
+    fn a_force_restart_reports_whether_the_agent_knows_it() {
+        for (unsupported, expected) in [
+            (false, Update::Restarting),
+            (true, Update::ForceRestartUnsupported),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            thread::spawn(move || {
+                serve(&mut listener.accept().unwrap().0, false, false, unsupported);
+            });
+
+            let (connection, mut updates) = connect_to(address);
+            while !matches!(next(&mut updates), Update::Crash { .. }) {}
+            connection.send(Request::ForceRestart);
+            assert_eq!(next(&mut updates), expected);
+        }
     }
 
     #[test]

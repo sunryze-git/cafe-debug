@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `cafe-debug screenshot` and `cafe-debug input` do the same from the command line.
 - `cafe-debug sd pull <dir> <local dir>` copies a console directory tree, such as
   `/vol/system_slc/rights`, into a local folder. Run it again after an interruption to get the rest.
+- **Force restart** in the desktop app and `cafe-debug restart --force` reset the console at once,
+  without waiting for MCP (`ForceRestart` request). Writes to storage that have not finished are lost.
 
 ### Changed
 

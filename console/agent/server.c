@@ -1286,6 +1286,19 @@ static int handle_power (int client, uint32_t reboot)
 	return -1;
 }
 
+/* Resets the hardware from this thread at once, without MCP or the screen thread. What IOS-FS has not written
+ * yet is lost. */
+static int handle_force_restart (int client)
+{
+	if (send_header (client, REPLY_FORCE_RESTART, 0) < 0)
+		return -1;
+	mcp_usleep (RESTART_DELAY_US);
+	net_close (client);
+	net_close (listener);
+	shutdown_ios (1);
+	return -1;
+}
+
 /* 0 to go on, -1 to drop the client */
 static int handle_request (int client, uint8_t type, const uint8_t *payload, uint32_t length)
 {
@@ -1334,6 +1347,8 @@ static int handle_request (int client, uint8_t type, const uint8_t *payload, uin
 		return length != 4 ? send_error (client, ERROR_BAD_LENGTH) : handle_set_fan_mode (client, payload);
 	case REQUEST_POWER_OFF:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_power (client, 0);
+	case REQUEST_FORCE_RESTART:
+		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_force_restart (client);
 	case REQUEST_CPU_TIMES:
 		return length ? send_error (client, ERROR_BAD_LENGTH) : handle_cpu_times (client);
 	case REQUEST_LIST_SD:
